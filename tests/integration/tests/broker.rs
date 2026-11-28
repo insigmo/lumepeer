@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumepeer_core::constants::TRIAL_SESSION_LIMIT_SECS;
-use lumepeer_core::license::{LicenseDecision, LicenseGuard, LicenseToken, Plan};
+use lumepeer_core::license::{LicenseToken, Plan};
 use lumepeer_runtime::license_client::{HttpBroker, LicenseClient, LicenseConfig, LicenseError};
 
 /// Hex of the Ed25519 key the test broker signs tokens with.
@@ -384,16 +384,10 @@ fn a_webhook_outside_the_timestamp_window_is_refused() {
     assert_eq!(answer["status"], "timestamp_outside_window");
 }
 
-/// §12.3: the trial limit holds offline, on the client's own ledger, and the
-/// broker refuses a device that has spent it.
+/// §12.3: the broker refuses a device that has spent the trial. The client
+/// keeps no trial ledger of its own any more (ADR 0172).
 #[test]
-fn the_trial_limit_holds_offline_and_at_the_broker() {
-    // Offline half: no broker involved at all.
-    let mut guard = LicenseGuard::new(Some(trial_token()), 0);
-    assert!(matches!(guard.evaluate(0), LicenseDecision::Allow { .. }));
-    guard.add_trial_seconds(TRIAL_SESSION_LIMIT_SECS);
-    assert!(matches!(guard.evaluate(0), LicenseDecision::Deny { .. }));
-
+fn the_trial_limit_holds_at_the_broker() {
     let Some(broker) = Broker::start() else {
         return;
     };
@@ -509,33 +503,4 @@ fn the_app_license_client_round_trips_against_the_broker() {
     let status = client.deactivate(later).unwrap();
     assert_eq!(status.plan, Plan::Free);
     assert!(!status.licensed);
-}
-
-fn trial_token() -> LicenseToken {
-    let mut token = LicenseToken {
-        version: lumepeer_core::license::TOKEN_VERSION,
-        key_id: 1,
-        license_id: [1u8; 16],
-        plan: Plan::Trial,
-        device_id: [2u8; 16],
-        issued_at: 0,
-        not_before: 0,
-        expires_at: u64::MAX,
-        features: 0,
-        payload_hash: [0u8; 32],
-        signature: [0u8; 64],
-    };
-    let mut bytes = [0u8; 32];
-    for (index, chunk) in SIGNING_KEY_HEX
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .enumerate()
-    {
-        let text = std::str::from_utf8(chunk).unwrap();
-        bytes[index] = u8::from_str_radix(text, 16).unwrap();
-    }
-    token.sign(&ed25519_dalek::SigningKey::from_bytes(&bytes));
-    token
 }

@@ -22,6 +22,7 @@ import {
   type ChatRow,
 } from './chat';
 import { tauriFileCommands } from './file-transfers';
+import { freeLimitBanner, tauriFreePlanQuery, type FreeLimitWarning } from './free-plan';
 import { detectLocale, dirOf, t, type Locale } from './i18n';
 import { rememberThumbnail, thumbnailFrom } from './peer-thumbnails';
 import { mountTerminal, type TerminalControls } from './terminal';
@@ -123,6 +124,7 @@ const surface = document.querySelector<HTMLElement>('#view');
 const toolbarRootElement = document.querySelector<HTMLElement>('#toolbar-root');
 const overlay = document.querySelector<HTMLElement>('#overlay');
 const recordingIndicator = document.querySelector<HTMLElement>('#recording-indicator');
+const freeLimitElement = document.querySelector<HTMLElement>('#free-limit');
 const statsElement = document.querySelector<HTMLElement>('#stats-overlay');
 const chatPanel = document.querySelector<HTMLElement>('#chat-panel');
 const terminalPanel = document.querySelector<HTMLElement>('#terminal-panel');
@@ -270,6 +272,34 @@ const chatCommands: ChatCommands = {
 
 /** How often the window checks for a file the host offered, in milliseconds. */
 const FILE_OFFER_POLL_MS = 1500;
+
+/**
+ * How often the free plan is asked whether it ends this session soon
+ * (ADR 0172). The warning comes five minutes ahead, so a few seconds late is
+ * nothing, and the countdown it shows is in whole minutes.
+ */
+const FREE_PLAN_POLL_MS = 5_000;
+
+/** The free plan's warning for this session, while there is one. */
+let freeLimit: FreeLimitWarning | null = null;
+
+/** Re-reads whether either side's free plan ends this session soon. */
+async function pollFreePlan(): Promise<void> {
+  let warning: FreeLimitWarning | null;
+  try {
+    warning = (await tauriFreePlanQuery(peer)).warning;
+  } catch {
+    // The session ended, or the actor is gone: the window closes through its
+    // own path.
+    return;
+  }
+  if (JSON.stringify(warning) !== JSON.stringify(freeLimit)) {
+    freeLimit = warning;
+    if (freeLimitElement) {
+      render(freeLimitBanner(locale, freeLimit), freeLimitElement);
+    }
+  }
+}
 
 /** Re-reads whether an offer is waiting, and redraws the toolbar if that changed. */
 async function pollFileOffers(): Promise<void> {
@@ -1079,6 +1109,10 @@ async function main(): Promise<void> {
   setInterval(() => {
     void pollFileOffers();
   }, FILE_OFFER_POLL_MS);
+  void pollFreePlan();
+  setInterval(() => {
+    void pollFreePlan();
+  }, FREE_PLAN_POLL_MS);
   // Installed before the input forwarder attaches, and in the capture phase,
   // so a matched chord is marked before it can be sent to the host (§11).
   installHotkeys(document, {

@@ -110,6 +110,31 @@
         font-weight: 600;
         pointer-events: none;
       }
+      /* The free plan's warning (ADR 0172): bottom-centre, clear of the
+         toolbar and the recording indicator at the top, and transparent to
+         the pointer like the statistics, since it sits over the host's
+         screen. Nothing to dismiss: it goes when the session does. */
+      .view-free-limit {
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: 0.75rem;
+        z-index: 35;
+        width: fit-content;
+        max-width: calc(100% - 2rem);
+        margin: 0 auto;
+        padding: 0.45rem 0.9rem;
+        border: 1px solid var(--accent);
+        border-radius: var(--radius);
+        /* Opaque: the soft amber is translucent in dark mode, and this sits
+           over somebody else's picture. */
+        background: var(--raised);
+        color: var(--accent-text);
+        box-shadow: var(--shadow-md);
+        font-size: 0.85rem;
+        font-weight: 600;
+        text-align: center;
+        pointer-events: none;
+      }
       /* Video statistics (Ctrl+Alt+Shift+S). Bottom corner, clear of the
          toolbar at the top, and transparent to the pointer: it sits over the
          remote screen, and a click on it belongs to the host. */
@@ -546,6 +571,8 @@
       <canvas id="cursor" width="1" height="1" aria-hidden="true" hidden></canvas>
       <div id="overlay"></div>
       <div id="recording-indicator"></div>
+      <!-- The free plan's warning before it ends this session (ADR 0172). -->
+      <div id="free-limit"></div>
       <!-- Video statistics (Ctrl+Alt+Shift+S): hidden until asked for. -->
       <div id="stats-overlay" hidden></div>
       <aside id="chat-panel" class="chat-panel" hidden></aside>

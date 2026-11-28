@@ -251,8 +251,12 @@ async fn serve(
         client = served.somebody_wants_hosting(),
         "opening the endpoint"
     );
+    // The machine's count, adding in the person's client, which is their
+    // guest on other machines (ADR 0172).
+    let free_usage = system_host::free_usage(client_free_usage(&person));
     let Some(handle) = system_host::open(Hosting {
         placement,
+        free_usage,
         screen: Arc::new(SignedInDesktop {
             person: Arc::new(ThePerson(person)),
         }),
@@ -396,6 +400,22 @@ impl Unseen {
 #[derive(Debug)]
 struct SignedInDesktop {
     person: Arc<ThePerson>,
+}
+
+/// The person's client's own free-plan count, in their profile (ADR 0172);
+/// none when their profile cannot be found.
+fn client_free_usage(person: &SignedInPerson) -> Vec<std::path::PathBuf> {
+    match person.local_app_data() {
+        Ok(local) => vec![
+            local
+                .join(lumepeer_runtime::config::APP_IDENTIFIER)
+                .join(lumepeer_runtime::free_usage::FREE_USAGE_FILE),
+        ],
+        Err(error) => {
+            tracing::warn!(%error, "cannot find the person's free-plan count; counting this host's own");
+            Vec::new()
+        }
+    }
 }
 
 /// The person signed in, as the actor acts for them (ADR 0169 §6).

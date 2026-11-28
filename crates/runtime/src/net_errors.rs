@@ -62,6 +62,12 @@ pub fn classify_net(error: &lumepeer_net::NetError) -> (&'static str, &'static s
             "TRANSPORT_LOST",
             "the connection dropped before the session was set up — check the network and try again",
         ),
+        // The host answered, and with the one refusal that says when to come
+        // back: tomorrow (ADR 0172).
+        NetError::FreeLimit => (
+            "FREE_LIMIT_HOST",
+            "the host's free plan has no session time left today",
+        ),
         _ => ("REJECTED", "the host refused the connection"),
     }
 }

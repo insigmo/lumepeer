@@ -22,6 +22,7 @@ import type { FileCommands, FileTransfers } from './file-transfers';
 import { forgetThumbnail, thumbnailOf } from './peer-thumbnails';
 import { askFirst } from './ask-first';
 import { fileTransferPanel, tauriFileCommands } from './file-transfers';
+import { freeLimitNote, type FreeLimitWarning } from './free-plan';
 import { peerDisplayName, peerName } from './peer-name';
 
 export type SessionState = 'pending' | 'active';
@@ -130,6 +131,11 @@ export interface SessionStatus {
    * main window agree on it and opening the drawer clears it for both.
    */
   chat_unread: boolean;
+  /**
+   * Whether, and whose, free plan ends this session in a few minutes
+   * (ADR 0172). Absent from a session host too old to say.
+   */
+  free_limit?: FreeLimitWarning | null;
 }
 
 /**
@@ -906,6 +912,7 @@ export function sessionStatus(
                         </div>
                       `
                     : ''}
+                  ${active ? freeLimitNote(locale, session.free_limit) : ''}
                   ${active && !decidedByHost ? recordRequest(session, locale, onRefresh, onRecordingPath) : ''}
                   ${active && session.file_transfer && hasFiles
                     ? fileTransferPanel(peer, files, locale, fileCommands, onRefresh)

@@ -409,6 +409,8 @@ fn refusal_in_close(connection: &PeerConnection) -> Option<NetError> {
         Some(NetError::ReconnectRejected)
     } else if connection.closed_by_peer_with(CLOSE_CONSENT_UNAVAILABLE) {
         Some(NetError::ConsentUnavailable)
+    } else if connection.closed_by_peer_with(CLOSE_FREE_LIMIT) {
+        Some(NetError::FreeLimit)
     } else {
         None
     }
@@ -505,6 +507,11 @@ pub const CLOSE_PRESENCE: u32 = 8;
 /// back knows none of them, so a guest dials a new session at once rather
 /// than trying to resume this one.
 pub const CLOSE_RESTARTING: u32 = 9;
+/// QUIC application close code for a session that ended, or was turned away,
+/// because the free plan's daily session time of the side that closed is used
+/// up (ADR 0172). Nothing comes back from dialing again before that side's
+/// midnight, so a guest that reads it does not.
+pub const CLOSE_FREE_LIMIT: u32 = 10;
 
 /// Close code and reason string that a framing error must close the stream
 /// with (§9.1, §18).
@@ -524,6 +531,7 @@ pub fn close_for(error: &NetError) -> (u32, &'static str) {
             (CLOSE_CONSENT_UNAVAILABLE, close_code::CONSENT_UNAVAILABLE)
         }
         NetError::ReconnectRejected => (CLOSE_RESUME_REFUSED, close_code::RESUME_REFUSED),
+        NetError::FreeLimit => (CLOSE_FREE_LIMIT, close_code::FREE_LIMIT),
         _ => (CLOSE_MALFORMED, close_code::MALFORMED),
     }
 }
@@ -653,7 +661,11 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         let addr = host.addr();
 
-        for refusal in [NetError::ReconnectRejected, NetError::ConsentUnavailable] {
+        for refusal in [
+            NetError::ReconnectRejected,
+            NetError::ConsentUnavailable,
+            NetError::FreeLimit,
+        ] {
             let (code, reason) = close_for(&refusal);
             let host_side = async {
                 let connection = host.accept().await.unwrap().unwrap();

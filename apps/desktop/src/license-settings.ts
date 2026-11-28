@@ -7,6 +7,7 @@
 
 import { html, type TemplateResult } from 'lit-html';
 
+import { freePlanStatus, freeTimeLeft } from './free-plan';
 import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
 
@@ -131,6 +132,7 @@ export function licenseSettings(
       <div class="setting-row">
         <span class="setting-text">
           <span class="setting-label" data-testid="license-plan">${plan}</span>
+          ${status?.licensed ? '' : freeTimeLeft(locale, freePlanStatus())}
           ${status?.licensed && status.offline
             ? html`<span class="setting-note">${t(locale, 'license.offline')}</span>`
             : ''}

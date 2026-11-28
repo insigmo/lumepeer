@@ -14,9 +14,7 @@
 )]
 
 use lumepeer_core::consent::{ControlPolicy, Role};
-use lumepeer_core::constants::{
-    CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, MAX_PENDING_CONSENTS, TRIAL_SESSION_LIMIT_SECS,
-};
+use lumepeer_core::constants::{CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, MAX_PENDING_CONSENTS};
 use lumepeer_core::license::{LicenseDecision, LicenseGuard, LicenseToken, Plan, TOKEN_VERSION};
 use lumepeer_core::protocol::{InputDetail, InputEventPayload, MessageEnvelope};
 use lumepeer_core::session::{ReconnectDecision, SessionManager};
@@ -358,19 +356,6 @@ fn row_clock_rollback_blocks_new_sessions_and_caps_the_active_one() {
     };
     assert_eq!(cutoff_secs, CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS);
     assert!(guard.rollback_seen());
-}
-
-/// Row: the trial is used up.
-/// Work is blocked until an online check; offline does not extend it.
-#[test]
-fn row_exhausted_trial_blocks_until_an_online_check() {
-    let mut guard = LicenseGuard::new(Some(token(Plan::Trial, u64::MAX)), 0);
-    guard.add_trial_seconds(TRIAL_SESSION_LIMIT_SECS);
-    assert!(matches!(guard.evaluate(0), LicenseDecision::Deny { .. }));
-    assert!(matches!(
-        guard.evaluate(30 * 24 * 60 * 60),
-        LicenseDecision::Deny { .. }
-    ));
 }
 
 /// Row: an action outside the `ControlLimited` allowlist.

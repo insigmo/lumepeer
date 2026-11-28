@@ -6,6 +6,10 @@ Date: 2026-10-19
 Amends §12 (licensing) and [ADR 0006](0006-phase-3-broker-decisions.md)
 (broker decisions). Step 1.3 of `docs/monetization-plan.md`.
 
+Amended by [ADR 0172](0172-the-free-plan-is-two-hours-of-sessions-a-day.md):
+the free plan is two hours of sessions a day, not unlimited (§1), and
+Trial's in-memory counter (§2) is gone.
+
 ## Context
 
 §12 specified a license token, an offline guard and a broker, and all three
