@@ -462,10 +462,6 @@ export const de: Dictionary = {
   'book.explain':
     'Ein Gerät als vertrauenswürdig einzustufen, lässt es nicht von selbst herein. Es entscheidet, wer überhaupt versuchen darf, das Gerätepasswort einzugeben.',
   'book.empty': 'Noch keine Geräte gespeichert. Speichern Sie ein Gerät aus einer Verbindung, damit es hier erscheint.',
-  'book.name.label': 'Name',
-  'book.tags.label': 'Tags, durch Kommas getrennt',
-  'book.notes.label': 'Notiz',
-  'book.save': 'Speichern',
   'book.remove': 'Vergessen',
   'book.remove.confirm': (name) => `${name} vergessen? Jedes Vertrauen zu diesem Gerät wird damit entfernt.`,
   'book.trusted': 'Vertrauenswürdig',
@@ -477,8 +473,6 @@ export const de: Dictionary = {
   'book.trust.cancel': 'Abbrechen',
   'book.untrust.confirm': (name) =>
     `Vertrauen zu ${name} beenden? Es benötigt danach wieder jemanden vor Ort zur Genehmigung.`,
-  'book.filter.label': 'Nach Tag filtern',
-  'book.filter.all': 'Alle Tags',
   'book.connected': 'Jetzt verbunden',
   'book.addFromSession': 'Dieses Gerät speichern',
   'creds.heading': 'Dieses Gerät fragt nach einem Passwort',

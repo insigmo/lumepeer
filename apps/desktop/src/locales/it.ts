@@ -461,10 +461,6 @@ export const it: Dictionary = {
   'book.explain':
     "Contrassegnare un dispositivo come attendibile non lo lascia entrare da solo. Decide chi ha il permesso di provare la password del dispositivo.",
   'book.empty': 'Ancora nessun dispositivo salvato. Salva un dispositivo da una connessione per farlo apparire qui.',
-  'book.name.label': 'Nome',
-  'book.tags.label': 'Tag separati da virgole',
-  'book.notes.label': 'Nota',
-  'book.save': 'Salva',
   'book.remove': 'Dimentica',
   'book.remove.confirm': (name) => `Dimenticare ${name}? Verrà rimossa anche ogni fiducia riposta in esso.`,
   'book.trusted': 'Attendibile',
@@ -476,8 +472,6 @@ export const it: Dictionary = {
   'book.trust.cancel': 'Annulla',
   'book.untrust.confirm': (name) =>
     `Smettere di considerare attendibile ${name}? Avrà di nuovo bisogno di qualcuno qui che lo approvi.`,
-  'book.filter.label': 'Filtra per tag',
-  'book.filter.all': 'Tutti i tag',
   'book.connected': 'Connesso ora',
   'book.addFromSession': 'Salva questo dispositivo',
   'creds.heading': 'Questo dispositivo chiede una password',
