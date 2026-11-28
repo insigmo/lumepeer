@@ -2501,8 +2501,7 @@ input[type='checkbox'].switch:disabled {
   font-size: var(--fs-micro);
 }
 
-.unattended-panel select,
-.address-book select {
+.unattended-panel select {
   flex: 1 1 160px;
   min-width: 0;
   font-size: var(--fs-micro);
@@ -2680,18 +2679,6 @@ input[type='checkbox'].switch:disabled {
 
 .book-name {
   font-weight: 600;
-}
-
-.book-tag {
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-3);
-}
-
-.book-note {
-  flex-basis: 100%;
-  color: var(--text-3);
 }
 
 .book-forget {

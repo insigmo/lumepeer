@@ -462,10 +462,6 @@ export const pl: Dictionary = {
   'book.explain':
     'Uznanie urządzenia za zaufane samo w sobie go nie wpuszcza. Decyduje jedynie o tym, kto w ogóle może próbować hasła urządzenia.',
   'book.empty': 'Brak zapisanych urządzeń. Zapisz urządzenie z połączenia, aby pojawiło się tutaj.',
-  'book.name.label': 'Nazwa',
-  'book.tags.label': 'Tagi oddzielone przecinkami',
-  'book.notes.label': 'Notatka',
-  'book.save': 'Zapisz',
   'book.remove': 'Zapomnij',
   'book.remove.confirm': (name) => `Zapomnieć ${name}? Wszelkie zaufanie do niego również zostanie usunięte.`,
   'book.trusted': 'Zaufane',
@@ -477,8 +473,6 @@ export const pl: Dictionary = {
   'book.trust.cancel': 'Anuluj',
   'book.untrust.confirm': (name) =>
     `Przestać ufać ${name}? Znów będzie wymagać zatwierdzenia przez kogoś tutaj.`,
-  'book.filter.label': 'Filtruj według tagu',
-  'book.filter.all': 'Wszystkie tagi',
   'book.connected': 'Połączone teraz',
   'book.addFromSession': 'Zapisz to urządzenie',
   'creds.heading': 'To urządzenie prosi o hasło',

@@ -463,10 +463,6 @@ export const fr: Dictionary = {
   'book.explain':
     "Faire confiance à un appareil ne le laisse pas entrer de lui-même. Cela détermine simplement qui est autorisé à essayer le mot de passe de l'appareil.",
   'book.empty': 'Aucun appareil enregistré pour le moment. Enregistrez un appareil depuis une connexion pour le voir apparaître ici.',
-  'book.name.label': 'Nom',
-  'book.tags.label': 'Étiquettes, séparées par des virgules',
-  'book.notes.label': 'Note',
-  'book.save': 'Enregistrer',
   'book.remove': 'Oublier',
   'book.remove.confirm': (name) => `Oublier ${name} ? Toute confiance accordée disparaît avec lui.`,
   'book.trusted': 'Fiable',
@@ -478,8 +474,6 @@ export const fr: Dictionary = {
   'book.trust.cancel': 'Annuler',
   'book.untrust.confirm': (name) =>
     `Ne plus faire confiance à ${name} ? Il devra de nouveau être approuvé par une personne présente.`,
-  'book.filter.label': 'Filtrer par étiquette',
-  'book.filter.all': 'Toutes les étiquettes',
   'book.connected': 'Connecté actuellement',
   'book.addFromSession': 'Enregistrer cet appareil',
   'creds.heading': 'Cet appareil demande un mot de passe',

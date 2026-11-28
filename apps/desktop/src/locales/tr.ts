@@ -462,10 +462,6 @@ export const tr: Dictionary = {
   'book.explain':
     'Bir cihaza güvenmek onun kendiliğinden girmesini sağlamaz. Yalnızca cihaz parolasını denemesine kimin izinli olduğunu belirler.',
   'book.empty': 'Henüz kayıtlı cihaz yok. Burada görünmesi için bir bağlantıdan bir cihaz kaydedin.',
-  'book.name.label': 'Ad',
-  'book.tags.label': 'Virgülle ayrılmış etiketler',
-  'book.notes.label': 'Not',
-  'book.save': 'Kaydet',
   'book.remove': 'Unut',
   'book.remove.confirm': (name) => `${name} unutulsun mu? Ona duyulan güven de kaldırılır.`,
   'book.trusted': 'Güvenilir',
@@ -477,8 +473,6 @@ export const tr: Dictionary = {
   'book.trust.cancel': 'İptal',
   'book.untrust.confirm': (name) =>
     `${name} artık güvenilir sayılmasın mı? Yeniden burada birinin onayına ihtiyacı olacak.`,
-  'book.filter.label': 'Etikete göre filtrele',
-  'book.filter.all': 'Tüm etiketler',
   'book.connected': 'Şu anda bağlı',
   'book.addFromSession': 'Bu cihazı kaydet',
   'creds.heading': 'Bu cihaz bir parola istiyor',

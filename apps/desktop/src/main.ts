@@ -380,7 +380,13 @@ function renderNow(): void {
                     recordingPaths.set(peer, path);
                   }
                 },
-                (peer) => saveDeviceButton(peer, locale, () => void refresh()),
+                (peer) =>
+                  saveDeviceButton(
+                    activeSessions.find((session) => session.peer_label === peer) ?? { peer_label: peer },
+                    locale,
+                    () => void refresh(),
+                    savedDevices.find((entry) => entry.peer_label === peer),
+                  ),
                 connectionStats,
                 hostedByService,
               )}
