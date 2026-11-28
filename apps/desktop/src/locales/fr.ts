@@ -548,7 +548,7 @@ export const fr: Dictionary = {
   'resume.waiting.title': 'La connexion a été coupée',
   'resume.waiting.body': "Reprise de cette session. Elle garde ses droits ; personne n'est sollicité à nouveau.",
   'resume.waiting.cancel': 'Arrêter la reconnexion',
-  'history.autoReconnect': 'Se reconnecter tout seul',
-  'history.autoReconnect.hint': 'Si cet appareil disparaît, y revenir sans rien demander. Nécessite son mot de passe d’appareil enregistré ici, et se termine quand même par une nouvelle connexion.',
+  'history.autoReconnect': 'Se connecter sans demander à son retour',
+  'history.autoReconnect.hint': 'Si cet appareil disparaît, on réessaie de toute façon. Ceci laisse seulement le mot de passe enregistré ici répondre à sa demande de mot de passe sans vous demander. Les droits de la dernière session ne reviennent pas.',
   'agent.indicator': 'L’accès à distance est actif sur cet ordinateur',
 };

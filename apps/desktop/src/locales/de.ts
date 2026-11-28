@@ -548,7 +548,7 @@ export const de: Dictionary = {
   'resume.waiting.title': 'Die Verbindung ist abgebrochen',
   'resume.waiting.body': 'Diese Sitzung wird wiederhergestellt. Sie behält ihre Rechte; niemand wird erneut gefragt.',
   'resume.waiting.cancel': 'Wiederverbinden beenden',
-  'history.autoReconnect': 'Von selbst neu verbinden',
-  'history.autoReconnect.hint': 'Wenn dieses Gerät verschwindet, ohne Nachfrage zurückkehren. Braucht sein hier gespeichertes Gerätepasswort und endet trotzdem in einer neuen Anmeldung.',
+  'history.autoReconnect': 'Ohne Nachfrage anmelden, wenn es zurück ist',
+  'history.autoReconnect.hint': 'Verschwindet dieses Gerät, wird ohnehin erneut versucht, es zu erreichen. Dies lässt nur das hier gespeicherte Passwort seine Passwortabfrage beantworten, ohne Sie zu fragen. Die Rechte der letzten Sitzung kommen nicht zurück.',
   'agent.indicator': 'Fernzugriff ist auf diesem Computer aktiv',
 };

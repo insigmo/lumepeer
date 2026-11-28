@@ -548,7 +548,7 @@ export const pl: Dictionary = {
   'resume.waiting.title': 'Połączenie zostało przerwane',
   'resume.waiting.body': 'Przywracanie tej sesji. Zachowuje swoje uprawnienia; nikt nie jest ponownie pytany.',
   'resume.waiting.cancel': 'Przestań łączyć ponownie',
-  'history.autoReconnect': 'Łącz ponownie samodzielnie',
-  'history.autoReconnect.hint': 'Gdy to urządzenie zniknie, wróć do niego bez pytania. Wymaga zapisanego hasła urządzenia i i tak kończy się nowym logowaniem.',
+  'history.autoReconnect': 'Logować bez pytania, gdy wróci',
+  'history.autoReconnect.hint': 'Gdy to urządzenie zniknie, i tak nastąpi ponowna próba połączenia. To tylko pozwala zapisanemu tu hasłu odpowiedzieć na jego prośbę o hasło bez pytania. Uprawnienia ostatniej sesji nie wracają.',
   'agent.indicator': 'Dostęp zdalny jest aktywny na tym komputerze',
 };

@@ -548,7 +548,7 @@ export const pt: Dictionary = {
   'resume.waiting.title': 'A conexão caiu',
   'resume.waiting.body': 'Recuperando esta sessão. Ela mantém as permissões que tinha; ninguém é consultado novamente.',
   'resume.waiting.cancel': 'Parar de reconectar',
-  'history.autoReconnect': 'Reconectar sozinho',
-  'history.autoReconnect.hint': 'Se este dispositivo sumir, voltar a ele sem perguntar. Precisa da senha do dispositivo salva aqui, e ainda assim termina num novo login.',
+  'history.autoReconnect': 'Entrar sem perguntar quando voltar',
+  'history.autoReconnect.hint': 'Se este dispositivo sumir, a conexão é tentada de novo de qualquer forma. Isto só deixa a senha salva aqui responder ao pedido de senha dele sem perguntar a você. Os direitos da última sessão não voltam.',
   'agent.indicator': 'O acesso remoto está ativo neste computador',
 };

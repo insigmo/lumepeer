@@ -575,7 +575,7 @@ export const en: Dictionary = {
   'resume.waiting.title': 'The connection dropped',
   'resume.waiting.body': 'Getting this session back. It keeps the rights it had; nobody is asked again.',
   'resume.waiting.cancel': 'Stop reconnecting',
-  'history.autoReconnect': 'Reconnect on its own',
-  'history.autoReconnect.hint': 'After this device goes away, come back to it without being asked. Needs its device password saved here, and still ends in a fresh sign-in.',
+  'history.autoReconnect': 'Sign in without asking when it comes back',
+  'history.autoReconnect.hint': 'If this device goes away, it is tried again anyway. This only lets the password saved here answer its password request without asking you. The rights the last session had do not come back.',
   'agent.indicator': 'Remote access is active on this computer',
 };
