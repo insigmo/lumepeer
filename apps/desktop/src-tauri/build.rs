@@ -54,7 +54,6 @@ const COMMANDS: &[&str] = &[
     "chat_send",
     "chat_transcript",
     "chat_mark_read",
-    "clipboard_push",
     "clipboard_pull",
     "file_accept",
     "file_abort",
