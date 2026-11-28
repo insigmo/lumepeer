@@ -38,6 +38,7 @@ import {
   onSystemStateChange,
   tauriSystemCommands,
 } from './system-settings';
+import { freePlanBanner, freePlanStatus, setFreePlanStatus, type FreePlanStatus } from './free-plan';
 import { onLicenseStateChange } from './license-settings';
 import { logoMark } from './logo';
 import { PresenceSchedule, probeSavedHosts } from './presence';
@@ -358,7 +359,7 @@ function renderNow(): void {
             </aside>
             <main class="main-panel">
               ${rebootBanner(rebootPending, locale, () => void cancelReboot())}
-              ${recordingBanner()} ${hostedNotice()} ${mediaWarning()}
+              ${recordingBanner()} ${freePlanBanner(locale, freePlanStatus())} ${hostedNotice()} ${mediaWarning()}
               ${connectPanel(locale)}
               <div class="main-divider"></div>
               ${sessionStatus(
@@ -517,6 +518,13 @@ async function refresh(): Promise<void> {
       rebootPending = (await invoke<RebootPending | null>('reboot_pending')) ?? null;
     } catch (error) {
       console.error('reboot_pending failed:', error);
+    }
+    // The free plan's day (ADR 0172), for the banner and the license panel.
+    // Kept as it was when the call fails, like the warning above.
+    try {
+      setFreePlanStatus(await invoke<FreePlanStatus>('free_plan_status', { args: { peer: null } }));
+    } catch (error) {
+      console.error('free_plan_status failed:', error);
     }
     sessions = sessionResult;
     history = historyResult;

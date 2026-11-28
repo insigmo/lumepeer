@@ -64,6 +64,9 @@ fs4 = "1.1"
 # PRETTY_HOSTNAME or the host name on Linux. Already in the tree through sqlx,
 # and it carries the FFI this crate forbids, the same way fs4 does.
 whoami = "2.1"
+# The local calendar day the free plan's allowance is counted in (ADR 0172).
+# Already in the tree, with its clock, through other dependencies.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 thiserror.workspace = true
 tracing.workspace = true
 

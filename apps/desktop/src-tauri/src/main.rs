@@ -669,6 +669,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::license_status,
         commands::license_activate,
         commands::license_deactivate,
+        commands::free_plan_status,
         commands::invite_create,
         commands::invite_current,
         commands::invite_connect,

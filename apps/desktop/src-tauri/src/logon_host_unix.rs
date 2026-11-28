@@ -142,6 +142,10 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         keystore: Box::new(clone_keystore(&keystore)),
         remembered_password_keystore: Box::new(clone_keystore(&keystore)),
         audit: None,
+        // No place both this root process and the owner's client could write
+        // without one of them trusting a file the other can plant, so the
+        // free plan's day here lasts as long as this screen (ADR 0172).
+        free_usage: lumepeer_runtime::free_usage::FreeUsageFiles::in_memory(),
     };
 
     let handle = spawn_actor_with(

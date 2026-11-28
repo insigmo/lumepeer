@@ -38,6 +38,7 @@ pub mod clipboard_os;
 pub mod config;
 pub mod connection_history;
 pub mod disk;
+pub mod free_usage;
 pub mod invite_store;
 pub mod license_client;
 pub mod media_stats;

@@ -531,4 +531,14 @@ export const pt: Dictionary = {
   'history.autoReconnect': 'Entrar sem perguntar quando voltar',
   'history.autoReconnect.hint': 'Se este dispositivo sumir, a conexão é tentada de novo de qualquer forma. Isto só deixa a senha salva aqui responder ao pedido de senha dele sem perguntar a você. Os direitos da última sessão não voltam.',
   'agent.indicator': 'O acesso remoto está ativo neste computador',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} h`,
+  'freePlan.minutes': (n) => `${n} min`,
+  'freePlan.left': (left) => `Gratuito: restam ${left} hoje`,
+  'freePlan.exhausted': 'As 2 horas gratuitas de hoje acabaram neste dispositivo. Amanhã será possível abrir sessões de novo; uma licença remove o limite.',
+  'freePlan.peerEnded': 'A sessão terminou: o plano gratuito do outro dispositivo usou as 2 horas de hoje. Amanhã será possível conectar de novo; uma licença remove o limite.',
+  'freePlan.warning.own': (minutes) => `Esta sessão termina em ${minutes} min: as 2 horas gratuitas de hoje estão quase no fim. Uma licença remove o limite.`,
+  'freePlan.warning.peer': (minutes) => `Esta sessão termina em ${minutes} min: o plano gratuito do outro dispositivo está quase sem tempo hoje.`,
+  'invite.freeLimit': 'As 2 horas gratuitas de hoje acabaram neste dispositivo. Você poderá conectar de novo amanhã; uma licença remove o limite.',
+  'invite.freeLimitHost': 'O plano gratuito do outro dispositivo usou as 2 horas de hoje. Tente de novo amanhã; uma licença nesse dispositivo remove o limite.',
 };

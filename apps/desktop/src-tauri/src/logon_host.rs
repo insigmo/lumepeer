@@ -90,6 +90,9 @@ fn host() -> u32 {
         screen: Arc::new(LogonScreen),
         relay_cache_file: RELAY_CACHE_FILE,
         serving: "the logon screen",
+        // The machine's count, which the session host keeps while somebody
+        // is signed in (ADR 0172).
+        free_usage: system_host::free_usage(Vec::new()),
         role_taken: LOGON_HOST_EXIT_ROLE_TAKEN,
         leaving: exit_code_for,
     })
