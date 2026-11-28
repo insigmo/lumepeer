@@ -110,9 +110,13 @@ pub struct Grants {
     /// a node inside the network the host sits in. Which addresses it may
     /// reach is not part of the grant — the host names those one at a time
     /// (`allowed_targets`), and the default is nothing at all — but without
-    /// this flag no address is reachable however the list reads. Carried by
-    /// [`Role::FullControl`] alone, separately revocable, and re-read for
+    /// this flag no address is reachable however the list reads. Re-read for
     /// every connection inside the tunnel rather than only when it opened.
+    ///
+    /// Carried by no role since the amendment of 2026-11-28 to ADR 0078, full
+    /// control included: no screen lets the host name an address, so the
+    /// grant would be a promise nothing can keep. The mechanism behind it
+    /// stays, and [`Self::set`] still moves the flag.
     pub tunnel: bool,
     /// Start a shell on the host and drive it (§4.1; ADR 0079).
     ///
@@ -200,7 +204,8 @@ impl Grants {
     /// Grants implied by a role at the moment of `ConsentGrant` (§8.2).
     ///
     /// [`Role::FullControl`] is the host saying "this guest may do everything
-    /// on this machine", so it carries every independent grant with it,
+    /// on this machine", so it carries every independent grant with it but
+    /// `tunnel` (ADR 0078, amendment of 2026-11-28),
     /// `secure_desktop_input` included since ADR 0061 — a host that has
     /// already handed over the keyboard and mouse would otherwise be asked to
     /// re-approve, one switch at a time, permissions the guest can already
@@ -232,11 +237,11 @@ impl Grants {
             file_browse: full,
             recording: full,
             display_mode: full,
-            // Full control and nothing below it, like every other grant that
-            // reaches past the picture. It opens no address by itself: the
-            // host still names each target, and names none by default
-            // (ADR 0078).
-            tunnel: full,
+            // No role, full control included (ADR 0078, amendment of
+            // 2026-11-28): no screen lets the host name a tunnel address, so
+            // the grant would promise something nothing can deliver. Giving
+            // it back is this line plus an interface; the mechanism stays.
+            tunnel: false,
             // Full control and nothing below it (ADR 0079). It carries no
             // privileges with it either way: the shell is the interactive
             // user's, or there is no shell.
@@ -699,7 +704,9 @@ mod tests {
         assert!(grants.recording);
         assert!(grants.display_mode);
         assert!(grants.secure_desktop);
-        assert!(grants.tunnel);
+        // Except a tunnel: no role hands that out (ADR 0078, amendment of
+        // 2026-11-28).
+        assert!(!grants.tunnel);
         assert!(grants.terminal);
         // Full control means full control: the click on the UAC prompt rides
         // along with the keyboard that can already type into the elevated
@@ -744,7 +751,6 @@ mod tests {
         assert!(narrowed.input);
         assert!(!narrowed.get(IndependentGrant::Reboot));
         assert!(narrowed.get(IndependentGrant::Terminal));
-        assert!(narrowed.get(IndependentGrant::Tunnel));
         assert!(narrowed.get(IndependentGrant::SecureDesktopInput));
         narrowed.set(IndependentGrant::Reboot, true);
         assert!(narrowed.get(IndependentGrant::Reboot));
@@ -766,26 +772,37 @@ mod tests {
         narrowed.set(IndependentGrant::Terminal, false);
         assert!(narrowed.input);
         assert!(!narrowed.get(IndependentGrant::Terminal));
-        // Nothing else moved with it, in particular not the other grant that
-        // reaches past this machine.
-        assert!(narrowed.get(IndependentGrant::Tunnel));
+        // Nothing else moved with it.
         assert!(narrowed.get(IndependentGrant::FileTransfer));
         assert!(narrowed.get(IndependentGrant::SecureDesktopInput));
         narrowed.set(IndependentGrant::Terminal, true);
         assert!(narrowed.get(IndependentGrant::Terminal));
     }
 
-    /// ADR 0078: a tunnel is not implied by anything already granted, and it
-    /// is not the same decision as the address it may reach — this half is
-    /// the flag; `SessionManager` holds the other.
+    /// ADR 0078, amendment of 2026-11-28: no role hands out a tunnel, full
+    /// control included, while no screen lets the host name an address.
     #[test]
-    fn tunnelling_follows_full_control_and_toggles_on_its_own() {
-        for role in [Role::ViewOnly, Role::ControlLimited] {
+    fn no_role_grants_a_tunnel() {
+        // Exhaustive on purpose, with no `_` arm: a fourth role does not
+        // compile here until somebody has decided whether it may tunnel.
+        let every_role = [Role::ViewOnly, Role::ControlLimited, Role::FullControl];
+        for role in every_role {
+            match role {
+                Role::ViewOnly | Role::ControlLimited | Role::FullControl => {}
+            }
             assert!(!Grants::from_role(role).get(IndependentGrant::Tunnel));
+            assert!(!Grants::for_terminal(role).get(IndependentGrant::Tunnel));
         }
-        assert!(Grants::from_role(Role::FullControl).get(IndependentGrant::Tunnel));
+    }
 
+    /// ADR 0078: the flag is still its own independent grant — the mechanism
+    /// stays so the feature can come back — and moving it disturbs nothing
+    /// else. `SessionManager` holds the other half, the address.
+    #[test]
+    fn the_tunnel_flag_still_toggles_on_its_own() {
         let mut grants = Grants::from_role(Role::FullControl);
+        grants.set(IndependentGrant::Tunnel, true);
+        assert!(grants.get(IndependentGrant::Tunnel));
         grants.set(IndependentGrant::Tunnel, false);
         assert!(!grants.get(IndependentGrant::Tunnel));
         // Nothing else moved with it.
@@ -793,8 +810,54 @@ mod tests {
         assert!(grants.get(IndependentGrant::Terminal));
         assert!(grants.get(IndependentGrant::SecureDesktopInput));
         assert!(grants.input);
-        grants.set(IndependentGrant::Tunnel, true);
-        assert!(grants.get(IndependentGrant::Tunnel));
+    }
+
+    /// The consent screen tells the host, in plain words, what full control
+    /// hands over (`docs/release-readiness/04-consent-text.md`). This names
+    /// every field of [`Grants`] with no `..`, so a new grant does not compile
+    /// here until somebody has decided how the screen describes it.
+    ///
+    /// Update together with the list in apps/desktop/src/consent-dialog.ts
+    /// (`FULL_CONTROL_GRANTS`).
+    #[test]
+    fn the_consent_dialog_names_every_grant_full_control_carries() {
+        let Grants {
+            view,
+            input,
+            clipboard_read,
+            clipboard_write,
+            file_transfer,
+            file_browse,
+            recording,
+            display_mode,
+            secure_desktop,
+            tunnel,
+            terminal,
+            secure_desktop_input,
+            reboot,
+        } = Grants::from_role(Role::FullControl);
+
+        // The body, not the list: view only sees the screen too, UAC
+        // prompts included (ADR 0056).
+        assert!(view && secure_desktop);
+        // `consent.full.input`: the mouse and keyboard, administrator
+        // windows included (ADR 0061).
+        assert!(input && secure_desktop_input);
+        // `consent.full.terminal` (ADR 0079).
+        assert!(terminal);
+        // `consent.full.reboot`, after the on-screen warning (ADR 0084).
+        assert!(reboot);
+        // `consent.full.files`: transfer and browsing (ADR 0075).
+        assert!(file_transfer && file_browse);
+        // `consent.full.clipboard`: both directions.
+        assert!(clipboard_read && clipboard_write);
+        // `consent.full.recording`.
+        assert!(recording);
+        // `consent.full.displayMode` (ADR 0048).
+        assert!(display_mode);
+        // Not on the list, because full control does not carry it (ADR 0078,
+        // amendment of 2026-11-28).
+        assert!(!tunnel);
     }
 
     #[test]
