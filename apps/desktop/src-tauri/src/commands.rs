@@ -1087,9 +1087,13 @@ pub struct SessionSetGrantArgs {
 /// core refuses anything but an active session and cannot reach `view` or
 /// `input` through this path at all.
 ///
+/// A tunnel is never switched on here (ADR 0078, amendment of 2026-11-28):
+/// no role carries it and no screen names an address, so this command was
+/// the one way left to hand it out. Switching it off still works.
+///
 /// # Errors
-/// Rejects calls from any other window; propagates [`ActorError`] as an
-/// [`IpcError`].
+/// Rejects calls from any other window and any attempt to turn `tunnel` on;
+/// propagates [`ActorError`] as an [`IpcError`].
 #[tauri::command]
 pub async fn session_set_grant(
     window: Window,
@@ -1097,6 +1101,9 @@ pub async fn session_set_grant(
     args: SessionSetGrantArgs,
 ) -> Result<(), IpcError> {
     check_window(&window)?;
+    if args.allowed && args.grant == IndependentGrant::Tunnel {
+        return Err(IpcError::core(&lumepeer_core::CoreError::NotPermitted));
+    }
     if let Some(panel) = session_host(&state) {
         use lumepeer_service::host_channel_protocol::Request;
 
