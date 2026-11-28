@@ -341,6 +341,7 @@ export const uk: Dictionary = {
   'toolbar.files': 'Файли',
   'toolbar.files.pending': 'Файли — вам пропонують файл',
   'toolbar.mic': 'Мікрофон',
+  'toolbar.sound': 'Звук',
   'toolbar.cad': 'Надіслати Ctrl+Alt+Del на хост',
   'toolbar.record': 'Попросити хост записати цей сеанс',
   'toolbar.record.asked': 'Хосту надіслано запит на запис; очікування відповіді',

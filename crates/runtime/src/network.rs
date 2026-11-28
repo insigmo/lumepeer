@@ -725,6 +725,19 @@ struct ViewFeed {
     /// control-stream path one from the worker process would (§11).
     peer: NodeId,
     reports: mpsc::Sender<(NodeId, MediaReport)>,
+    /// The host's sound as this window hears it; one accepted stream is what
+    /// shows the window's Sound button (ADR 0171).
+    audio_in: Arc<AudioMeter>,
+    /// The window's Sound button: `true` while it has the host's sound muted,
+    /// read by the speakers of every media pass (ADR 0171).
+    audio_muted: Arc<AtomicBool>,
+}
+
+impl ViewFeed {
+    /// Whether the host's sound has reached this window yet (ADR 0171).
+    fn audio_heard(&self) -> bool {
+        self.audio_in.snapshot().streams > 0
+    }
 }
 
 /// Live view feeds by window label, shared between the actor and the IPC layer.
@@ -2387,6 +2400,7 @@ impl ActorHandle {
             &response,
             feed.input.load(Ordering::Relaxed),
             feed.recording.load(Ordering::Relaxed),
+            feed.audio_heard(),
         ))
     }
 
@@ -2429,6 +2443,7 @@ impl ActorHandle {
             feed.slot.borrow().status,
             feed.input.load(Ordering::Relaxed),
             feed.recording.load(Ordering::Relaxed),
+            feed.audio_heard(),
             &frames,
             desync,
             feed.codec.load(Ordering::Relaxed),
@@ -2445,6 +2460,22 @@ impl ActorHandle {
     /// [`ActorError::UnknownPeer`] if no view window belongs to `label`.
     pub fn view_media_stats(&self, label: &str) -> Result<MediaStatsSnapshot, ActorError> {
         Ok(self.view_feed(label)?.bitstream.stats())
+    }
+
+    /// Guest side: mutes or unmutes the host's sound in `label`'s view window,
+    /// on this machine only (ADR 0171). The audio stream keeps arriving and
+    /// being decoded; only the speakers stop, and nothing is said to the host.
+    ///
+    /// Answered off the actor loop, like [`Self::view_media_stats`]: it flips
+    /// a flag the window's speakers read, and nothing else depends on it.
+    ///
+    /// # Errors
+    /// [`ActorError::UnknownPeer`] if no view window belongs to `label`.
+    pub fn view_audio_mute(&self, label: &str, muted: bool) -> Result<(), ActorError> {
+        self.view_feed(label)?
+            .audio_muted
+            .store(muted, Ordering::Relaxed);
+        Ok(())
     }
 
     /// The live feed behind one view window's label.
@@ -4866,6 +4897,10 @@ struct ViewState {
     /// The host's sound as this window hears it, across every media pass
     /// (ADR 0147).
     audio_in: Arc<AudioMeter>,
+    /// Whether the window's Sound button has the host's sound muted, across
+    /// every media pass and a session coming back into the window; a new
+    /// window starts unmuted (ADR 0171).
+    audio_muted: Arc<AtomicBool>,
     /// This window's microphone while the user has it on (ADR 0147).
     mic: Option<MicSession>,
     /// What the microphone sent, across every time it was on.
@@ -10622,6 +10657,7 @@ impl Actor {
         // the picture uses (§4.1; ADR 0028).
         let media_connection = Arc::new(std::sync::Mutex::new(None::<PeerConnection>));
         let audio_in = Arc::new(AudioMeter::default());
+        let audio_muted = Arc::new(AtomicBool::new(false));
         let bitstream = Arc::new(BitstreamFeed::default());
         // A terminal session dials nothing here, and that is the whole
         // mechanism: the host starts its encode loop when it accepts
@@ -10641,6 +10677,7 @@ impl Actor {
                     bitstream: Arc::clone(&bitstream),
                     connection_cell: Arc::clone(&media_connection),
                     audio_in: Arc::clone(&audio_in),
+                    audio_muted: Arc::clone(&audio_muted),
                 },
                 Arc::clone(&slot_tx),
             )),
@@ -10677,6 +10714,8 @@ impl Actor {
                     codec: Arc::clone(&codec),
                     peer,
                     reports: self.reports_tx.clone(),
+                    audio_in: Arc::clone(&audio_in),
+                    audio_muted: Arc::clone(&audio_muted),
                 },
             );
         self.views.insert(
@@ -10705,6 +10744,7 @@ impl Actor {
                 task,
                 media_connection,
                 audio_in,
+                audio_muted,
                 mic: None,
                 mic_meter: Arc::default(),
                 surface,
@@ -10924,6 +10964,7 @@ impl Actor {
                         bitstream,
                         connection_cell: Arc::clone(&state.media_connection),
                         audio_in: Arc::clone(&state.audio_in),
+                        audio_muted: Arc::clone(&state.audio_muted),
                     },
                     Arc::clone(&state.slot_tx),
                 ))

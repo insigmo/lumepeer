@@ -57,6 +57,8 @@ export const VIEW_RESPONSE_HEADER_BYTES = 18;
 export const VIEW_FLAG_INPUT = 0b01;
 /** Flags byte bit: the host says it is recording this session (§17). */
 export const VIEW_FLAG_RECORDING = 0b10;
+/** Flags byte bit: the host's sound has reached this window (ADR 0171). */
+export const VIEW_FLAG_AUDIO = 0b1000;
 
 /** Logical identifiers at or above this value are pointer buttons, not keys. */
 export const POINTER_BUTTON_LOGICAL_BASE = 0xf0000000;
@@ -411,6 +413,11 @@ export interface ViewFrame {
    * is the rule the badge exists for (§2.2).
    */
   recording: boolean;
+  /**
+   * Whether the host's sound has reached this window, which is what shows
+   * its Sound button (ADR 0171).
+   */
+  audio: boolean;
   width: number;
   height: number;
   timestampUs: number;
@@ -438,6 +445,7 @@ export function decodeViewFrame(buffer: ArrayBuffer): ViewFrame {
     status,
     input: (flags & VIEW_FLAG_INPUT) !== 0,
     recording: (flags & VIEW_FLAG_RECORDING) !== 0,
+    audio: (flags & VIEW_FLAG_AUDIO) !== 0,
     width: header.getUint32(2, true),
     height: header.getUint32(6, true),
     // The timestamp only ever orders frames; Number is exact well past any

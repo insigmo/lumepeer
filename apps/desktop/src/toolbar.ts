@@ -1,7 +1,7 @@
 // Floating session toolbar of the remote-view window (design doc §11).
 //
 // A small draggable pill that follows the remote picture: drag handle,
-// settings, monitor picker, chat toggle, microphone toggle, Ctrl+Alt+Del,
+// settings, monitor picker, chat toggle, microphone and sound toggles, Ctrl+Alt+Del,
 // and a collapse button that hides everything but the pill until it is
 // expanded again. Every action goes
 // through the same injectable command surface the rest of the window uses,
@@ -63,6 +63,11 @@ export interface HostDisplayModesDto {
 /** How the toolbar talks to Tauri; injectable for tests. */
 export interface ToolbarCommands {
   micToggle(peer: string, on: boolean): Promise<void>;
+  /**
+   * Mutes or unmutes the host's sound in this window, on this machine only
+   * (ADR 0171): the host keeps sending it and is told nothing.
+   */
+  viewAudioMute(peer: string, muted: boolean): Promise<void>;
   /**
    * The host's clipboard, if it changed since the last check.
    *
@@ -141,6 +146,10 @@ export const tauriToolbarCommands: ToolbarCommands = {
   async micToggle(peer, on) {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('mic_toggle', { args: { peer, on } });
+  },
+  async viewAudioMute(peer, muted) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke('view_audio_mute', { args: { peer, muted } });
   },
   async clipboardPull(peer) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -370,6 +379,11 @@ export class ToolbarState {
   openPopover: 'settings' | 'monitors' | null = null;
   /** Guest microphone streaming state (mirrors the actor's). */
   micOn = false;
+  /**
+   * Whether the Sound button has the host's sound muted in this window
+   * (ADR 0171). Per window and never remembered: a new window plays it.
+   */
+  soundMuted = false;
   /** Monitors the host announced; empty until first fetched. */
   monitors: MonitorDto[] = [];
   /** Monitor currently being watched. */
@@ -461,6 +475,12 @@ export interface ToolbarHooks {
    */
   chatUnread(): boolean;
   /**
+   * Whether the host's sound has reached this window (ADR 0171). The Sound
+   * button shows only then: a host with no sound to send would leave it
+   * promising something that is not there.
+   */
+  hostAudio(): boolean;
+  /**
    * How the picture is laid out right now (§11).
    *
    * Read, never held: the window owns the layout, because the same three
@@ -511,6 +531,8 @@ const ICONS = {
   chatUnread: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 3v-3H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><circle cx="13" cy="3" r="3" fill="#f2b441" stroke="none"/></svg>`,
   mic: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
   micOff: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2M3 3l10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
+  sound: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.5L8 3v10L4.5 10H2V6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
+  soundOff: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.5L8 3v10L4.5 10H2V6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><path d="m10.5 6 4 4M14.5 6l-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
   record: html`<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="currentColor"/><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>`,
   // A bolt. The corner brackets this used to wear were the full-screen icon
   // with a gap in it, sitting one place away from the real full-screen
@@ -542,6 +564,7 @@ export function renderToolbar(
     toggleFullscreen(): void;
     toggleLocalCursor(): void;
     toggleMic(): void;
+    toggleSound(): void;
     sendCad(): void;
     askToRecord(): void;
     askToPower(mode: 'reboot' | 'shutdown'): void;
@@ -852,6 +875,19 @@ export function renderToolbar(
         >
           ${state.micOn ? ICONS.mic : ICONS.micOff}
         </button>
+        ${hooks.hostAudio()
+          ? html`<button
+              type="button"
+              class="toolbar-btn ${state.soundMuted ? '' : 'is-active'}"
+              data-testid="toolbar-sound"
+              aria-label=${t(locale, 'toolbar.sound')}
+              title=${t(locale, 'toolbar.sound')}
+              aria-pressed=${state.soundMuted ? 'false' : 'true'}
+              @click=${actions.toggleSound}
+            >
+              ${state.soundMuted ? ICONS.soundOff : ICONS.sound}
+            </button>`
+          : html``}
         <!-- No file button and no clipboard indicator: both were doors onto
              something that now happens by itself. Files travel on the
              ordinary Ctrl+C/Ctrl+V a person already uses (ADR 0047), and
@@ -1148,6 +1184,20 @@ export function mountToolbar(
           // Refused (no input grant, or no microphone capture on this
           // device; ADR 0147): stay off and say so.
           state.micOn = false;
+          draw();
+        });
+    },
+    toggleSound(): void {
+      const next = !state.soundMuted;
+      void commands
+        .viewAudioMute(peer, next)
+        .then(() => {
+          state.soundMuted = next;
+          draw();
+        })
+        .catch(() => {
+          // The view is gone: the button keeps saying what the speakers
+          // last did rather than claim a change that never happened.
           draw();
         });
     },

@@ -338,6 +338,7 @@ export const ar: Dictionary = {
   'toolbar.files': 'الملفات',
   'toolbar.files.pending': 'الملفات — يُعرض عليك ملف',
   'toolbar.mic': 'الميكروفون',
+  'toolbar.sound': 'الصوت',
   'toolbar.cad': 'إرسال Ctrl+Alt+Del إلى المضيف',
   'toolbar.record': 'اطلب من المضيف تسجيل هذه الجلسة',
   'toolbar.record.asked': 'تم إرسال طلب التسجيل؛ في انتظار الرد',
