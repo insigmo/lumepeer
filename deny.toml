@@ -34,6 +34,10 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant, unmaintained
     "RUSTSEC-2026-0371", # zbus_names, unmaintained
     "RUSTSEC-2026-0372", # zvariant_derive, unmaintained
+    # chrono reaches us only through wmi (netwatch, via iroh) on Windows.
+    # Unmaintained only, no CVE and no successor that wmi accepts; drop it
+    # once wmi moves off chrono.
+    "RUSTSEC-2026-0543", # chrono, unmaintained
 ]
 
 [licenses]
