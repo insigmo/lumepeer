@@ -28,6 +28,7 @@ function toolbarHooks(): ToolbarHooks {
     toggleChat: () => true,
     chatVisible: () => false,
     chatUnread: () => false,
+    hostAudio: () => false,
     openFiles: () => {},
     filesPending: () => false,
     toggleTerminal: () => false,
@@ -135,6 +136,7 @@ describe("the guest toolbar's clipboard indicator", () => {
   function commands(): ToolbarCommands & { clipboardPull: ReturnType<typeof vi.fn> } {
     return {
       micToggle: vi.fn().mockResolvedValue(undefined),
+      viewAudioMute: vi.fn().mockResolvedValue(undefined),
       clipboardPull: vi.fn().mockResolvedValue(null),
       sasRequest: vi.fn().mockResolvedValue(undefined),
       recordRequest: vi.fn().mockResolvedValue(undefined),
@@ -156,6 +158,7 @@ describe("the guest toolbar's clipboard indicator", () => {
       toggleFullscreen: () => {},
       toggleLocalCursor: () => {},
       toggleMic: () => {},
+      toggleSound: () => {},
       sendCad: () => {},
       askToRecord: () => {},
       askToPower: () => {},

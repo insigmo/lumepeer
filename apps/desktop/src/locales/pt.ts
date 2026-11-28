@@ -340,6 +340,7 @@ export const pt: Dictionary = {
   'toolbar.files': 'Ficheiros',
   'toolbar.files.pending': 'Ficheiros — é-lhe oferecido um ficheiro',
   'toolbar.mic': 'Microfone',
+  'toolbar.sound': 'Som',
   'toolbar.cad': 'Enviar Ctrl+Alt+Del para o host',
   'toolbar.record': 'Pedir ao host para gravar esta sessão',
   'toolbar.record.asked': 'Pedido de gravação enviado ao host; aguardando resposta',

@@ -889,10 +889,15 @@ pub const VIEW_FLAG_DESYNC: u8 = 0b0000_0100;
 /// decoder reset (like `desync`), so the window has to see it on every
 /// answer rather than fetch it once and risk missing a change.
 #[must_use]
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "each bool is one bit of the flags byte the window reads, named at the call site"
+)]
 pub fn encode_chunk_response(
     status: ViewStatus,
     input: bool,
     recording: bool,
+    audio: bool,
     frames: &[EncodedFrame],
     desync: bool,
     codec: u8,
@@ -906,6 +911,7 @@ pub fn encode_chunk_response(
     out.push(
         if input { VIEW_FLAG_INPUT } else { 0 }
             | if recording { VIEW_FLAG_RECORDING } else { 0 }
+            | if audio { VIEW_FLAG_AUDIO } else { 0 }
             | if desync { VIEW_FLAG_DESYNC } else { 0 },
     );
     out.extend_from_slice(
@@ -1065,6 +1071,10 @@ pub const VIEW_RESPONSE_HEADER_BYTES: usize = 18;
 pub const VIEW_FLAG_INPUT: u8 = 0b0000_0001;
 /// Flags byte bit: the host says it is recording this session (§17).
 pub const VIEW_FLAG_RECORDING: u8 = 0b0000_0010;
+/// Flags byte bit: the host's sound has reached this window — an audio
+/// stream was accepted — so its Sound button has something to mute
+/// (ADR 0171). The same bit in both responses.
+pub const VIEW_FLAG_AUDIO: u8 = 0b0000_1000;
 
 /// Serializes a slot for `view_next_frame`'s binary IPC response.
 ///
@@ -1077,15 +1087,18 @@ pub const VIEW_FLAG_RECORDING: u8 = 0b0000_0010;
 /// `session_grant` that lowers the role must be able to take the guest's input
 /// listeners away again (§8.1). `recording` has to for the same reason from
 /// the other direction — the indicator §2.2 requires cannot be a thing the
-/// window was told once and might now be wrong about.
+/// window was told once and might now be wrong about. `audio` rides along
+/// so the window learns the host's sound arrived without asking (ADR 0171).
 #[must_use]
-pub fn encode_view_response(slot: &ViewSlot, input: bool, recording: bool) -> Vec<u8> {
+pub fn encode_view_response(slot: &ViewSlot, input: bool, recording: bool, audio: bool) -> Vec<u8> {
     let frame = slot.frame.as_ref();
     let pixels = frame.map_or(&[][..], |f| f.data.as_slice());
     let mut out = Vec::with_capacity(VIEW_RESPONSE_HEADER_BYTES + pixels.len());
     out.push(slot.status.code());
     out.push(
-        if input { VIEW_FLAG_INPUT } else { 0 } | if recording { VIEW_FLAG_RECORDING } else { 0 },
+        if input { VIEW_FLAG_INPUT } else { 0 }
+            | if recording { VIEW_FLAG_RECORDING } else { 0 }
+            | if audio { VIEW_FLAG_AUDIO } else { 0 },
     );
     out.extend_from_slice(&frame.map_or(0, |f| f.width).to_le_bytes());
     out.extend_from_slice(&frame.map_or(0, |f| f.height).to_le_bytes());
@@ -2818,6 +2831,10 @@ pub struct MediaTarget {
     /// The host's sound as the window this loop feeds hears it: every audio
     /// stream a pass accepts reports here (ADR 0147).
     pub audio_in: Arc<AudioMeter>,
+    /// Whether the window's Sound button has the host's sound muted
+    /// (ADR 0171). Read by the speakers on every chunk; the stream itself is
+    /// received and decoded as usual.
+    pub audio_muted: Arc<AtomicBool>,
 }
 
 /// Guest side: dial media, decode, and keep the newest picture in `slot`.
@@ -2962,6 +2979,7 @@ async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bo
         target.tag.clone(),
         Arc::new(lumepeer_media::playout::platform_player),
         Arc::clone(&target.audio_in),
+        Arc::clone(&target.audio_muted),
     );
 
     // The sandboxed worker is spawned only once there is something to decode:
@@ -3441,6 +3459,11 @@ const SPEAKER_RETRY: Duration = Duration::from_secs(2);
 /// chunk. A device that fails mid-session — headphones unplugged — is
 /// reopened on the default one after [`SPEAKER_RETRY`] instead of leaving the
 /// rest of the session silent.
+///
+/// Muted by the view window's Sound button (ADR 0171), the thread keeps
+/// taking chunks and hands none of them on: it closes the device instead,
+/// which is the one way every backend has to drop what it still holds, and
+/// opens it again with the first chunk after the button is pressed again.
 struct Speakers {
     chunks: std::sync::mpsc::SyncSender<(Vec<i16>, u64)>,
     /// Where what reached the device, and what did not, is counted
@@ -3450,7 +3473,12 @@ struct Speakers {
 
 impl Speakers {
     /// Starts the playback thread; `None` when the OS refused a thread.
-    fn open(open_player: OpenPlayer, tag: String, meter: Arc<AudioMeter>) -> Option<Self> {
+    fn open(
+        open_player: OpenPlayer,
+        tag: String,
+        meter: Arc<AudioMeter>,
+        muted: Arc<AtomicBool>,
+    ) -> Option<Self> {
         let counted = Arc::clone(&meter);
         let (chunks, queue) =
             std::sync::mpsc::sync_channel::<(Vec<i16>, u64)>(SPEAKER_QUEUE_CHUNKS);
@@ -3462,6 +3490,12 @@ impl Speakers {
                 let mut warned = false;
                 // Ends when the stream does: its reader drops the sender.
                 while let Ok((samples, timestamp_us)) = queue.recv() {
+                    if muted.load(Ordering::Relaxed) {
+                        if let Some(mut device) = player.take() {
+                            device.stop();
+                        }
+                        continue;
+                    }
                     if player.is_none() && Instant::now() >= retry_at {
                         match open_player().and_then(|mut opened| opened.start().map(|()| opened)) {
                             Ok(opened) => {
@@ -3530,6 +3564,7 @@ async fn stream_audio_once(
     tag: &str,
     open_player: &OpenPlayer,
     meter: &Arc<AudioMeter>,
+    muted: &Arc<AtomicBool>,
 ) -> bool {
     let mut reader = match lumepeer_net::accept_audio_media_stream(connection).await {
         Ok(Some(reader)) => reader,
@@ -3550,8 +3585,12 @@ async fn stream_audio_once(
             return false;
         }
     };
-    let Some(speakers) = Speakers::open(Arc::clone(open_player), tag.to_owned(), Arc::clone(meter))
-    else {
+    let Some(speakers) = Speakers::open(
+        Arc::clone(open_player),
+        tag.to_owned(),
+        Arc::clone(meter),
+        Arc::clone(muted),
+    ) else {
         return false;
     };
     meter.stream_opened();
@@ -3612,11 +3651,12 @@ fn spawn_audio_pass(
     tag: String,
     open_player: OpenPlayer,
     meter: Arc<AudioMeter>,
+    muted: Arc<AtomicBool>,
 ) -> AbortOnDrop {
     AbortOnDrop(tokio::spawn(async move {
         let backoff = Duration::from_millis(MEDIA_REDIAL_BACKOFF_MS.max(1_000));
         loop {
-            let produced = stream_audio_once(&connection, &tag, &open_player, &meter).await;
+            let produced = stream_audio_once(&connection, &tag, &open_player, &meter, &muted).await;
             // A stream that carried audio and then ended may be followed by
             // another one — the host toggling audio off and on again.
             // One that never arrived means a video-only host: park, retry.
@@ -4056,6 +4096,7 @@ mod tests {
                 bitstream: Arc::new(BitstreamFeed::default()),
                 connection_cell: Arc::new(std::sync::Mutex::new(None)),
                 audio_in: Arc::default(),
+                audio_muted: Arc::default(),
             },
             Arc::new(slot_tx),
         );
@@ -4179,6 +4220,7 @@ mod tests {
                 move || Ok(Box::new(RecordingSpeakers(heard.clone())) as Box<dyn AudioPlayer>),
             ),
             Arc::clone(&received),
+            Arc::new(AtomicBool::new(false)),
         );
         let loudest = tokio::task::spawn_blocking(move || {
             let mut loudest = 0;
@@ -4220,6 +4262,58 @@ mod tests {
         assert_eq!(captured.streams, 1);
         assert!(captured.loud > 0, "{captured:?}");
         audio.abort();
+    }
+
+    /// ADR 0171: a muted window's speakers are handed nothing, and unmuting
+    /// plays the next chunk at once — no reconnect, and none of what arrived
+    /// while muted played late.
+    #[test]
+    fn muted_speakers_play_nothing_and_unmuting_plays_the_next_chunk() {
+        let (heard, played) = std::sync::mpsc::channel();
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opens = Arc::clone(&opened);
+        let meter = Arc::new(AudioMeter::default());
+        let muted = Arc::new(AtomicBool::new(true));
+        let speakers = Speakers::open(
+            Arc::new(move || {
+                opens.fetch_add(1, Ordering::Relaxed);
+                Ok(Box::new(RecordingSpeakers(heard.clone())) as Box<dyn AudioPlayer>)
+            }),
+            "test-peer".to_owned(),
+            Arc::clone(&meter),
+            Arc::clone(&muted),
+        )
+        .unwrap();
+        let chunk = |level: i16| vec![level; lumepeer_media::capture_audio::SAMPLES_PER_CHUNK * 2];
+
+        for _ in 0..3 {
+            speakers.play(chunk(1_000), 0);
+        }
+        assert!(
+            played.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a muted window's speakers were handed sound"
+        );
+        assert_eq!(
+            opened.load(Ordering::Relaxed),
+            0,
+            "a muted window opened a device"
+        );
+
+        muted.store(false, Ordering::Relaxed);
+        speakers.play(chunk(2_000), 0);
+        assert_eq!(
+            played.recv_timeout(Duration::from_secs(5)).unwrap(),
+            chunk(2_000),
+            "unmuting did not play the next chunk, or played a muted one"
+        );
+
+        muted.store(true, Ordering::Relaxed);
+        speakers.play(chunk(3_000), 0);
+        assert!(
+            played.recv_timeout(Duration::from_millis(300)).is_err(),
+            "muting again did not silence the speakers"
+        );
+        assert_eq!(meter.snapshot().played, 1);
     }
 
     /// A microphone "hearing" a 660 Hz tone, at roughly the pace a device
@@ -4371,7 +4465,7 @@ mod tests {
 
     #[test]
     fn the_frame_response_carries_the_header_even_with_no_frame() {
-        let bytes = encode_view_response(&ViewSlot::waiting(), false, false);
+        let bytes = encode_view_response(&ViewSlot::waiting(), false, false, false);
         assert_eq!(bytes.len(), VIEW_RESPONSE_HEADER_BYTES);
         assert_eq!(bytes[0], ViewStatus::Waiting.code());
         assert_eq!(bytes[1], 0);
@@ -4388,7 +4482,7 @@ mod tests {
                 data: vec![1, 2, 3, 4, 5, 6, 7, 8],
             }),
         };
-        let bytes = encode_view_response(&slot, true, false);
+        let bytes = encode_view_response(&slot, true, false, false);
         assert_eq!(bytes[0], ViewStatus::Live.code());
         assert_eq!(bytes[1], VIEW_FLAG_INPUT);
         assert_eq!(u32::from_le_bytes(bytes[2..6].try_into().unwrap()), 2);
@@ -4401,10 +4495,13 @@ mod tests {
 
         // The two flags are independent: a view-only session being recorded
         // must be able to say so without claiming an input grant it lacks.
-        let recorded = encode_view_response(&slot, false, true);
+        let recorded = encode_view_response(&slot, false, true, false);
         assert_eq!(recorded[1], VIEW_FLAG_RECORDING);
-        let both = encode_view_response(&slot, true, true);
+        let both = encode_view_response(&slot, true, true, false);
         assert_eq!(both[1], VIEW_FLAG_INPUT | VIEW_FLAG_RECORDING);
+        // ADR 0171: the host's sound arriving is a bit of its own.
+        let heard = encode_view_response(&slot, false, false, true);
+        assert_eq!(heard[1], VIEW_FLAG_AUDIO);
     }
 
     #[test]
@@ -4463,7 +4560,7 @@ mod tests {
     #[test]
     fn a_chunk_response_carries_every_frame_in_order() {
         let frames = [encoded(true, 1_000, 3), encoded(false, 2_000, 5)];
-        let bytes = encode_chunk_response(ViewStatus::Live, true, false, &frames, false, 0);
+        let bytes = encode_chunk_response(ViewStatus::Live, true, false, false, &frames, false, 0);
 
         assert_eq!(bytes[0], ViewStatus::Live.code());
         assert_eq!(bytes[1], VIEW_FLAG_INPUT);
@@ -4486,10 +4583,14 @@ mod tests {
     /// and there is no frame to carry it.
     #[test]
     fn an_empty_chunk_response_still_carries_the_status_and_flags() {
-        let bytes = encode_chunk_response(ViewStatus::SecureDesktop, false, true, &[], true, 0);
+        let bytes =
+            encode_chunk_response(ViewStatus::SecureDesktop, false, true, true, &[], true, 0);
         assert_eq!(bytes.len(), CHUNK_RESPONSE_HEADER_BYTES);
         assert_eq!(bytes[0], ViewStatus::SecureDesktop.code());
-        assert_eq!(bytes[1], VIEW_FLAG_RECORDING | VIEW_FLAG_DESYNC);
+        assert_eq!(
+            bytes[1],
+            VIEW_FLAG_RECORDING | VIEW_FLAG_AUDIO | VIEW_FLAG_DESYNC
+        );
     }
 
     /// ADR 0067: the negotiated codec rides the last header byte of every
@@ -4497,7 +4598,7 @@ mod tests {
     /// change (or the lack of one) on every poll rather than fetching it once.
     #[test]
     fn a_chunk_response_carries_the_negotiated_codec_byte() {
-        let bytes = encode_chunk_response(ViewStatus::Live, true, false, &[], false, 3);
+        let bytes = encode_chunk_response(ViewStatus::Live, true, false, false, &[], false, 3);
         assert_eq!(bytes.len(), CHUNK_RESPONSE_HEADER_BYTES);
         assert_eq!(bytes[8], 3);
     }
@@ -4857,7 +4958,7 @@ mod tests {
         current.status = ViewStatus::Reconnecting;
         let polled = slot_for_poll(&current, 7);
         assert_eq!(polled.status, ViewStatus::Reconnecting);
-        let bytes = encode_view_response(&polled, true, true);
+        let bytes = encode_view_response(&polled, true, true, false);
         assert_eq!(bytes[0], ViewStatus::Reconnecting.code());
         assert_eq!(bytes[1], VIEW_FLAG_INPUT | VIEW_FLAG_RECORDING);
         assert_eq!(

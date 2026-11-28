@@ -340,6 +340,7 @@ export const ru: Dictionary = {
   'toolbar.files': 'Файлы',
   'toolbar.files.pending': 'Файлы — вам предлагают файл',
   'toolbar.mic': 'Микрофон',
+  'toolbar.sound': 'Звук',
   'toolbar.cad': 'Отправить Ctrl+Alt+Del на хост',
   'toolbar.record': 'Попросить хост записать эту сессию',
   'toolbar.record.asked': 'Хосту отправлен запрос на запись; ожидание ответа',

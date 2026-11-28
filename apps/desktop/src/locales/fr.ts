@@ -342,6 +342,7 @@ export const fr: Dictionary = {
   'toolbar.files': 'Fichiers',
   'toolbar.files.pending': 'Fichiers — un fichier vous est proposé',
   'toolbar.mic': 'Microphone',
+  'toolbar.sound': 'Son',
   'toolbar.cad': "Envoyer Ctrl+Alt+Suppr à l'hôte",
   'toolbar.record': "Demander à l'hôte d'enregistrer cette session",
   'toolbar.record.asked': "Demande d'enregistrement envoyée à l'hôte ; en attente de réponse",

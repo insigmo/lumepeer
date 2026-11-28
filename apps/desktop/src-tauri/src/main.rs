@@ -711,6 +711,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::recording_toggle,
         commands::record_request,
         commands::mic_toggle,
+        commands::view_audio_mute,
         commands::sas_request,
         commands::monitor_select,
         commands::monitors_list,

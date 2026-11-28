@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUPPORTED_LOCALES, t } from './i18n';
 import type { SessionStatus } from './session-status';
 import { sessionStatus } from './session-status';
-import { recordingBadge, decodeViewFrame, VIEW_FLAG_INPUT, VIEW_FLAG_RECORDING } from './view-window';
+import {
+  recordingBadge,
+  decodeViewFrame,
+  VIEW_FLAG_AUDIO,
+  VIEW_FLAG_INPUT,
+  VIEW_FLAG_RECORDING,
+} from './view-window';
 
 const invoke = vi.fn().mockResolvedValue(null);
 
@@ -250,6 +256,9 @@ describe('the guest-side indicator', () => {
     const both = decodeViewFrame(frame(VIEW_FLAG_INPUT | VIEW_FLAG_RECORDING));
     expect(both.input).toBe(true);
     expect(both.recording).toBe(true);
+    expect(both.audio).toBe(false);
+    // ADR 0171: the host's sound arriving is a flag of its own.
+    expect(decodeViewFrame(frame(VIEW_FLAG_AUDIO)).audio).toBe(true);
   });
 
   it('renders a badge only while the host says it is recording', () => {
