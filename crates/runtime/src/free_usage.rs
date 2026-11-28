@@ -45,12 +45,13 @@ pub struct SystemClock;
 
 impl FreeClock for SystemClock {
     fn now(&self) -> FreeMoment {
-        use chrono::Datelike as _;
-
-        let now = chrono::Local::now();
-        let day = u32::try_from(now.year()).unwrap_or(0) * 10_000 + now.month() * 100 + now.day();
+        let now = jiff::Zoned::now();
+        let date = now.date();
+        let day = u32::try_from(date.year()).unwrap_or(0) * 10_000
+            + u32::try_from(date.month()).unwrap_or(0) * 100
+            + u32::try_from(date.day()).unwrap_or(0);
         FreeMoment {
-            unix: u64::try_from(now.timestamp()).unwrap_or(0),
+            unix: u64::try_from(now.timestamp().as_second()).unwrap_or(0),
             day,
         }
     }

@@ -65,8 +65,9 @@ fs4 = "1.1"
 # and it carries the FFI this crate forbids, the same way fs4 does.
 whoami = "2.1"
 # The local calendar day the free plan's allowance is counted in (ADR 0172).
-# Already in the tree, with its clock, through other dependencies.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Already in the tree through serde_with; chosen over chrono, which RustSec
+# flags as unmaintained (RUSTSEC-2026-0543, see deny.toml).
+jiff = "0.2"
 thiserror.workspace = true
 tracing.workspace = true
 
