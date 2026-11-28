@@ -12,6 +12,7 @@
 // panel and is never re-fetchable.
 
 import { html, nothing, type TemplateResult } from 'lit-html';
+import { keyed } from 'lit-html/directives/keyed.js';
 
 import type { Locale } from './i18n';
 import { t } from './i18n';
@@ -117,14 +118,35 @@ async function run(action: (invoke: Invoke) => Promise<void>, refresh: () => voi
   }
 }
 
-const ROLE_OPTIONS: readonly {
-  role: Role;
-  key: 'status.role.viewOnly' | 'status.role.controlLimited' | 'status.role.fullControl';
-}[] = [
-  { role: 'view_only', key: 'status.role.viewOnly' },
-  { role: 'control_limited', key: 'status.role.controlLimited' },
-  { role: 'full_control', key: 'status.role.fullControl' },
-];
+/** What each role is called here: the session card's own words for it. */
+const ROLE_LABELS: Readonly<
+  Record<Role, 'status.role.viewOnly' | 'status.role.controlLimited' | 'status.role.fullControl'>
+> = {
+  view_only: 'status.role.viewOnly',
+  control_limited: 'status.role.controlLimited',
+  full_control: 'status.role.fullControl',
+};
+
+/**
+ * The roles the list offers. `control_limited` is not one of them: it allows
+ * only what `config/control_policy.toml` lists, that list ships empty, and
+ * nothing in the app edits it. A host that already saved it still sees it as
+ * it is, in a row of its own that cannot be picked again once left
+ * (`savedLimitedOption`); the saved value never changes by itself.
+ */
+const ROLE_OPTIONS: readonly Role[] = ['view_only', 'full_control'];
+
+/** The saved `control_limited` role, shown as it is but not offered. */
+function savedLimitedOption(status: UnattendedStatus, locale: Locale): TemplateResult | typeof nothing {
+  if (status.role !== 'control_limited') {
+    return nothing;
+  }
+  return html`
+    <option value="control_limited" selected disabled data-testid="unattended-role-limited">
+      ${t(locale, 'unattended.role.controlLimitedCurrent')}
+    </option>
+  `;
+}
 
 /**
  * The provisioning sheet, shown once after the second factor is turned on.
@@ -241,24 +263,30 @@ export function unattendedSettings(
       ${totpSheet(locale)}
 
       <label class="unattended-role" for="unattended-role">${t(locale, 'unattended.role.label')}</label>
-      <select
-        id="unattended-role"
-        ?disabled=${busy}
-        @change=${(event: Event) => {
-          const role = (event.target as HTMLSelectElement).value as Role;
-          void run(async (invoke) => {
-            await invoke('unattended_set_role', { args: { role } });
-          }, onRefresh);
-        }}
-      >
-        ${ROLE_OPTIONS.map(
-          (option) => html`
-            <option value=${option.role} ?selected=${status.role === option.role}>
-              ${t(locale, option.key)}
-            </option>
-          `,
-        )}
-      </select>
+      <!-- Built afresh when the saved limited row comes or goes: an option
+           inserted into a live select does not take the selection over. -->
+      ${keyed(
+        status.role === 'control_limited',
+        html`<select
+          id="unattended-role"
+          ?disabled=${busy}
+          @change=${(event: Event) => {
+            const role = (event.target as HTMLSelectElement).value as Role;
+            void run(async (invoke) => {
+              await invoke('unattended_set_role', { args: { role } });
+            }, onRefresh);
+          }}
+        >
+          ${savedLimitedOption(status, locale)}
+          ${ROLE_OPTIONS.map(
+            (role) => html`
+              <option value=${role} ?selected=${status.role === role}>
+                ${t(locale, ROLE_LABELS[role])}
+              </option>
+            `,
+          )}
+        </select>`,
+      )}
 
       ${logonScreenToggle(status, locale, onRefresh)}
       ${acceptAfterSignInToggle(status, locale, onRefresh)}
@@ -324,7 +352,7 @@ function managedByService(
   locale: Locale,
   onRefresh: () => void,
 ): TemplateResult {
-  const role = ROLE_OPTIONS.find((option) => option.role === status.role);
+  const roleKey = ROLE_LABELS[status.role];
   return html`
     <section class="unattended-panel" aria-labelledby="unattended-heading" data-testid="unattended-managed">
       <h3 id="unattended-heading">${t(locale, 'unattended.heading')}</h3>
@@ -339,7 +367,7 @@ function managedByService(
               ${t(locale, status.totp_enabled ? 'unattended.totp.on' : 'unattended.totp.off')}
             </p>
             <p class="unattended-hint">
-              ${t(locale, 'unattended.role.label')}: ${role ? t(locale, role.key) : ''}
+              ${t(locale, 'unattended.role.label')}: ${roleKey ? t(locale, roleKey) : ''}
             </p>
           `
         : ''}

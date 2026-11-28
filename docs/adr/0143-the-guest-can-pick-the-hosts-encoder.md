@@ -131,3 +131,27 @@ locales.
   The recheck itself is the same `recheck_media_codec` the preset and the
   encoder pick drive, and those are covered.
 - Not yet seen on a real pair (beta) with this build.
+
+## Amendments
+
+### 2026-11-28 — the guest's encoder pick leaves the interface
+
+The owner decided on 2026-11-08, in the release audit
+(`docs/release-readiness/02-ui-cleanup.md`, task 1), that the switch goes
+entirely rather than behind a developer flag. This settles the first item of
+"Still open": the host chooses its encoder by itself (`Auto`), and the guest
+has no say.
+
+- **Gone:** the "Encoder" row of the view window's settings popover, its
+  strings in all 13 locales (`toolbar.settings.encoder`, `toolbar.encoder.*`),
+  and the guest's IPC commands `host_encoders` and `host_encoder_select`,
+  with their registration, `COMMANDS` entries and capability permissions.
+- **Kept:** the protocol of section 2. A host still sends `EncoderOptions`
+  and still acts on an `EncoderSelect`, because a guest released before this
+  change can still send one, and such a pick still overrides the host's rule
+  as section 2 describes. The runtime's `host_encoders` and
+  `host_encoder_select` stay too: its tests drive the protocol through them.
+  `EncoderChoice::H264Software` is never chosen at run time since openh264
+  left the build (ADR 0162); it stays a protocol value.
+- The statistics overlay still names the codec the picture arrives in. It is
+  a support tool, not a choice.

@@ -19,7 +19,6 @@ import type { Locale } from './i18n';
 import { t } from './i18n';
 import { SETTINGS_ICON } from './icons';
 import { CLIPBOARD_NOTE_MS } from './session-status';
-import { WireCodec } from './view-decoder';
 import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
@@ -59,56 +58,6 @@ export type HostDisplayModeUnavailableReason =
 export interface HostDisplayModesDto {
   modes: HostDisplayModeDto[];
   reason: HostDisplayModeUnavailableReason | null;
-}
-
-/**
- * The encoders a guest can ask its host to use for the picture (ADR 0143),
- * in the order the settings list shows them.
- */
-export const ENCODER_CHOICES = [
-  'auto',
-  'h264_hardware',
-  'h264_software',
-  'av1_hardware',
-  'av1_software',
-] as const;
-export type EncoderChoice = (typeof ENCODER_CHOICES)[number];
-
-/** The hardware and software encoder of each codec a picture can arrive in. */
-const CODEC_ENCODERS: Partial<Record<WireCodec, readonly [EncoderChoice, EncoderChoice]>> = {
-  [WireCodec.H264]: ['h264_hardware', 'h264_software'],
-  [WireCodec.Av1]: ['av1_hardware', 'av1_software'],
-};
-
-/**
- * What the host's "Automatic" encoder is using (ADR 0143), judged from the
- * codec the picture arrives in and what the host offered: that codec's
- * hardware encoder when the host has one, its software encoder otherwise,
- * which is the host's own rule. `null` before the first picture.
- *
- * Without it the row said only "Automatic", and a guest whose host was
- * already encoding AV1 in hardware read that as AV1 not being picked (ADR 0158).
- */
-export function autoEncoder(
-  codec: WireCodec | null,
-  available: readonly EncoderChoice[],
-): EncoderChoice | null {
-  const encoders = codec === null ? undefined : CODEC_ENCODERS[codec];
-  if (!encoders) {
-    return null;
-  }
-  const [hardware, software] = encoders;
-  return available.includes(hardware) ? hardware : software;
-}
-
-/**
- * What `host_encoders` hands back: what the host offered and what it is
- * using. Empty and `null` while the host has announced nothing — an older
- * host, or no picture yet.
- */
-export interface HostEncodersDto {
-  available: EncoderChoice[];
-  chosen: EncoderChoice | null;
 }
 
 /** How the toolbar talks to Tauri; injectable for tests. */
@@ -185,13 +134,6 @@ export interface ToolbarCommands {
    * acting; this call only says whether the request could be sent at all.
    */
   hostDisplaySetMode(peer: string, modeId: number): Promise<void>;
-  /** What the host could encode this picture with, and what it uses (ADR 0143). */
-  hostEncoders(peer: string): Promise<HostEncodersDto>;
-  /**
-   * Asks the host to encode this picture with `choice` (ADR 0143). The host
-   * restarts the picture's stream to apply it.
-   */
-  hostEncoderSelect(peer: string, choice: EncoderChoice): Promise<void>;
 }
 
 /** Default binding to the real IPC surface. */
@@ -253,15 +195,6 @@ export const tauriToolbarCommands: ToolbarCommands = {
     const { invoke } = await import('@tauri-apps/api/core');
     // `mode_id`, not `modeId`: same snake_case boundary as `monitor_id`.
     return invoke('host_display_set_mode', { args: { peer, mode_id: modeId } });
-  },
-  async hostEncoders(peer) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    // A bare `peer`, like `hostDisplayModes`.
-    return (await invoke('host_encoders', { peer })) as HostEncodersDto;
-  },
-  async hostEncoderSelect(peer, choice) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke('host_encoder_select', { args: { peer, choice } });
   },
 };
 
@@ -468,11 +401,6 @@ export class ToolbarState {
    */
   hostResolution: string | null = null;
   /**
-   * The encoders the host offered for this picture and the one in use, as
-   * last fetched (ADR 0143).
-   */
-  hostEncoders: HostEncodersDto = { available: [], chosen: null };
-  /**
    * Whether a recording request has already been sent this session.
    *
    * Only so the button can stop inviting a second press while the first is
@@ -541,11 +469,6 @@ export interface ToolbarHooks {
   displayMode(): DisplayMode;
   /** Asks the window to lay the picture out differently. */
   setDisplayMode(mode: DisplayMode): void;
-  /**
-   * The codec the picture arrives in right now, or `null` before the first
-   * one (ADR 0067). Read, so "Automatic" can say what it resolved to.
-   */
-  pictureCodec(): WireCodec | null;
   /**
    * The scale the picture is drawn at right now, as a whole percentage.
    *
@@ -625,7 +548,6 @@ export function renderToolbar(
     pickMonitor(id: number): void;
     pickQuality(preset: QualityPreset): void;
     pickHostResolution(key: string): void;
-    pickEncoder(choice: EncoderChoice): void;
     zoomBy(steps: number): void;
     beginDrag(event: PointerEvent): void;
     nudge(dx: number, dy: number): void;
@@ -653,10 +575,6 @@ export function renderToolbar(
   // #4).
   const hostDisplayModes = state.hostDisplayModes ?? { modes: [], reason: null };
   const hostResolutions = hostResolutionsFrom(hostDisplayModes.modes);
-  // Same guard again, for the encoder list (ADR 0143).
-  const hostEncoders = state.hostEncoders ?? { available: [], chosen: null };
-  const resolvedAuto =
-    hostEncoders.chosen === 'auto' ? autoEncoder(hooks.pictureCodec(), hostEncoders.available) : null;
   // Nothing picked yet means the host is still at the size it announced for
   // the monitor being watched, so that is what the select shows selected —
   // never a blank, and never the first row of a list the guest did not choose.
@@ -729,38 +647,6 @@ export function renderToolbar(
                 )}
               </select>
             </label>
-            <!-- ADR 0143. Every encoder is listed; the ones this host cannot
-                 use are greyed out rather than left off, so the list says
-                 what the host lacks. -->
-            <label class="toolbar-pop-row">
-              <span>${t(locale, 'toolbar.settings.encoder')}</span>
-              ${hostEncoders.chosen === null
-                ? html`<span data-testid="toolbar-encoder-empty">
-                    ${t(locale, 'toolbar.encoder.unavailable')}
-                  </span>`
-                : html`<select
-                    data-testid="toolbar-encoder"
-                    @change=${(event: Event) =>
-                      actions.pickEncoder((event.target as HTMLSelectElement).value as EncoderChoice)}
-                  >
-                    ${ENCODER_CHOICES.map(
-                      (choice) =>
-                        html`<option
-                          value=${choice}
-                          ?selected=${choice === hostEncoders.chosen}
-                          ?disabled=${!hostEncoders.available.includes(choice)}
-                        >
-                          ${choice === 'auto' && resolvedAuto !== null
-                            ? t(
-                                locale,
-                                'toolbar.encoder.autoResolved',
-                                t(locale, `toolbar.encoder.${resolvedAuto}` as TranslationKeyAlias),
-                              )
-                            : t(locale, `toolbar.encoder.${choice}` as TranslationKeyAlias)}
-                        </option>`,
-                    )}
-                  </select>`}
-            </label>
             <label class="toolbar-pop-row">
               <span>${t(locale, 'toolbar.settings.hostResolution')}</span>
               ${hostDisplayModes.modes.length === 0
@@ -801,7 +687,6 @@ export function renderToolbar(
               : html`<p class="toolbar-pop-note" data-testid="toolbar-cursor-embedded">
                   ${t(locale, 'toolbar.settings.cursorEmbedded')}
                 </p>`}
-            <p class="toolbar-pop-note">${t(locale, 'toolbar.settings.placeholder')}</p>
             <!-- ADR 0084. Two buttons rather than a mode picker and one
                  button: they are different decisions, and only one of them
                  ends remote access until somebody walks to the machine. The
@@ -1081,13 +966,6 @@ const TOOLBAR_INSET = 8;
 const CLIPBOARD_SYNC_POLL_INTERVAL_MS = 1000;
 
 /**
- * How long after an encoder pick the toolbar asks the host's list again
- * (ADR 0143): the guest redials the picture half a second after the host
- * stops it, and the new stream's announcement follows the redial.
- */
-const ENCODER_REFRESH_MS = 1500;
-
-/**
  * Wires the toolbar to the DOM: render loop, drag, popovers, and IPC.
  *
  * Returns a stop function that removes the global listeners; the container
@@ -1166,22 +1044,6 @@ export function mountToolbar(
     return monitor ? hostResolutionKey(monitor) : null;
   }
 
-  /** Asks for the host's encoder list again and redraws (ADR 0143). */
-  function refreshEncoders(): void {
-    void commands
-      .hostEncoders(peer)
-      .then((encoders) => {
-        state.hostEncoders = encoders;
-        draw();
-      })
-      .catch(() => {
-        // The session is gone or the window is not allowed: the row says the
-        // host offers no choice, never a select that silently does nothing.
-        state.hostEncoders = { available: [], chosen: null };
-        draw();
-      });
-  }
-
   /**
    * Switches the host's own screen to the resolution now selected.
    *
@@ -1257,11 +1119,6 @@ export function mountToolbar(
             state.hostDisplayModes = { modes: [], reason: 'no_modes_reported' };
             draw();
           });
-      }
-      // Asked every time: the list changes with each stream the host starts
-      // (ADR 0143), and the ask goes no further than this device.
-      if (which === 'settings') {
-        refreshEncoders();
       }
       draw();
     },
@@ -1367,16 +1224,6 @@ export function mountToolbar(
       state.hostResolution = key;
       applyHostResolution();
       draw();
-    },
-    pickEncoder(choice: EncoderChoice): void {
-      state.hostEncoders = { ...state.hostEncoders, chosen: choice };
-      draw();
-      void commands
-        .hostEncoderSelect(peer, choice)
-        // The host restarts the picture's stream and says what it settled
-        // on with the new one; ask again once that has had time to land.
-        .then(() => setTimeout(refreshEncoders, ENCODER_REFRESH_MS))
-        .catch(refreshEncoders);
     },
     zoomBy(steps: number): void {
       hooks.zoomBy(steps);

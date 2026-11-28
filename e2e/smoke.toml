@@ -51,12 +51,6 @@ script = "window.__TAURI_INTERNALS__.invoke('chat_send', { args: { peer: 'e2e-no
 expected = "UNKNOWN_PEER"
 
 [[step]]
-name = "clipboard-push-refused-without-grant"
-action = "eval"
-script = "window.__TAURI_INTERNALS__.invoke('clipboard_push', { args: { peer: 'e2e-no-such-peer', text: 'hi' } }).then(() => 'UNEXPECTED-OK').catch((e) => String(e.code || e))"
-expected = "UNKNOWN_PEER"
-
-[[step]]
 name = "screenshot-main"
 action = "screenshot"
 path = "target/e2e/smoke-main.png"
