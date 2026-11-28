@@ -12,7 +12,6 @@ export const en: Dictionary = {
   'consent.action.allowTerminal': 'Allow terminal',
   'consent.request.terminalBody':
     'They are asking for a terminal only: a shell on this computer, with no view of the screen and no keyboard or mouse. It can run beside the session that is in control.',
-  'invite.heading': 'Invite and connect',
   'invite.create': 'Create invite',
   // Used by the settings window (docs/bugs/05); the sidebar no longer offers
   // it, because reissuing retires every code already handed out (ADR 0016).
@@ -21,7 +20,6 @@ export const en: Dictionary = {
   'invite.connectLabel': 'Enter invite code:',
   'invite.connect': 'Connect',
   'invite.connectPlaceholder': 'Paste invite code here',
-  'invite.connecting': 'Connecting',
   'invite.connecting.dialing': 'Connecting',
   'invite.connecting.awaitingConsent': 'Waiting for the other device to answer',
   'invite.connecting.awaitingCredentials': 'The device is asking for a password',
@@ -272,7 +270,6 @@ export const en: Dictionary = {
   'fileManager.empty': 'This folder is empty.',
   'fileManager.truncated': 'Only the first entries are shown — this folder has more in it.',
   'fileManager.localUnreadable': 'That folder on this computer could not be opened.',
-  'fileManager.folder': 'Folder',
   'fileManager.download': 'Download',
   'fileManager.upload': 'Upload',
   'fileManager.refused.notGranted': 'The host has not allowed browsing its files.',
