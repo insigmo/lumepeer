@@ -190,7 +190,6 @@ export const tr: Dictionary = {
   'sidebar.inviteLabel': 'Davet kodunuz',
   'sidebar.copyCode': 'Davet kodunu kopyala',
   'sidebar.copied': 'Kopyalandı',
-  'sidebar.serverless': 'Sunucusuz',
   'sidebar.settings': 'Ayarlar',
   'sidebar.updateAvailable': (version) => `Güncelleme mevcut: ${version}`,
   'settings.heading': 'Ayarlar',

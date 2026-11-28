@@ -81,10 +81,13 @@ afterEach(() => {
 });
 
 describe('sidebar (task 1)', () => {
-  it('labels the network line "Serverless" and offers a settings button next to it', async () => {
+  // No network label: "Serverless" was jargon and not even accurate, since
+  // connections also go through relays, the DHT and Nostr.
+  it('carries no network label and offers a settings button in the footer', async () => {
     await boot();
     const tag = app().querySelector('.footer-tag');
-    expect(tag?.textContent).toContain('Serverless');
+    expect(tag).not.toBeNull();
+    expect(tag?.textContent).not.toContain('Serverless');
     expect(tag?.textContent).not.toContain('P2P');
 
     const button = app().querySelector<HTMLButtonElement>('.settings-btn');

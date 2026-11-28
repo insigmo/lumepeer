@@ -344,12 +344,6 @@ function renderNow(): void {
                 ${unattendedIndicator(unattended, locale)}
                 <div class="sidebar-divider"></div>
                 <div class="footer-tag">
-                  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-                    <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2" fill="none" />
-                    <ellipse cx="8" cy="8" rx="3" ry="6.5" stroke="currentColor" stroke-width="1.2" fill="none" />
-                    <line x1="1.5" y1="8" x2="14.5" y2="8" stroke="currentColor" stroke-width="1.2" />
-                  </svg>
-                  <span>${t(locale, 'sidebar.serverless')}</span>
                   ${versionButton()}
                   <button
                     type="button"

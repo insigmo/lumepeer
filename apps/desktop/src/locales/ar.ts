@@ -189,7 +189,6 @@ export const ar: Dictionary = {
   'sidebar.inviteLabel': 'رمز الدعوة الخاص بك',
   'sidebar.copyCode': 'نسخ رمز الدعوة',
   'sidebar.copied': 'تم النسخ',
-  'sidebar.serverless': 'بلا خوادم',
   'sidebar.settings': 'الإعدادات',
   'sidebar.updateAvailable': (version) => `يتوفر تحديث: ${version}`,
   'settings.heading': 'الإعدادات',
