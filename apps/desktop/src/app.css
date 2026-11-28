@@ -1417,88 +1417,6 @@ button.peer-card-face:disabled {
   height: 6px;
 }
 
-/* Port forwarding (ADR 0078). On the session's own row, under the file panel,
-   because it is the same kind of thing said about the same guest — and
-   because a tunnel that is carrying traffic must be visible next to the
-   switch that ends the session, not on a panel somebody has to find. */
-.connections-list .tunnel-panel {
-  flex-basis: 100%;
-  margin-top: 8px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-}
-
-.connections-list .tunnel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.connections-list .tunnel-panel h4 {
-  margin: 0;
-  font-size: var(--fs-micro);
-  font-weight: 600;
-  color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-/* Said in the accent colour on purpose: this is the line that means bytes are
-   moving through this machine into the network around it. */
-.connections-list .tunnel-active {
-  font-size: var(--fs-micro);
-  font-weight: 600;
-  color: var(--accent-text);
-}
-
-.connections-list .tunnel-panel p {
-  margin: 6px 0 0;
-  font-size: var(--fs-micro);
-  color: var(--text-2);
-}
-
-.connections-list .tunnel-targets {
-  list-style: none;
-  margin: 6px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.connections-list .tunnel-targets li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-micro);
-}
-
-.connections-list .tunnel-address {
-  font-weight: 600;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.connections-list .tunnel-streams {
-  color: var(--text-2);
-}
-
-.connections-list .tunnel-add {
-  display: flex;
-  align-items: end;
-  gap: 8px;
-  margin-top: 8px;
-  font-size: var(--fs-micro);
-}
-
-.connections-list .tunnel-add label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--text-2);
-}
-
 /* A remembered host is somewhere to go back to, so its whole face is the
    control (ADR 0094). Everything else that row used to carry side by side
    is in the menu beside it now, which styles its own items. */
@@ -1675,6 +1593,25 @@ button.peer-card-face:disabled {
   color: var(--text-2);
   line-height: 1.5;
   margin: 0 0 20px;
+}
+
+/* What full control hands over, read with the body before the buttons. The
+   body sits close above it; whichever of the two comes last keeps the gap to
+   the buttons. */
+.consent-backdrop .consent-description > p {
+  margin-bottom: 8px;
+}
+
+.consent-backdrop .consent-grants {
+  font-size: var(--fs-body);
+  color: var(--text-2);
+  line-height: 1.5;
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.consent-backdrop .consent-description > :last-child {
+  margin-bottom: 20px;
 }
 
 /* While the Lumepeer service hosts this machine, a guest's request is

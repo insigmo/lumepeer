@@ -5,14 +5,34 @@
 // reachable and screen-reader labelled — this screen has to pass an axe-core
 // audit before release.
 
-import { html, type TemplateResult } from 'lit-html';
+import { html, nothing, type TemplateResult } from 'lit-html';
 
-import type { Locale } from './i18n';
+import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
 import { peerDisplayName } from './peer-name';
 import type { SessionStatus } from './session-status';
 
 export type Role = 'view_only' | 'control_limited' | 'full_control';
+
+/**
+ * What full control hands over, one line each, in the words the host reads
+ * before the buttons. It follows `Grants::from_role` in
+ * `crates/core/src/consent.rs`; the test there that names every grant
+ * (`the_consent_dialog_names_every_grant_full_control_carries`) fails on a
+ * new field until somebody accounts for it, and this list is updated together
+ * with it. Seeing the screen, administrator prompts included, is said in the
+ * body instead, because view only carries that too. No port forwarding: no
+ * role carries `tunnel` (ADR 0078, amendment of 2026-11-28).
+ */
+export const FULL_CONTROL_GRANTS: readonly TranslationKey[] = [
+  'consent.full.input',
+  'consent.full.terminal',
+  'consent.full.reboot',
+  'consent.full.files',
+  'consent.full.clipboard',
+  'consent.full.recording',
+  'consent.full.displayMode',
+];
 
 async function grant(peer: string, role: Role): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -55,11 +75,29 @@ export function consentDialog(
 
   return html`
     <div class="consent-backdrop">
-      <section class="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+      <section
+        class="consent"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="consent-title"
+        aria-describedby="consent-description"
+      >
         <h1 id="consent-title">${t(locale, 'consent.request.title', request.peer_label)}</h1>
-        <p>
-          ${t(locale, request.terminal_only ? 'consent.request.terminalBody' : 'consent.request.body')}
-        </p>
+        <div id="consent-description" class="consent-description">
+          <p>
+            ${t(locale, request.terminal_only ? 'consent.request.terminalBody' : 'consent.request.body')}
+          </p>
+          ${request.terminal_only
+            ? // A terminal session carries the shell and nothing else, which
+              // its body already says; the list is what full control means
+              // for a screen session.
+              nothing
+            : html`
+                <ul class="consent-grants">
+                  ${FULL_CONTROL_GRANTS.map((key) => html`<li>${t(locale, key)}</li>`)}
+                </ul>
+              `}
+        </div>
         <div class="consent-actions">
           <button
             type="button"

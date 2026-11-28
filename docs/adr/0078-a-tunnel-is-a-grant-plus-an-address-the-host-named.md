@@ -2,6 +2,7 @@
 
 Status: accepted
 Date: 2026-09-10
+Amended: 2026-11-28 — no role carries the grant for the release (see Amendments)
 
 Follows [ADR 0048](0048-a-fifth-independent-grant-for-the-hosts-own-screen.md)
 in shape — a capability nothing already granted implies gets a flag of its
@@ -139,3 +140,53 @@ addresses this guest could have.
   dialog per address is a dialog that gets clicked through, and unlike the
   file case (ADR 0076) there is no grant already in force that covers the
   answer — the addresses *are* the decision.
+
+## Amendments
+
+### 2026-11-28 — the grant is not handed out for the release
+
+Owner decision for the release (`docs/release-readiness/04-consent-text.md`).
+
+**Context.** The mechanism works in Rust, but nothing in the product can use
+it. The host's address panel (`apps/desktop/src/tunnels.ts`) was imported by
+nothing but its own test, and the webview never calls the guest's
+`tunnel_open` or the host's `tunnel_status`. So a full-control session held a
+`tunnel` flag whose other half — an address the host named — could not be
+written anywhere. The consent screen would have been granting something the
+host has no way to see or shape, which is the "switch whose meaning nobody can
+state" this ADR set out to avoid.
+
+**Decision.**
+
+- `Grants::from_role` sets `tunnel: false` for every role, `FullControl`
+  included. This is the one point where ADR 0054 ("full control carries every
+  independent grant") no longer holds. `Grants::for_terminal` follows, since it
+  copies nothing but `terminal`.
+- **The other path is closed too.** `session_set_grant` was the one remaining
+  way to turn the flag on: in the main window's own hosting mode it passed
+  `allowed: true` straight to `SessionManager::set_grant`. It now refuses
+  `tunnel` with `allowed: true` (`CORE` / `NotPermitted`) before anything
+  reaches the actor; switching the flag *off* still works. When the Lumepeer
+  service hosts the machine (ADR 0169) the command already refused every
+  widening, and its channel only carries `LowerGrant`. Nothing else in the
+  tree raises the flag: the session host's own consent path raises
+  `secure_desktop_input` alone, the host panel only lowers, and a guest cannot
+  move a grant at all — the one grant it can even ask about is `recording`.
+- **The refusal sits at the IPC boundary, not in `crates/core`.**
+  `SessionManager::set_grant` and `Grants::set` still move the flag, so the
+  runtime's tunnel tests keep exercising the whole path end to end and the
+  feature can come back without rebuilding anything.
+- **Kept on purpose:** the `rd/tunnel/1` ALPN, `FEATURE_TUNNEL` and the three
+  control messages (`PROTOCOL_MINOR` 15), `crates/net/src/tunnel.rs` and its
+  tests, `SessionManager`'s address list, and the IPC commands `tunnel_open`,
+  `tunnel_status`, `tunnel_set_target` and `tunnel_close_all`. Without the
+  grant none of them reaches anything; keeping them makes bringing the
+  feature back an interface and two lines, not a rewrite.
+- **Removed:** the dead host panel (`tunnels.ts`, `tunnels.test.ts`), its
+  styles, and every `tunnel.*` translation key.
+
+**Bringing it back** takes all three: a host screen that names addresses for a
+session, `tunnel: full` in `from_role` (or a decision that it stays a separate
+host act), and lifting the refusal in `session_set_grant` — with the consent
+screen's full-control list (`apps/desktop/src/consent-dialog.ts`) and the test
+that enumerates `Grants` in `crates/core/src/consent.rs` updated together.
