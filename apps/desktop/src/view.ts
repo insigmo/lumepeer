@@ -994,7 +994,6 @@ async function main(): Promise<void> {
       },
       displayMode: () => layout.mode,
       setDisplayMode,
-      pictureCodec: () => lastCodec,
       zoomPercent: () =>
         Math.round(
           effectiveScale(layout, frameSize, viewportBox(), window.devicePixelRatio || 1) * 100,

@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { t } from './i18n';
 import {
-  autoEncoder,
   fpsFor,
   hostResolutionKey,
   hostResolutionsFrom,
@@ -21,7 +20,6 @@ import {
   type ToolbarControls,
   type ToolbarHooks,
 } from './toolbar';
-import { WireCodec } from './view-decoder';
 import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
@@ -54,8 +52,6 @@ function fakeCommands(): ToolbarCommands & {
   viewSetSize: ReturnType<typeof vi.fn>;
   hostDisplayModes: ReturnType<typeof vi.fn>;
   hostDisplaySetMode: ReturnType<typeof vi.fn>;
-  hostEncoders: ReturnType<typeof vi.fn>;
-  hostEncoderSelect: ReturnType<typeof vi.fn>;
 } {
   const commands = {
     micToggle: vi.fn().mockResolvedValue(undefined),
@@ -69,11 +65,6 @@ function fakeCommands(): ToolbarCommands & {
     viewSetSize: vi.fn().mockResolvedValue(undefined),
     hostDisplayModes: vi.fn().mockResolvedValue({ modes: [], reason: null }),
     hostDisplaySetMode: vi.fn().mockResolvedValue(undefined),
-    hostEncoders: vi.fn().mockResolvedValue({
-      available: ['auto', 'h264_software', 'av1_software'],
-      chosen: 'auto',
-    }),
-    hostEncoderSelect: vi.fn().mockResolvedValue(undefined),
   };
   return commands;
 }
@@ -88,7 +79,6 @@ type FakeHooks = ToolbarHooks & {
   isFullscreen: boolean;
   hasCursorChannel: boolean;
   drawsLocalCursor: boolean;
-  codec: WireCodec | null;
   controls: ToolbarControls | null;
 };
 
@@ -98,7 +88,6 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     isFullscreen: false,
     hasCursorChannel: true,
     drawsLocalCursor: true,
-    codec: null,
     controls: null,
     toggleChat: () => true,
     chatVisible: () => true,
@@ -118,7 +107,6 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
       hooks.isFullscreen = !hooks.isFullscreen;
     },
     cursorChannel: () => hooks.hasCursorChannel,
-    pictureCodec: () => hooks.codec,
     localCursor: () => hooks.drawsLocalCursor,
     toggleLocalCursor: () => {
       hooks.drawsLocalCursor = !hooks.drawsLocalCursor;
@@ -170,9 +158,6 @@ function draw(
       state.hostResolution = key;
       draw(state, commands, hooks);
     },
-    pickEncoder: (choice) => {
-      void commands.hostEncoderSelect('host-ab12', choice);
-    },
     zoomBy: () => {},
     beginDrag: () => {},
     nudge: () => {},
@@ -199,7 +184,6 @@ function noopActions(): Parameters<typeof renderToolbar>[4] {
     pickMonitor: () => {},
     pickQuality: () => {},
     pickHostResolution: () => {},
-    pickEncoder: () => {},
     zoomBy: () => {},
     beginDrag: () => {},
     nudge: () => {},
@@ -832,106 +816,21 @@ describe('the floating session toolbar', () => {
     }
   });
 
-  // ADR 0143: every encoder is listed, the ones the host cannot use are
-  // greyed out, and a pick goes to the host.
-  it('lists every encoder, greys out what the host lacks and sends a pick', async () => {
-    const commands = fakeCommands();
-    const stop = mountToolbar(
+  // The guest's encoder pick is gone from the interface (ADR 0143,
+  // amendment of 2026-11-28): the host chooses by itself, and the settings
+  // promise nothing that is not there.
+  it('offers no encoder choice and no "more settings" promise', () => {
+    renderToolbar(
       container,
+      stateWith({ openPopover: 'settings' }),
       'en',
-      'host-ab12',
-      commands,
       fakeHooks({ chatVisible: () => false }),
+      noopActions(),
     );
-    try {
-      container.querySelector<HTMLButtonElement>('[data-testid="toolbar-settings"]')?.click();
-      await vi.waitFor(() =>
-        expect(container.querySelector('[data-testid="toolbar-encoder"]')).not.toBeNull(),
-      );
-      const options = [
-        ...container.querySelectorAll<HTMLOptionElement>('[data-testid="toolbar-encoder"] option'),
-      ];
-      expect(options.map((option) => option.value)).toEqual([
-        'auto',
-        'h264_hardware',
-        'h264_software',
-        'av1_hardware',
-        'av1_software',
-      ]);
-      expect(options.filter((option) => option.disabled).map((option) => option.value)).toEqual([
-        'h264_hardware',
-        'av1_hardware',
-      ]);
-      expect(options.find((option) => option.selected)?.value).toBe('auto');
-      const select = container.querySelector<HTMLSelectElement>('[data-testid="toolbar-encoder"]');
-      if (select) {
-        select.value = 'av1_software';
-        select.dispatchEvent(new Event('change'));
-      }
-      await vi.waitFor(() =>
-        expect(commands.hostEncoderSelect).toHaveBeenCalledWith('host-ab12', 'av1_software'),
-      );
-    } finally {
-      stop();
-    }
-  });
-
-  // "Automatic" alone read as AV1 not being picked on a host that was
-  // already encoding AV1 in hardware: the row names what it resolved to.
-  it('names the encoder "Automatic" resolved to', async () => {
-    const commands = fakeCommands();
-    commands.hostEncoders.mockResolvedValue({
-      available: ['auto', 'h264_hardware', 'h264_software', 'av1_hardware', 'av1_software'],
-      chosen: 'auto',
-    });
-    const hooks = fakeHooks({ chatVisible: () => false });
-    hooks.codec = WireCodec.Av1;
-    const stop = mountToolbar(container, 'en', 'host-ab12', commands, hooks);
-    try {
-      container.querySelector<HTMLButtonElement>('[data-testid="toolbar-settings"]')?.click();
-      await vi.waitFor(() =>
-        expect(
-          container
-            .querySelector('[data-testid="toolbar-encoder"] option[value="auto"]')
-            ?.textContent?.trim(),
-        ).toBe('Automatic (AV1, hardware)'),
-      );
-    } finally {
-      stop();
-    }
-  });
-
-  it('resolves "Automatic" by the rule the host itself follows', () => {
-    expect(autoEncoder(null, ['auto', 'av1_hardware'])).toBeNull();
-    expect(autoEncoder(WireCodec.Av1, ['auto', 'av1_hardware', 'av1_software'])).toBe(
-      'av1_hardware',
-    );
-    expect(autoEncoder(WireCodec.Av1, ['auto', 'av1_software'])).toBe('av1_software');
-    expect(autoEncoder(WireCodec.H264, ['auto', 'h264_hardware'])).toBe('h264_hardware');
-    expect(autoEncoder(WireCodec.H264, ['auto', 'h264_software'])).toBe('h264_software');
-    expect(autoEncoder(WireCodec.Vp9, ['auto'])).toBeNull();
-  });
-
-  it('says the host offers no encoder choice when it announced none', async () => {
-    const commands = fakeCommands();
-    commands.hostEncoders.mockResolvedValue({ available: [], chosen: null });
-    const stop = mountToolbar(
-      container,
-      'en',
-      'host-ab12',
-      commands,
-      fakeHooks({ chatVisible: () => false }),
-    );
-    try {
-      container.querySelector<HTMLButtonElement>('[data-testid="toolbar-settings"]')?.click();
-      await vi.waitFor(() => expect(commands.hostEncoders).toHaveBeenCalled());
-      expect(container.querySelector('[data-testid="toolbar-encoder"]')).toBeNull();
-      expect(
-        container.querySelector('[data-testid="toolbar-encoder-empty"]')?.textContent?.trim(),
-      ).toBe('The host offers no choice of encoder.');
-    } finally {
-      stop();
-    }
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.querySelector('option[value="auto"]')).toBeNull();
+    expect(container.textContent).not.toContain('Encoder');
+    expect(container.textContent).not.toContain('More settings are on the way.');
   });
 
   it('tells the host the opening preset without waiting for anyone to touch the selector', async () => {
