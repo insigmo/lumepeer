@@ -36,8 +36,8 @@ this device watches, a screen, a shell or the file manager alike. Two
 sessions at once are counted once. A session waiting out a dropped link, or
 still waiting for consent, does not run.
 
-The count is kept per local calendar day (`chrono::Local`, already in the
-tree through other dependencies) and starts over when the date changes. It
+The count is kept per local calendar day (`jiff::Zoned::now`, the system
+time zone; chosen over `chrono`, which RustSec flags as unmaintained) and starts over when the date changes. It
 only advances while a *counted* session runs (§4).
 
 ### 2. The Trial counter is deleted, not reused
