@@ -1987,7 +1987,8 @@ impl ActorHandle {
     }
 
     /// Drops the device password remembered for one host, keeping its history
-    /// row (§8; ADR 0033).
+    /// row (§8; ADR 0033). The row's "sign in without asking" flag is
+    /// withdrawn with it (ADR 0106, amendment of 2026-11-28).
     ///
     /// Deleting the row does this too, but the two are not the same wish: a
     /// host worth keeping in the list is not necessarily one worth logging
@@ -6419,16 +6420,24 @@ impl Actor {
     }
 
     /// Forgets the password remembered for `host_tag`, keeping the tag set in
-    /// step. Forgetting one that was never stored is not an error.
+    /// step, and withdraws the host's "sign in without asking" flag with it.
+    /// Forgetting one that was never stored is not an error.
     ///
     /// The tag is dropped even when the keystore refuses the delete: the set
     /// exists to decide whether to *offer* the deletion, and repeating an
     /// offer that already failed once helps nobody. The warning is the record.
+    ///
+    /// The flag goes in the same act because it only ever means something
+    /// next to a password (`may_return_without_asking`). Left behind, it was
+    /// invisible and still set, and it made the next return silent again the
+    /// moment a password was saved for any other reason (ADR 0106, amendment
+    /// of 2026-11-28). Every path that forgets a password comes through here.
     fn forget_password(&mut self, host_tag: &str) {
         if let Err(error) = self.remembered_passwords.forget(host_tag) {
             tracing::warn!(%error, "could not forget a remembered device password");
         }
         self.remembered_password_tags.remove(host_tag);
+        self.history.set_trusted(host_tag, false);
     }
 
     /// Records one audit event against `peer` (§15; ADR 0041).
@@ -24266,6 +24275,13 @@ mod tests {
         label
     }
 
+    /// The one remembered host of a guest that has only ever reached one.
+    async fn only_history_row(guest: &ActorHandle) -> HistoryEntry {
+        let mut rows = guest.history().await.unwrap();
+        assert_eq!(rows.len(), 1, "one host, one remembered row");
+        rows.remove(0)
+    }
+
     /// §8: a trusted device reaching a host with a device password is asked
     /// for it, and a correct one starts the session at the host's configured
     /// role (ADR 0033).
@@ -24449,6 +24465,13 @@ mod tests {
 
         host.revoke(label).await.unwrap();
         wait_for_phase(&guest, ConnectPhase::Idle).await;
+        let host_row = only_history_row(&guest).await.peer_label;
+        assert!(
+            guest
+                .history_set_trusted(host_row.clone(), true)
+                .await
+                .unwrap()
+        );
 
         // The host's password changes; the guest's remembered copy is now
         // stale.
@@ -24464,6 +24487,14 @@ mod tests {
             !state.credentials_auto,
             "a refused auto-submit must fall back to showing the modal, not retry unseen"
         );
+        // The refusal forgot the password, and the flag went with it
+        // (ADR 0106, amendment of 2026-11-28).
+        let row = only_history_row(&guest).await;
+        assert!(!row.has_password);
+        assert!(
+            !row.trusted,
+            "a refused remembered password takes the silent return with it"
+        );
 
         // A human can still sign in with the new password — the failed
         // auto-attempt did not consume the credential form's own retry.
@@ -24472,6 +24503,62 @@ mod tests {
             .await
             .unwrap();
         wait_for_phase(&guest, ConnectPhase::Connected).await;
+    }
+
+    /// ADR 0106, amendment of 2026-11-28: the "sign in without asking" flag
+    /// lives only next to a remembered password. Forgetting the password
+    /// withdraws it in the same act, and saving a password again does not
+    /// bring it back — only somebody ticking it again does (ADR 0084 §6).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forgetting_the_password_withdraws_the_flag_and_saving_it_again_does_not_restore_it() {
+        let (host, _host_endpoint, _host_capture) = actor().await;
+        let (guest, _guest_endpoint, _guest_capture) = actor().await;
+        let label = trusted_host(&host, &guest).await;
+
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::AwaitingCredentials).await;
+        guest
+            .unattended_submit(DEVICE_PASSWORD.to_owned(), None, true)
+            .await
+            .unwrap();
+        wait_for_phase(&guest, ConnectPhase::Connected).await;
+        host.revoke(label.clone()).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+
+        let host_row = only_history_row(&guest).await.peer_label;
+        assert!(
+            guest
+                .history_set_trusted(host_row.clone(), true)
+                .await
+                .unwrap()
+        );
+        let row = only_history_row(&guest).await;
+        assert!(row.has_password && row.trusted);
+
+        guest.history_forget_password(host_row).await.unwrap();
+        let row = only_history_row(&guest).await;
+        assert!(!row.has_password);
+        assert!(!row.trusted, "forgetting the password withdraws the flag");
+
+        // The password is saved again, the ordinary way.
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::AwaitingCredentials).await;
+        guest
+            .unattended_submit(DEVICE_PASSWORD.to_owned(), None, true)
+            .await
+            .unwrap();
+        wait_for_phase(&guest, ConnectPhase::Connected).await;
+        host.revoke(label).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+
+        let row = only_history_row(&guest).await;
+        assert!(row.has_password, "the password is remembered again");
+        assert!(
+            !row.trusted,
+            "saving a password is not somebody ticking the flag"
+        );
     }
 
     /// §8.2: passing the password is admission at the role the host
