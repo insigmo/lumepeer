@@ -5,7 +5,15 @@ export const pl: Dictionary = {
   'consent.none.body': 'Nikt obecnie nie prosi o połączenie.',
   'consent.request.title': (peer) => `${peer} chce się połączyć`,
   'consent.request.body':
-    'Zezwolenie na podgląd pozwala tej osobie zobaczyć ten ekran. Wejście, schowek, pliki i nagrywanie pozostają wyłączone, dopóki nie włączysz każdego z osobna.',
+    'Przy samym podglądzie ta osoba widzi ten ekran, także monity administratora (UAC). Pełna kontrola pozwala dodatkowo:',
+  'consent.full.input': 'używać myszy i klawiatury, także w oknach administratora',
+  'consent.full.terminal': 'otworzyć wiersz poleceń',
+  'consent.full.reboot':
+    'uruchomić ponownie lub wyłączyć ten komputer — po ostrzeżeniu na tym ekranie',
+  'consent.full.files': 'przesyłać pliki i przeglądać foldery',
+  'consent.full.clipboard': 'odczytywać i zmieniać schowek',
+  'consent.full.recording': 'nagrywać sesję',
+  'consent.full.displayMode': 'zmieniać rozdzielczość ekranu',
   'consent.action.deny': 'Odmów',
   'consent.action.allowView': 'Zezwól tylko na podgląd',
   'consent.action.allowFull': 'Zezwól na pełną kontrolę',

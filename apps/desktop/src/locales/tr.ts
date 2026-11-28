@@ -5,7 +5,15 @@ export const tr: Dictionary = {
   'consent.none.body': 'Şu anda kimse bağlanmak istemiyor.',
   'consent.request.title': (peer) => `${peer} bağlanmak istiyor`,
   'consent.request.body':
-    'Görüntülemeye izin vermek bu ekranı görmelerini sağlar. Giriş, pano, dosyalar ve kayıt, siz her birini ayrı ayrı etkinleştirene kadar kapalı kalır.',
+    'Yalnızca görüntülemede bu ekranı, yönetici (UAC) istemleri dahil görebilir. Tam kontrol ayrıca şunlara izin verir:',
+  'consent.full.input': 'Fareyi ve klavyeyi kullanmak, yönetici pencereleri dahil',
+  'consent.full.terminal': 'Komut satırı açmak',
+  'consent.full.reboot':
+    'Bu bilgisayarı yeniden başlatmak veya kapatmak; önce bu ekranda bir uyarı gösterilir',
+  'consent.full.files': 'Dosya aktarmak ve klasörlere göz atmak',
+  'consent.full.clipboard': 'Panoyu okumak ve değiştirmek',
+  'consent.full.recording': 'Oturumu kaydetmek',
+  'consent.full.displayMode': 'Ekran çözünürlüğünü değiştirmek',
   'consent.action.deny': 'Reddet',
   'consent.action.allowView': 'Yalnızca görüntülemeye izin ver',
   'consent.action.allowFull': 'Tam kontrole izin ver',
