@@ -341,6 +341,7 @@ export const tr: Dictionary = {
   'toolbar.files': 'Dosyalar',
   'toolbar.files.pending': 'Dosyalar — size bir dosya sunuluyor',
   'toolbar.mic': 'Mikrofon',
+  'toolbar.sound': 'Ses',
   'toolbar.cad': 'Ana bilgisayara Ctrl+Alt+Del gönder',
   'toolbar.record': 'Ana bilgisayardan bu oturumu kaydetmesini iste',
   'toolbar.record.asked': 'Ana bilgisayardan kayıt istendi; yanıt bekleniyor',

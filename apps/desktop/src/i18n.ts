@@ -392,6 +392,7 @@ export type TranslationKey =
   | 'toolbar.files'
   | 'toolbar.files.pending'
   | 'toolbar.mic'
+  | 'toolbar.sound'
   | 'toolbar.cad'
   | 'toolbar.record'
   | 'toolbar.record.asked'

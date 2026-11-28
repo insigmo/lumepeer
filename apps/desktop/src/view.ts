@@ -600,6 +600,10 @@ let status: ViewStatus = 'waiting';
 // Whether the host says it is recording. Repainted only on a change, like the
 // overlay: the badge is on every frame, the DOM work is not.
 let recording = false;
+// Whether the host's sound has reached this window. Its Sound button shows
+// only from then on: on a host that sends none it would offer to mute
+// nothing (ADR 0171).
+let hostAudio = false;
 let stopped = false;
 // Timestamp of the picture already painted, or 0 for none — sent back as
 // `since_us` so the actor can skip re-serializing pixels this window
@@ -774,11 +778,17 @@ function loop(): void {
 }
 
 /**
- * The three things every answer from the host carries, whichever path the
- * picture itself took: how the pipeline is doing, whether this session may
- * still send input, and whether the host says it is recording.
+ * The things every answer from the host carries, whichever path the picture
+ * itself took: how the pipeline is doing, whether this session may still send
+ * input, whether the host says it is recording, and whether its sound has
+ * arrived.
  */
-function applySessionFlags(frame: { status: ViewStatus; input: boolean; recording: boolean }): void {
+function applySessionFlags(frame: {
+  status: ViewStatus;
+  input: boolean;
+  recording: boolean;
+  audio: boolean;
+}): void {
   if (frame.status !== status) {
     status = frame.status;
     renderOverlay();
@@ -791,6 +801,10 @@ function applySessionFlags(frame: { status: ViewStatus; input: boolean; recordin
   if (frame.recording !== recording) {
     recording = frame.recording;
     renderRecording();
+  }
+  if (frame.audio !== hostAudio) {
+    hostAudio = frame.audio;
+    toolbar?.redraw();
   }
   // Nothing to point at while the input grant is withdrawn, so nothing to
   // draw a pointer for either.
@@ -972,6 +986,7 @@ async function main(): Promise<void> {
       chatUnread(): boolean {
         return chatUnread;
       },
+      hostAudio: () => hostAudio,
       openFiles(): void {
         openFileManager();
       },

@@ -328,6 +328,7 @@ export const zh: Dictionary = {
   'toolbar.files': '文件',
   'toolbar.files.pending': '文件 — 有文件等待你接收',
   'toolbar.mic': '麦克风',
+  'toolbar.sound': '声音',
   'toolbar.cad': '向主机发送 Ctrl+Alt+Del',
   'toolbar.record': '请求主机录制此会话',
   'toolbar.record.asked': '已向主机发送录制请求，正在等待回应',

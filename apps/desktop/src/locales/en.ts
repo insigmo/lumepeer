@@ -353,6 +353,7 @@ export const en: Dictionary = {
   'toolbar.files': 'Files',
   'toolbar.files.pending': 'Files — a file is offered to you',
   'toolbar.mic': 'Microphone',
+  'toolbar.sound': 'Sound',
   'toolbar.cad': 'Send Ctrl+Alt+Del to the host',
   'toolbar.record': 'Ask the host to record this session',
   'toolbar.record.asked': 'Asked the host to record; waiting for an answer',

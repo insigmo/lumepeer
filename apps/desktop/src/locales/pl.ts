@@ -341,6 +341,7 @@ export const pl: Dictionary = {
   'toolbar.files': 'Pliki',
   'toolbar.files.pending': 'Pliki — ktoś proponuje Ci plik',
   'toolbar.mic': 'Mikrofon',
+  'toolbar.sound': 'Dźwięk',
   'toolbar.cad': 'Wyślij Ctrl+Alt+Del do hosta',
   'toolbar.record': 'Poproś hosta o nagranie tej sesji',
   'toolbar.record.asked': 'Wysłano do hosta prośbę o nagranie; oczekiwanie na odpowiedź',

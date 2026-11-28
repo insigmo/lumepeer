@@ -43,6 +43,7 @@ const MONITORS: MonitorDto[] = [
 
 function fakeCommands(): ToolbarCommands & {
   micToggle: ReturnType<typeof vi.fn>;
+  viewAudioMute: ReturnType<typeof vi.fn>;
   sasRequest: ReturnType<typeof vi.fn>;
   recordRequest: ReturnType<typeof vi.fn>;
   monitorsList: ReturnType<typeof vi.fn>;
@@ -55,6 +56,7 @@ function fakeCommands(): ToolbarCommands & {
 } {
   const commands = {
     micToggle: vi.fn().mockResolvedValue(undefined),
+    viewAudioMute: vi.fn().mockResolvedValue(undefined),
     clipboardPull: vi.fn().mockResolvedValue(null),
     sasRequest: vi.fn().mockResolvedValue(undefined),
     recordRequest: vi.fn().mockResolvedValue(undefined),
@@ -92,6 +94,7 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     toggleChat: () => true,
     chatVisible: () => true,
     chatUnread: () => false,
+    hostAudio: () => false,
     openFiles: () => {},
     filesPending: () => false,
     toggleTerminal: () => false,
@@ -146,6 +149,7 @@ function draw(
       draw(state, commands, hooks);
     },
     toggleMic: () => {},
+    toggleSound: () => {},
     sendCad: () => {},
     askToRecord: () => {},
     askToPower: () => {},
@@ -178,6 +182,7 @@ function noopActions(): Parameters<typeof renderToolbar>[4] {
     toggleFullscreen: () => {},
     toggleLocalCursor: () => {},
     toggleMic: () => {},
+    toggleSound: () => {},
     sendCad: () => {},
     askToRecord: () => {},
     askToPower: () => {},
@@ -1005,6 +1010,75 @@ describe('the floating session toolbar', () => {
     for (const button of Array.from(container.querySelectorAll('button'))) {
       expect(button.getAttribute('aria-label')).not.toBeNull();
       expect(button.disabled).toBe(false);
+    }
+  });
+});
+
+describe("the toolbar's Sound button (ADR 0171)", () => {
+  const sound = (): HTMLButtonElement | null =>
+    container.querySelector<HTMLButtonElement>('[data-testid="toolbar-sound"]');
+
+  it('shows only once the host has sent sound', () => {
+    let heard = false;
+    const hooks = fakeHooks({ hostAudio: () => heard });
+    const stop = mountToolbar(container, 'en', 'host-ab12', fakeCommands(), hooks);
+    try {
+      expect(sound()).toBeNull();
+      heard = true;
+      hooks.controls?.redraw();
+      expect(sound()).not.toBeNull();
+      expect(sound()?.getAttribute('aria-label')).toBe(t('en', 'toolbar.sound'));
+      // Playing is the starting state: nothing is remembered from an earlier
+      // window.
+      expect(sound()?.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      stop();
+    }
+  });
+
+  it('mutes and unmutes this window, and leaves the microphone alone', async () => {
+    const commands = fakeCommands();
+    const stop = mountToolbar(
+      container,
+      'en',
+      'host-ab12',
+      commands,
+      fakeHooks({ hostAudio: () => true }),
+    );
+    try {
+      sound()?.click();
+      await vi.waitFor(() => expect(sound()?.getAttribute('aria-pressed')).toBe('false'));
+      expect(commands.viewAudioMute).toHaveBeenLastCalledWith('host-ab12', true);
+
+      sound()?.click();
+      await vi.waitFor(() => expect(sound()?.getAttribute('aria-pressed')).toBe('true'));
+      expect(commands.viewAudioMute).toHaveBeenLastCalledWith('host-ab12', false);
+
+      expect(commands.micToggle).not.toHaveBeenCalled();
+      const mic = container.querySelector('[data-testid="toolbar-mic"]');
+      expect(mic?.getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      stop();
+    }
+  });
+
+  it('keeps showing what the speakers do when the press could not be sent', async () => {
+    const commands = fakeCommands();
+    commands.viewAudioMute.mockRejectedValue(new Error('gone'));
+    const stop = mountToolbar(
+      container,
+      'en',
+      'host-ab12',
+      commands,
+      fakeHooks({ hostAudio: () => true }),
+    );
+    try {
+      sound()?.click();
+      await vi.waitFor(() => expect(commands.viewAudioMute).toHaveBeenCalledWith('host-ab12', true));
+      await Promise.resolve();
+      expect(sound()?.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      stop();
     }
   });
 });

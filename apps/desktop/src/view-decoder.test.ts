@@ -77,6 +77,13 @@ describe('decodeViewChunk', () => {
     expect(decodeViewChunk(chunkResponse(1, 0b100, [])).desync).toBe(true);
   });
 
+  it("says when the host's sound has arrived, apart from every other flag (ADR 0171)", () => {
+    expect(decodeViewChunk(chunkResponse(1, 0b100, [])).audio).toBe(false);
+    const heard = decodeViewChunk(chunkResponse(1, 0b1000, []));
+    expect(heard.audio).toBe(true);
+    expect(heard.desync).toBe(false);
+  });
+
   it('refuses a response that claims more frames than it carries', () => {
     const buffer = chunkResponse(1, 0, [{ keyframe: true, timestampUs: 0, data: [1] }]);
     new DataView(buffer).setUint16(2, 4, true);
