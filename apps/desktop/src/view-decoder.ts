@@ -53,6 +53,12 @@ const CHUNK_FLAG_RECORDING = 0b010;
  * one thing a bitstream transport has to say that a pixel transport does not.
  */
 const CHUNK_FLAG_DESYNC = 0b100;
+/**
+ * Flags byte bit: the host's sound has reached this window, so the Sound
+ * button has something to mute (ADR 0171). The same bit `view_next_frame`
+ * uses.
+ */
+const CHUNK_FLAG_AUDIO = 0b1000;
 
 /**
  * Video codec identifier as [`MessageKind::MediaCodec`]'s wire byte and the
@@ -96,6 +102,8 @@ export interface ViewChunk {
   input: boolean;
   /** Whether the host says it is recording this session (§17). */
   recording: boolean;
+  /** Whether the host's sound has reached this window (ADR 0171). */
+  audio: boolean;
   /** Whether the decoder must be reset before these frames are used. */
   desync: boolean;
   /** The codec this batch of frames is encoded with (ADR 0067). */
@@ -161,6 +169,7 @@ export function decodeViewChunk(buffer: ArrayBuffer): ViewChunk {
     status,
     input: (flags & CHUNK_FLAG_INPUT) !== 0,
     recording: (flags & CHUNK_FLAG_RECORDING) !== 0,
+    audio: (flags & CHUNK_FLAG_AUDIO) !== 0,
     desync: (flags & CHUNK_FLAG_DESYNC) !== 0,
     codec,
     frames,

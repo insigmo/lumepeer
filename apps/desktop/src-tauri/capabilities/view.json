@@ -49,6 +49,7 @@
     "allow-terminal-poll",
     "allow-reboot-request",
     "allow-mic-toggle",
+    "allow-view-audio-mute",
     "allow-sas-request",
     "allow-record-request",
     "allow-monitor-select",

@@ -83,6 +83,7 @@ const COMMANDS: &[&str] = &[
     "recording_toggle",
     "record_request",
     "mic_toggle",
+    "view_audio_mute",
     "sas_request",
     "monitor_select",
     "monitors_list",

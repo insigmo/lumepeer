@@ -4058,6 +4058,36 @@ pub async fn mic_toggle(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ViewAudioMuteArgs {
+    /// Pseudonymized label of the host being watched.
+    pub peer: String,
+    /// `true` silences the host's sound in this window, `false` plays it
+    /// again (ADR 0171).
+    pub muted: bool,
+}
+
+/// Guest side: the view window's Sound button (ADR 0171).
+///
+/// Local to this machine: the host keeps sending its sound and is told
+/// nothing; this window's speakers stop taking it until the button is
+/// pressed again. No grant is involved — the sound is already this guest's
+/// to hear — so the only check is that the call comes from that peer's own
+/// view window.
+///
+/// # Errors
+/// [`IpcError`] when unallowed or no such view exists.
+#[tauri::command]
+pub async fn view_audio_mute(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: ViewAudioMuteArgs,
+) -> Result<(), IpcError> {
+    check_view_window(&window, &args.peer)?;
+    state.network.view_audio_mute(&args.peer, args.muted)?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SasRequestArgs {
     /// Pseudonymized label of the host being watched.
     pub peer: String,
@@ -5454,6 +5484,24 @@ mod tests {
                 assert!(
                     pilot.contains(&permission),
                     "capabilities/{file} grants {permission} and capabilities-pilot/{file} does not"
+                );
+            }
+        }
+    }
+
+    /// ADR 0171: the Sound button belongs to the view window and to nothing
+    /// else — it mutes that window's own speakers.
+    #[test]
+    fn only_the_view_window_may_mute_the_host_sound() {
+        for dir in ["capabilities", "capabilities-pilot"] {
+            assert!(
+                capability_commands(dir, "view.json").contains(&"view_audio_mute".to_owned()),
+                "{dir}/view.json does not allow view_audio_mute"
+            );
+            for file in ["main.json", "hostbar.json", "terminal.json"] {
+                assert!(
+                    !capability_commands(dir, file).contains(&"view_audio_mute".to_owned()),
+                    "{dir}/{file} allows view_audio_mute"
                 );
             }
         }

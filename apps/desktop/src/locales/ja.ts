@@ -338,6 +338,7 @@ export const ja: Dictionary = {
   'toolbar.files': 'ファイル',
   'toolbar.files.pending': 'ファイル — ファイルが届いています',
   'toolbar.mic': 'マイク',
+  'toolbar.sound': 'サウンド',
   'toolbar.cad': 'ホストに Ctrl+Alt+Del を送信',
   'toolbar.record': 'ホストにこのセッションの録画を依頼',
   'toolbar.record.asked': 'ホストに録画を依頼しました。応答を待っています',
