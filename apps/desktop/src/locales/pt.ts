@@ -461,10 +461,6 @@ export const pt: Dictionary = {
   'book.explain':
     'Confiar em um dispositivo não o deixa entrar por conta própria. Isso decide quem tem permissão para sequer tentar a senha do dispositivo.',
   'book.empty': 'Ainda não há dispositivos salvos. Salve um dispositivo a partir de uma conexão para que ele apareça aqui.',
-  'book.name.label': 'Nome',
-  'book.tags.label': 'Etiquetas separadas por vírgula',
-  'book.notes.label': 'Nota',
-  'book.save': 'Salvar',
   'book.remove': 'Esquecer',
   'book.remove.confirm': (name) => `Esquecer ${name}? Toda a confiança que ele tem também será removida.`,
   'book.trusted': 'Confiável',
@@ -476,8 +472,6 @@ export const pt: Dictionary = {
   'book.trust.cancel': 'Cancelar',
   'book.untrust.confirm': (name) =>
     `Parar de confiar em ${name}? Ele vai precisar de alguém aqui para aprová-lo novamente.`,
-  'book.filter.label': 'Filtrar por etiqueta',
-  'book.filter.all': 'Todas as etiquetas',
   'book.connected': 'Conectado agora',
   'book.addFromSession': 'Salvar este dispositivo',
   'creds.heading': 'Este dispositivo está pedindo uma senha',

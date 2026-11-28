@@ -1,21 +1,27 @@
-// Host-side address book: saved devices, tags and trust (§8; ADR 0034, ADR 0120).
+// Host-side address book: saved devices and trust (§8; ADR 0034, ADR 0120).
 //
 // Trust is the one control on this screen that widens what a stranger's
 // machine may do, so on this screen it never moves on a single click: turning
 // it back on opens a confirmation that says what the consequence is, in words,
 // before anything is sent. The one other way in is saving a device from its
 // session, which trusts it outright (ADR 0120). Everything else here is a
-// name, a tag or a note.
+// device's name.
 //
-// Names, tags and notes are free text the host typed. They are rendered
-// through `lit-html` bindings, which escape; nothing on this screen builds
-// markup by concatenating strings.
+// A device saved from its session is named after its machine (ADR 0121), and
+// a name the host gave it before is never overwritten. Tags and notes stay in
+// the stored entry, and a save carries them over unchanged, but this screen
+// neither shows nor filters by them.
+//
+// Names are free text, typed by the host or sent by the peer. They are
+// rendered through `lit-html` bindings, which escape; nothing on this screen
+// builds markup by concatenating strings.
 
-import { html, nothing, type TemplateResult } from 'lit-html';
+import { html, type TemplateResult } from 'lit-html';
 
 import type { Locale } from './i18n';
 import { t } from './i18n';
 import { askFirst } from './ask-first';
+import { peerDisplayName, type PeerDeviceFields } from './peer-name';
 
 /** One row of `address_book_list`. */
 export interface AddressBookEntry {
@@ -34,8 +40,6 @@ async function invoker(): Promise<Invoke> {
   return invoke as Invoke;
 }
 
-/** Tag currently filtering the list; empty means "all". */
-let tagFilter = '';
 /** Peer whose trust confirmation is open, if any. */
 let confirming: string | undefined;
 let onChange: (() => void) | undefined;
@@ -51,7 +55,6 @@ function notify(): void {
 
 /** Test seam: drops the transient state between cases. */
 export function resetAddressBookPanel(): void {
-  tagFilter = '';
   confirming = undefined;
 }
 
@@ -68,11 +71,6 @@ async function save(peer: string, name: string, tags: string[], notes: string): 
 async function forget(peer: string): Promise<void> {
   const invoke = await invoker();
   await invoke('address_book_remove', { args: { peer } });
-}
-
-/** Every tag in use, for the filter. */
-function allTags(entries: AddressBookEntry[]): string[] {
-  return [...new Set(entries.flatMap((entry) => entry.tags))].sort();
 }
 
 /**
@@ -142,34 +140,15 @@ export function addressBook(
   locale: Locale,
   onRefresh: () => void = () => {},
 ): TemplateResult {
-  const tags = allTags(entries);
-  const shown = tagFilter ? entries.filter((entry) => entry.tags.includes(tagFilter)) : entries;
   return html`
     <section class="address-book" aria-labelledby="address-book-heading">
       <h3 id="address-book-heading">${t(locale, 'book.heading')}</h3>
       <p class="address-book-explain">${t(locale, 'book.explain')}</p>
-      ${tags.length > 0
-        ? html`
-            <label class="book-filter-label" for="book-filter">${t(locale, 'book.filter.label')}</label>
-            <select
-              id="book-filter"
-              @change=${(event: Event) => {
-                tagFilter = (event.target as HTMLSelectElement).value;
-                notify();
-              }}
-            >
-              <option value="" ?selected=${tagFilter === ''}>${t(locale, 'book.filter.all')}</option>
-              ${tags.map(
-                (tag) => html`<option value=${tag} ?selected=${tagFilter === tag}>${tag}</option>`,
-              )}
-            </select>
-          `
-        : nothing}
-      ${shown.length === 0
+      ${entries.length === 0
         ? html`<p class="address-book-empty">${t(locale, 'book.empty')}</p>`
         : html`
             <ul class="address-book-list">
-              ${shown.map(
+              ${entries.map(
                 (entry) => html`
                   <li class="book-row" data-testid="book-row">
                     <span class="book-name">${entry.name || entry.peer_label}</span>
@@ -177,8 +156,6 @@ export function addressBook(
                     ${entry.connected
                       ? html`<span class="peer-meta book-connected">${t(locale, 'book.connected')}</span>`
                       : ''}
-                    ${entry.tags.map((tag) => html`<span class="book-tag">${tag}</span>`)}
-                    ${entry.notes ? html`<span class="book-note">${entry.notes}</span>` : ''}
                     <span class="book-trust-state" data-testid="book-trust-state"
                       >${t(locale, entry.trusted ? 'book.trusted' : 'book.untrusted')}</span
                     >
@@ -251,19 +228,29 @@ export function addressBook(
  * step nobody expected. Trust still moves only through
  * `address_book_set_trusted` — audited, and withdrawn with one untick on the
  * panel above — and never as a side effect of having connected (§2.1).
+ *
+ * The device is saved under the name its session card shows — the machine's
+ * own, or its label from a peer too old to send one (ADR 0121). `saved` is
+ * what the book already holds for it: a name other than the label was given
+ * on purpose and is kept, and tags and notes are carried over, because
+ * `address_book_upsert` replaces the whole entry.
  */
 export function saveDeviceButton(
-  peerLabel: string,
+  peer: PeerDeviceFields,
   locale: Locale,
   onRefresh: () => void = () => {},
+  saved?: AddressBookEntry,
 ): TemplateResult {
+  const peerLabel = peer.peer_label;
+  const named = saved !== undefined && saved.name !== '' && saved.name !== peerLabel;
+  const name = named ? saved.name : peerDisplayName(peer);
   return html`
     <button
       type="button"
       class="book-save-btn"
       aria-label=${`${t(locale, 'book.addFromSession')}: ${peerLabel}`}
       @click=${() => {
-        void save(peerLabel, peerLabel, [], '')
+        void save(peerLabel, name, saved?.tags ?? [], saved?.notes ?? '')
           .then(() => setTrusted(peerLabel, true))
           .then(onRefresh, (error: unknown) => {
             console.error('saving a device failed:', error);

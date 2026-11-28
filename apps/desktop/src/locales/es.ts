@@ -461,10 +461,6 @@ export const es: Dictionary = {
   'book.explain':
     'Confiar en un dispositivo no le permite entrar por sí solo. Determina quién puede intentar la contraseña del dispositivo.',
   'book.empty': 'Aún no hay dispositivos guardados. Guarde un dispositivo desde una conexión para que aparezca aquí.',
-  'book.name.label': 'Nombre',
-  'book.tags.label': 'Etiquetas, separadas por comas',
-  'book.notes.label': 'Nota',
-  'book.save': 'Guardar',
   'book.remove': 'Olvidar',
   'book.remove.confirm': (name) => `¿Olvidar ${name}? Toda confianza que tenga también se eliminará.`,
   'book.trusted': 'De confianza',
@@ -476,8 +472,6 @@ export const es: Dictionary = {
   'book.trust.cancel': 'Cancelar',
   'book.untrust.confirm': (name) =>
     `¿Dejar de confiar en ${name}? Volverá a necesitar que alguien lo apruebe aquí.`,
-  'book.filter.label': 'Filtrar por etiqueta',
-  'book.filter.all': 'Todas las etiquetas',
   'book.connected': 'Conectado ahora',
   'book.addFromSession': 'Guardar este dispositivo',
   'creds.heading': 'Este dispositivo solicita una contraseña',

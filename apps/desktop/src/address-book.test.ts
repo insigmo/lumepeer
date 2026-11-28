@@ -61,14 +61,12 @@ describe('address book', () => {
     );
   });
 
-  it('lists each device with its name, tags, note and trust state', () => {
+  it('lists each device with its name and trust state', () => {
     render(addressBook([office, home], 'en'), container);
 
     const rows = container.querySelectorAll('[data-testid="book-row"]');
     expect(rows).toHaveLength(2);
     expect(rows[0]?.querySelector('.book-name')?.textContent).toBe('Office workstation');
-    expect(rows[0]?.querySelector('.book-tag')?.textContent).toBe('work');
-    expect(rows[0]?.querySelector('.book-note')?.textContent).toBe('upstairs');
     const states = container.querySelectorAll('[data-testid="book-trust-state"]');
     expect(states[0]?.textContent?.trim()).toBe(t('en', 'book.untrusted'));
     expect(states[1]?.textContent?.trim()).toBe(t('en', 'book.trusted'));
@@ -149,21 +147,14 @@ describe('address book', () => {
     confirm.mockRestore();
   });
 
-  it('filters by tag without touching what is stored', () => {
-    render(addressBook([office, home], 'en'), container);
-    const filter = container.querySelector<HTMLSelectElement>('#book-filter');
-    expect(filter).not.toBeNull();
-
-    if (filter) {
-      filter.value = 'family';
-      filter.dispatchEvent(new Event('change'));
-    }
+  // Tags and notes stay in the stored entry but are off this screen until
+  // there is a way to type them (release-readiness batch 05).
+  it('shows neither tags, notes nor a tag filter', () => {
     render(addressBook([office, home], 'en'), container);
 
-    const rows = container.querySelectorAll('[data-testid="book-row"]');
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.querySelector('.book-name')?.textContent).toBe('Home laptop');
-    expect(invoke).not.toHaveBeenCalled();
+    expect(container.querySelector('select')).toBeNull();
+    expect(container.textContent).not.toContain('family');
+    expect(container.textContent).not.toContain('upstairs');
   });
 
   // The main window's `confirm` is tauri-plugin-dialog's async one.
@@ -228,7 +219,7 @@ describe('address book', () => {
 describe('saving a device from a session', () => {
   it('saves it and then trusts it, through the same audited command the checkbox uses (ADR 0120)', async () => {
     const onRefresh = vi.fn();
-    render(saveDeviceButton('guest-ab12', 'en', onRefresh), container);
+    render(saveDeviceButton({ peer_label: 'guest-ab12' }, 'en', onRefresh), container);
 
     container.querySelector<HTMLButtonElement>('.book-save-btn')?.click();
     await vi.waitFor(() => expect(onRefresh).toHaveBeenCalled());
@@ -241,11 +232,43 @@ describe('saving a device from a session', () => {
   it('does not trust a device whose save was refused', async () => {
     invoke.mockRejectedValueOnce(new Error('UNKNOWN_PEER'));
     const onRefresh = vi.fn();
-    render(saveDeviceButton('guest-ab12', 'en', onRefresh), container);
+    render(saveDeviceButton({ peer_label: 'guest-ab12' }, 'en', onRefresh), container);
 
     container.querySelector<HTMLButtonElement>('.book-save-btn')?.click();
     await vi.waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).not.toHaveBeenCalledWith('address_book_set_trusted', expect.anything());
+  });
+
+  /** The `args` of the one `address_book_upsert` a click sent. */
+  async function savedArgs(button: ReturnType<typeof saveDeviceButton>): Promise<unknown> {
+    render(button, container);
+    container.querySelector<HTMLButtonElement>('.book-save-btn')?.click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('address_book_set_trusted', expect.anything()));
+    return (invoke.mock.calls.find(([command]) => command === 'address_book_upsert')?.[1] as { args: unknown })
+      .args;
+  }
+
+  it('names the device after its machine (ADR 0121)', async () => {
+    expect(
+      await savedArgs(saveDeviceButton({ peer_label: 'guest-ab12', device_name: 'Office PC' }, 'en')),
+    ).toEqual({ peer: 'guest-ab12', name: 'Office PC', tags: [], notes: '' });
+  });
+
+  it('renames an entry still called by its label, keeping its tags and note', async () => {
+    const unnamed = { ...office, name: 'guest-ab12' };
+    expect(
+      await savedArgs(
+        saveDeviceButton({ peer_label: 'guest-ab12', device_name: 'Office PC' }, 'en', () => {}, unnamed),
+      ),
+    ).toEqual({ peer: 'guest-ab12', name: 'Office PC', tags: ['work'], notes: 'upstairs' });
+  });
+
+  it('never overwrites a name the host gave the device', async () => {
+    expect(
+      await savedArgs(
+        saveDeviceButton({ peer_label: 'guest-ab12', device_name: 'Office PC' }, 'en', () => {}, office),
+      ),
+    ).toEqual({ peer: 'guest-ab12', name: 'Office workstation', tags: ['work'], notes: 'upstairs' });
   });
 });
