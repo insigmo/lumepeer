@@ -440,6 +440,7 @@ export const tr: Dictionary = {
   'unattended.totp.uriLabel': 'Kurulum bağlantısı',
   'unattended.totp.done': 'Tamam',
   'unattended.role.label': 'Bu şekilde oturum açan bir cihaz şunu alır:',
+  'unattended.role.controlLimitedCurrent': 'sınırlı kontrol (mevcut)',
   'unattended.needsTrust': 'Önce bir cihaz parolası belirleyin.',
   'unattended.logonScreen.label': 'Windows oturum açma ekranında da',
   'unattended.logonScreen.note':

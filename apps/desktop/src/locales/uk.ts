@@ -440,6 +440,7 @@ export const uk: Dictionary = {
   'unattended.totp.uriLabel': 'Посилання для налаштування',
   'unattended.totp.done': 'Готово',
   'unattended.role.label': 'Пристрій, що входить у такий спосіб, отримує',
+  'unattended.role.controlLimitedCurrent': 'обмежене керування (поточне)',
   'unattended.needsTrust': 'Спочатку задайте пароль пристрою.',
   'unattended.logonScreen.label': 'Також на екрані входу до Windows',
   'unattended.logonScreen.note':

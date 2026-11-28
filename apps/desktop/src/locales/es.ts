@@ -440,6 +440,7 @@ export const es: Dictionary = {
   'unattended.totp.uriLabel': 'Enlace de configuración',
   'unattended.totp.done': 'Hecho',
   'unattended.role.label': 'Un dispositivo que inicia sesión así obtiene',
+  'unattended.role.controlLimitedCurrent': 'control limitado (actual)',
   'unattended.needsTrust': 'Establezca primero una contraseña de dispositivo.',
   'unattended.logonScreen.label': 'También en la pantalla de inicio de sesión de Windows',
   'unattended.logonScreen.note':

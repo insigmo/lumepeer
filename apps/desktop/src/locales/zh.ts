@@ -424,6 +424,7 @@ export const zh: Dictionary = {
   'unattended.totp.uriLabel': '设置链接',
   'unattended.totp.done': '完成',
   'unattended.role.label': '以此方式登录的设备将获得',
+  'unattended.role.controlLimitedCurrent': '受限控制（当前）',
   'unattended.needsTrust': '请先设置设备密码。',
   'unattended.logonScreen.label': '在 Windows 登录屏幕上也可访问',
   'unattended.logonScreen.note':

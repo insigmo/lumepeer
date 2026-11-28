@@ -466,6 +466,7 @@ export const en: Dictionary = {
   'unattended.totp.uriLabel': 'Setup link',
   'unattended.totp.done': 'Done',
   'unattended.role.label': 'A device that logs in this way gets',
+  'unattended.role.controlLimitedCurrent': 'limited control (current)',
   'unattended.needsTrust': 'Set a device password first.',
   'unattended.logonScreen.label': 'Also at the sign-in screen',
   'unattended.logonScreen.note':

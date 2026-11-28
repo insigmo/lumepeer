@@ -434,6 +434,7 @@ export const ar: Dictionary = {
   'unattended.totp.uriLabel': 'رابط الإعداد',
   'unattended.totp.done': 'تم',
   'unattended.role.label': 'الجهاز الذي يدخل بهذه الطريقة يحصل على',
+  'unattended.role.controlLimitedCurrent': 'تحكم محدود (الحالي)',
   'unattended.needsTrust': 'عيّن كلمة مرور الجهاز أولًا.',
   'unattended.logonScreen.label': 'وأيضًا على شاشة تسجيل الدخول إلى Windows',
   'unattended.logonScreen.note':
