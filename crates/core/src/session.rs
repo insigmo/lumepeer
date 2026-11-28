@@ -1351,10 +1351,17 @@ mod tests {
         let mut manager = SessionManager::new();
         manager.grant(peer(1), Role::FullControl).unwrap();
 
-        // Full control carries the flag, and the list starts empty: a session
-        // that may tunnel reaches nowhere until the host says where.
-        assert!(manager.grants(&peer(1)).is_some_and(|g| g.tunnel));
+        // Full control no longer carries the flag (ADR 0078, amendment of
+        // 2026-11-28), and the list starts empty: nothing reaches anywhere.
+        assert!(manager.grants(&peer(1)).is_some_and(|g| !g.tunnel));
         assert!(manager.tunnel_targets(&peer(1)).is_empty());
+        assert!(!manager.tunnel_allows(&peer(1), "127.0.0.1", 8080));
+
+        // The mechanism stays. Switched on by hand, the flag alone still
+        // reaches nowhere until the host says where.
+        manager
+            .set_grant(peer(1), IndependentGrant::Tunnel, true)
+            .unwrap();
         assert!(!manager.tunnel_allows(&peer(1), "127.0.0.1", 8080));
 
         let target = TunnelTarget::loopback("127.0.0.1", 8080).unwrap();
