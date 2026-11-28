@@ -812,6 +812,54 @@ mod tests {
         assert!(grants.input);
     }
 
+    /// The consent screen tells the host, in plain words, what full control
+    /// hands over (`docs/release-readiness/04-consent-text.md`). This names
+    /// every field of [`Grants`] with no `..`, so a new grant does not compile
+    /// here until somebody has decided how the screen describes it.
+    ///
+    /// Update together with the list in apps/desktop/src/consent-dialog.ts
+    /// (`FULL_CONTROL_GRANTS`).
+    #[test]
+    fn the_consent_dialog_names_every_grant_full_control_carries() {
+        let Grants {
+            view,
+            input,
+            clipboard_read,
+            clipboard_write,
+            file_transfer,
+            file_browse,
+            recording,
+            display_mode,
+            secure_desktop,
+            tunnel,
+            terminal,
+            secure_desktop_input,
+            reboot,
+        } = Grants::from_role(Role::FullControl);
+
+        // The body, not the list: view only sees the screen too, UAC
+        // prompts included (ADR 0056).
+        assert!(view && secure_desktop);
+        // `consent.full.input`: the mouse and keyboard, administrator
+        // windows included (ADR 0061).
+        assert!(input && secure_desktop_input);
+        // `consent.full.terminal` (ADR 0079).
+        assert!(terminal);
+        // `consent.full.reboot`, after the on-screen warning (ADR 0084).
+        assert!(reboot);
+        // `consent.full.files`: transfer and browsing (ADR 0075).
+        assert!(file_transfer && file_browse);
+        // `consent.full.clipboard`: both directions.
+        assert!(clipboard_read && clipboard_write);
+        // `consent.full.recording`.
+        assert!(recording);
+        // `consent.full.displayMode` (ADR 0048).
+        assert!(display_mode);
+        // Not on the list, because full control does not carry it (ADR 0078,
+        // amendment of 2026-11-28).
+        assert!(!tunnel);
+    }
+
     #[test]
     fn secure_desktop_input_follows_full_control_and_toggles_on_its_own() {
         // Full control carries it; nothing below full control does (ADR 0061,

@@ -1595,6 +1595,25 @@ button.peer-card-face:disabled {
   margin: 0 0 20px;
 }
 
+/* What full control hands over, read with the body before the buttons. The
+   body sits close above it; whichever of the two comes last keeps the gap to
+   the buttons. */
+.consent-backdrop .consent-description > p {
+  margin-bottom: 8px;
+}
+
+.consent-backdrop .consent-grants {
+  font-size: var(--fs-body);
+  color: var(--text-2);
+  line-height: 1.5;
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.consent-backdrop .consent-description > :last-child {
+  margin-bottom: 20px;
+}
+
 /* While the Lumepeer service hosts this machine, a guest's request is
    answered in the service's own system dialog (ADR 0169 §5): this window only
    says so, in a line that covers nothing. */

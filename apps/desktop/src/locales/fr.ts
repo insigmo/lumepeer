@@ -5,7 +5,16 @@ export const fr: Dictionary = {
   'consent.none.body': 'Personne ne demande à se connecter pour le moment.',
   'consent.request.title': (peer) => `${peer} souhaite se connecter`,
   'consent.request.body':
-    "Accorder l'affichage lui permet de voir cet écran. La saisie, le presse-papiers, les fichiers et l'enregistrement restent désactivés tant que vous n'activez pas chacun séparément.",
+    'Avec l’affichage seul, la personne voit cet écran, y compris les demandes d’administrateur (UAC). Le contrôle total lui permet en plus de :',
+  'consent.full.input':
+    'utiliser la souris et le clavier, y compris dans les fenêtres d’administrateur',
+  'consent.full.terminal': 'ouvrir une invite de commandes',
+  'consent.full.reboot':
+    'redémarrer ou éteindre cet ordinateur, après un avertissement sur cet écran',
+  'consent.full.files': 'transférer des fichiers et parcourir les dossiers',
+  'consent.full.clipboard': 'lire et modifier le presse-papiers',
+  'consent.full.recording': 'enregistrer la session',
+  'consent.full.displayMode': 'changer la résolution de l’écran',
   'consent.action.deny': 'Refuser',
   'consent.action.allowView': 'Autoriser l\'affichage seul',
   'consent.action.allowFull': 'Autoriser le contrôle total',

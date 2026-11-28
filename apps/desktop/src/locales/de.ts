@@ -5,7 +5,15 @@ export const de: Dictionary = {
   'consent.none.body': 'Momentan möchte niemand eine Verbindung herstellen.',
   'consent.request.title': (peer) => `${peer} möchte sich verbinden`,
   'consent.request.body':
-    'Die Freigabe zum Ansehen lässt diesen Bildschirm sichtbar werden. Eingabe, Zwischenablage, Dateien und Aufzeichnung bleiben deaktiviert, bis Sie jede einzeln aktivieren.',
+    'Bei „Nur Ansicht“ sieht die Person diesen Bildschirm, auch Administratorabfragen (UAC). Vollzugriff erlaubt zusätzlich:',
+  'consent.full.input': 'Maus und Tastatur bedienen, auch in Administratorfenstern',
+  'consent.full.terminal': 'Eine Eingabeaufforderung öffnen',
+  'consent.full.reboot':
+    'Diesen Computer neu starten oder herunterfahren, nach einer Warnung auf diesem Bildschirm',
+  'consent.full.files': 'Dateien übertragen und Ordner durchsuchen',
+  'consent.full.clipboard': 'Die Zwischenablage lesen und ändern',
+  'consent.full.recording': 'Die Sitzung aufzeichnen',
+  'consent.full.displayMode': 'Die Bildschirmauflösung ändern',
   'consent.action.deny': 'Ablehnen',
   'consent.action.allowView': 'Nur Ansicht erlauben',
   'consent.action.allowFull': 'Vollzugriff erlauben',

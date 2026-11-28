@@ -6,8 +6,8 @@
 import { render } from 'lit-html';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { consentDialog } from './consent-dialog';
-import { t } from './i18n';
+import { consentDialog, FULL_CONTROL_GRANTS } from './consent-dialog';
+import { SUPPORTED_LOCALES, t } from './i18n';
 import type { SessionStatus } from './session-status';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
@@ -70,7 +70,50 @@ describe('consent dialog', () => {
     render(consentDialog(REQUEST, 'en'), container);
 
     expect(actions()).toEqual(['consent-action-deny', 'consent-action-view', 'consent-action-full']);
-    expect(container.textContent).toContain('Granting view');
+    expect(container.textContent).toContain(t('en', 'consent.request.body'));
+  });
+
+  it('lists what full control hands over inside the description, before the buttons', () => {
+    render(consentDialog(REQUEST, 'en'), container);
+
+    const dialog = container.querySelector('[role="dialog"]');
+    const describedBy = dialog?.getAttribute('aria-describedby') ?? '';
+    const description = describedBy ? container.querySelector(`#${describedBy}`) : null;
+    expect(description).not.toBeNull();
+    const items = Array.from(description?.querySelectorAll('ul > li') ?? []).map((li) =>
+      li.textContent?.trim(),
+    );
+    expect(items).toEqual(FULL_CONTROL_GRANTS.map((key) => t('en', key)));
+    expect(items).toHaveLength(7);
+
+    // Read before the buttons: the description comes first in the document.
+    const buttons = container.querySelector('.consent-actions');
+    expect(buttons).not.toBeNull();
+    expect(
+      (description?.compareDocumentPosition(buttons as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // Text only: the buttons are the same three, and nothing in the list is
+    // a switch.
+    expect(description?.querySelectorAll('button, input')).toHaveLength(0);
+  });
+
+  it('promises no per-permission switches and no port forwarding, in any language', () => {
+    expect(t('en', 'consent.request.body')).not.toMatch(/separately|one by one/i);
+    for (const locale of SUPPORTED_LOCALES) {
+      render(consentDialog(REQUEST, locale), container);
+      const items = container.querySelectorAll('.consent-grants > li');
+      expect(items).toHaveLength(FULL_CONTROL_GRANTS.length);
+      for (const item of Array.from(items)) {
+        expect(item.textContent?.trim()).not.toBe('');
+      }
+      expect(container.textContent).not.toMatch(/port forward|tunnel/i);
+      if (locale !== 'en') {
+        expect(t(locale, 'consent.request.body')).not.toBe(t('en', 'consent.request.body'));
+        for (const key of FULL_CONTROL_GRANTS) {
+          expect(t(locale, key), `${locale} ${key}`).not.toBe(t('en', key));
+        }
+      }
+    }
   });
 
   it('says a terminal request is a shell and nothing else, and has one yes', () => {
@@ -78,7 +121,8 @@ describe('consent dialog', () => {
 
     expect(actions()).toEqual(['consent-action-deny', 'consent-action-terminal']);
     expect(container.textContent).toContain('terminal only');
-    expect(container.textContent).not.toContain('Granting view');
+    expect(container.textContent).not.toContain(t('en', 'consent.request.body'));
+    expect(container.querySelector('.consent-grants')).toBeNull();
   });
 
   it('lets a terminal request in with the role that carries a shell', async () => {
