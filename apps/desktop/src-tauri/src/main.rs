@@ -682,7 +682,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::chat_send,
         commands::chat_transcript,
         commands::chat_mark_read,
-        commands::clipboard_push,
         commands::clipboard_pull,
         commands::file_accept,
         commands::file_abort,

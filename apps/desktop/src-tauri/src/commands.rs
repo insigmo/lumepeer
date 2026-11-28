@@ -2968,29 +2968,6 @@ pub async fn chat_mark_read(
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ClipboardPushArgs {
-    /// Pseudonymized label of the session partner.
-    pub peer: String,
-    /// UTF-8 text to sync, bounded by §9.2 inside the actor/core.
-    pub text: String,
-}
-
-/// Pushes the local clipboard text to `peer` (grant-gated, §8.2).
-///
-/// # Errors
-/// [`IpcError`] when unallowed or refused for lack of a grant.
-#[tauri::command]
-pub async fn clipboard_push(
-    window: Window,
-    state: tauri::State<'_, AppState>,
-    args: ClipboardPushArgs,
-) -> Result<(), IpcError> {
-    check_view_window(&window, &args.peer).or_else(|_| check_window(&window))?;
-    state.network.clipboard_push(args.peer, args.text).await?;
-    Ok(())
-}
-
 /// Pulls the newest inbound clipboard payload from `peer`, if any (§9.2).
 ///
 /// Pull semantics keep payloads off any broadcast surface (§15).
