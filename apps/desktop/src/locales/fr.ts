@@ -440,6 +440,7 @@ export const fr: Dictionary = {
   'unattended.totp.uriLabel': "Lien de configuration",
   'unattended.totp.done': 'Terminé',
   'unattended.role.label': 'Un appareil se connectant ainsi obtient',
+  'unattended.role.controlLimitedCurrent': 'contrôle limité (actuel)',
   'unattended.needsTrust': "Définissez d'abord un mot de passe pour l'appareil.",
   'unattended.logonScreen.label': "Aussi sur l'écran de connexion Windows",
   'unattended.logonScreen.note':

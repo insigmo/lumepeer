@@ -487,6 +487,7 @@ export type TranslationKey =
   | 'unattended.totp.uriLabel'
   | 'unattended.totp.done'
   | 'unattended.role.label'
+  | 'unattended.role.controlLimitedCurrent'
   | 'unattended.needsTrust'
   | 'unattended.logonScreen.label'
   | 'unattended.logonScreen.note'

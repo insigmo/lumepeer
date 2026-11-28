@@ -440,6 +440,7 @@ export const pl: Dictionary = {
   'unattended.totp.uriLabel': 'Link konfiguracyjny',
   'unattended.totp.done': 'Gotowe',
   'unattended.role.label': 'Urządzenie logujące się w ten sposób otrzymuje',
+  'unattended.role.controlLimitedCurrent': 'ograniczona kontrola (obecna)',
   'unattended.needsTrust': 'Najpierw ustaw hasło urządzenia.',
   'unattended.logonScreen.label': 'Także na ekranie logowania Windows',
   'unattended.logonScreen.note':

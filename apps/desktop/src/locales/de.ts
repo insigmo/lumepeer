@@ -440,6 +440,7 @@ export const de: Dictionary = {
   'unattended.totp.uriLabel': 'Einrichtungslink',
   'unattended.totp.done': 'Fertig',
   'unattended.role.label': 'Ein Gerät, das sich so anmeldet, erhält',
+  'unattended.role.controlLimitedCurrent': 'eingeschränkte Steuerung (aktuell)',
   'unattended.needsTrust': 'Legen Sie zuerst ein Gerätepasswort fest.',
   'unattended.logonScreen.label': 'Auch am Windows-Anmeldebildschirm',
   'unattended.logonScreen.note':

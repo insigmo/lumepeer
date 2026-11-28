@@ -434,6 +434,7 @@ export const ja: Dictionary = {
   'unattended.totp.uriLabel': '設定用リンク',
   'unattended.totp.done': '完了',
   'unattended.role.label': 'この方法でサインインしたデバイスが得る権限',
+  'unattended.role.controlLimitedCurrent': '限定的な操作（現在の設定）',
   'unattended.needsTrust': '先にデバイスパスワードを設定してください。',
   'unattended.logonScreen.label': 'Windows のサインイン画面でも',
   'unattended.logonScreen.note':

@@ -438,6 +438,7 @@ export const ru: Dictionary = {
   'unattended.totp.uriLabel': 'Ссылка для настройки',
   'unattended.totp.done': 'Готово',
   'unattended.role.label': 'Устройство, входящее таким способом, получает',
+  'unattended.role.controlLimitedCurrent': 'ограниченное управление (текущее)',
   'unattended.needsTrust': 'Сначала задайте пароль устройства.',
   'unattended.logonScreen.label': 'Также на экране входа в Windows',
   'unattended.logonScreen.note':

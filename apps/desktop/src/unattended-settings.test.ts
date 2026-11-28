@@ -170,6 +170,44 @@ describe('unattended settings', () => {
     );
   });
 
+  // `control_limited` allows only what an empty, uneditable policy lists, so
+  // it is no longer offered; a host that saved it still sees it, unchanged.
+  it('offers two roles, and shows a saved limited role as it is without offering it again', async () => {
+    render(unattendedSettings(on, 'en'), container);
+    const offered = [...container.querySelectorAll<HTMLOptionElement>('#unattended-role option')];
+    expect(offered.map((option) => option.value)).toEqual(['view_only', 'full_control']);
+
+    render(unattendedSettings({ ...on, role: 'control_limited' }, 'en'), container);
+    const select = container.querySelector<HTMLSelectElement>('#unattended-role');
+    const options = [...container.querySelectorAll<HTMLOptionElement>('#unattended-role option')];
+    expect(options.map((option) => option.value)).toEqual(['control_limited', 'view_only', 'full_control']);
+    expect(select?.value).toBe('control_limited');
+    const saved = options[0];
+    expect(saved?.disabled).toBe(true);
+    expect(saved?.textContent?.trim()).toBe(t('en', 'unattended.role.controlLimitedCurrent'));
+    // Showing it sends nothing: the saved value only changes on a pick.
+    expect(invoke).not.toHaveBeenCalled();
+
+    if (select) {
+      select.value = 'full_control';
+      select.dispatchEvent(new Event('change'));
+    }
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('unattended_set_role', { args: { role: 'full_control' } }),
+    );
+    // Once the core holds the new role, the limited row is gone for good.
+    render(unattendedSettings({ ...on, role: 'full_control' }, 'en'), container);
+    expect(container.querySelector('[data-testid="unattended-role-limited"]')).toBeNull();
+  });
+
+  it('a service-kept host with a saved limited role is told so', () => {
+    render(
+      unattendedSettings({ ...on, role: 'control_limited', managed_by_service: true }, 'en'),
+      container,
+    );
+    expect(container.textContent).toContain(t('en', 'status.role.controlLimited'));
+  });
+
   it('offers the sign-in screen only where the core says it can be hosted', () => {
     render(unattendedSettings({ ...on, logon_screen: null }, 'en'), container);
     expect(container.querySelector('[data-testid="unattended-logon-screen"]')).toBeNull();
