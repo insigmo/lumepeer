@@ -695,6 +695,7 @@ mod tests {
             terminal_active: false,
             kind,
             chat_unread: false,
+            free_limit: None,
         }
     }
 

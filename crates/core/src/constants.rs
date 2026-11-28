@@ -364,8 +364,21 @@ pub const HOST_CHECK_SETTLE_MS: u64 = 2_000;
 /// lock everybody else out. Raised from 8 with that change: the slots are a
 /// task and a buffer each, and a larger set is a flood that has to be larger.
 pub const MAX_INFLIGHT_HANDSHAKES: usize = 32;
-/// Cumulative active session time granted to the trial plan (§12.3).
+/// Cumulative active session time the broker grants a trial license (§12.3).
+/// Counted by the broker from heartbeats; the client no longer counts it
+/// (ADR 0172), and no install is put on the trial plan (ADR 0163).
 pub const TRIAL_SESSION_LIMIT_SECS: u64 = 30 * 60;
+/// Session time a device on the free plan gets per local calendar day
+/// (ADR 0172): counted while at least one session of any role or kind runs,
+/// two at once counting once.
+pub const FREE_DAILY_LIMIT_SECS: u64 = 2 * 60 * 60;
+/// How long before [`FREE_DAILY_LIMIT_SECS`] runs out both sides of a session
+/// it will end are told so (ADR 0172).
+pub const FREE_LIMIT_WARNING_SECS: u64 = 5 * 60;
+/// How often a running count of free-plan time is written down while a
+/// session runs (ADR 0172): what a crash can lose, and how stale another
+/// process on the same machine may find it.
+pub const FREE_USAGE_COMMIT_SECS: u64 = 10;
 /// Thresholds before license expiry at which `LicenseWarn` is sent (§9.1).
 pub const LICENSE_WARN_BEFORE_SECS: [u64; 2] = [300, 60];
 /// Client heartbeat interval towards the broker (§12.2).

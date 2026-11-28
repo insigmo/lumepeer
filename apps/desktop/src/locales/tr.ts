@@ -532,4 +532,14 @@ export const tr: Dictionary = {
   'history.autoReconnect': 'Geri geldiğinde sormadan giriş yap',
   'history.autoReconnect.hint': 'Bu cihaz kaybolursa zaten yeniden bağlanmaya çalışılır. Bu yalnızca burada kayıtlı parolanın, size sormadan onun parola isteğini yanıtlamasına izin verir. Son oturumun yetkileri geri gelmez.',
   'agent.indicator': 'Bu bilgisayarda uzaktan erişim etkin',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} sa`,
+  'freePlan.minutes': (n) => `${n} dk`,
+  'freePlan.left': (left) => `Ücretsiz: bugün ${left} kaldı`,
+  'freePlan.exhausted': 'Ücretsiz planın bugünkü 2 saati bu cihazda doldu. Oturumlar yarın yeniden mümkün olacak; lisans bu sınırı kaldırır.',
+  'freePlan.peerEnded': 'Oturum sona erdi: diğer cihazın ücretsiz planı bugünkü 2 saatini doldurdu. Yarın yeniden bağlanılabilir; lisans bu sınırı kaldırır.',
+  'freePlan.warning.own': (minutes) => `Bu oturum ${minutes} dk sonra sona erecek: ücretsiz planın bugünkü 2 saati neredeyse doldu. Lisans bu sınırı kaldırır.`,
+  'freePlan.warning.peer': (minutes) => `Bu oturum ${minutes} dk sonra sona erecek: diğer cihazın ücretsiz planının bugün için süresi neredeyse doldu.`,
+  'invite.freeLimit': 'Ücretsiz planın bugünkü 2 saati bu cihazda doldu. Yarın yeniden bağlanabilirsiniz; lisans bu sınırı kaldırır.',
+  'invite.freeLimitHost': 'Diğer cihazın ücretsiz planı bugünkü 2 saatini doldurdu. Yarın yeniden deneyin; o cihazdaki bir lisans bu sınırı kaldırır.',
 };

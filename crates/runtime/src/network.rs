@@ -31,7 +31,7 @@ use lumepeer_core::constants::{
     DIAL_ATTEMPTS, DIAL_RETRY_BACKOFF_JITTER_MS, DIAL_RETRY_BACKOFF_MS,
     DISPLAY_MODE_CONFIRM_TIMEOUT_SECS, ENCODE_MAX_FPS, FILE_OFFER_LEGACY_MAX_BYTES,
     FILE_OFFER_MAX_BYTES, FILE_RESUME_ATTEMPTS, FILE_TRANSFER_START_TIMEOUT_SECS,
-    HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS, HOST_RESTART_REDIAL_SECS,
+    FREE_LIMIT_WARNING_SECS, HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS, HOST_RESTART_REDIAL_SECS,
     INCOMING_ACCEPT_TIMEOUT_SECS, KEYFRAME_MIN_INTERVAL_MS, MAX_CONCURRENT_FILE_TRANSFERS,
     MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES, MAX_FILE_OPS_IN_FLIGHT,
     MAX_INFLIGHT_HANDSHAKES, MAX_PENDING_FILE_OFFERS, MAX_STREAM_PIXELS, MAX_TERMINALS_PER_SESSION,
@@ -898,6 +898,34 @@ pub struct SessionSnapshot {
     /// (§9.2). The chat drawer opens closed, so without this a guest's message
     /// is something the host simply never sees.
     pub chat_unread: bool,
+    /// The free plan is about to end this session, and whose plan it is
+    /// (ADR 0172); `None` while it is not.
+    pub free_limit: Option<FreeLimitWarning>,
+}
+
+/// A session the free plan's daily allowance will end soon (ADR 0172).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FreeLimitWarning {
+    /// Seconds until the session ends.
+    pub seconds_left: u64,
+    /// Whether it is this device's allowance that runs out, rather than the
+    /// other side's.
+    pub own: bool,
+}
+
+/// The free plan's day on this device, as the UI shows it (ADR 0172).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct FreePlanStatus {
+    /// Whether this device is on the free plan, whose sessions are counted.
+    pub limited: bool,
+    /// Seconds of today's allowance left on this device.
+    pub seconds_left: u64,
+    /// Whether a session ended here because the other side's allowance ran
+    /// out, and no session has started since.
+    pub peer_ended: bool,
+    /// For the session the caller named: whether, and whose, free plan is
+    /// about to end it.
+    pub warning: Option<FreeLimitWarning>,
 }
 
 /// Translates one authorized guest event into the helper's secure-desktop
@@ -1855,6 +1883,12 @@ enum ActorCommand {
     },
     /// Replaces the plan the license layer says is in force (§12; ADR 0163).
     SetPlan { plan: Plan },
+    /// The free plan's day on this device, and the warning of the session
+    /// `label` names, if any (ADR 0172).
+    FreePlan {
+        label: Option<String>,
+        reply: oneshot::Sender<FreePlanStatus>,
+    },
     /// Host side: reads the access policy — the unattended credentials and
     /// the trusted devices — again from the stores, after another process
     /// wrote them (ADR 0169 §5).
@@ -3489,6 +3523,21 @@ impl ActorHandle {
             .map_err(|_| ActorError::ChannelClosed)
     }
 
+    /// The free plan's day on this device: whether it counts, what is left,
+    /// and — for the session `label` names — whether, and whose, free plan is
+    /// about to end it (ADR 0172).
+    ///
+    /// # Errors
+    /// [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn free_plan(&self, label: Option<String>) -> Result<FreePlanStatus, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::FreePlan { label, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)
+    }
+
     /// Guest side: answers the host's credential challenge (§8; ADR 0033).
     ///
     /// # Errors
@@ -3580,6 +3629,15 @@ impl ActorHandle {
         rx.await.map_err(|_| ActorError::ChannelClosed)?
     }
 }
+
+/// §18 code of a connect this device's own free plan refused: nothing is left
+/// of today's allowance (ADR 0172).
+const FREE_LIMIT_OWN: &str = "FREE_LIMIT";
+
+/// §18 code of a connect the host turned away because nothing is left of its
+/// free plan's day (ADR 0172): the one [`crate::net_errors`] gives
+/// [`NetError::FreeLimit`], for the close that arrives after the handshake.
+const FREE_LIMIT_PEER: &str = "FREE_LIMIT_HOST";
 
 /// Current Unix time in whole seconds; 0 if the clock is before the epoch.
 fn unix_now_secs() -> u64 {
@@ -6225,6 +6283,32 @@ struct Actor {
     /// The obfuscated transport, and whether this run may use it at all
     /// (gap-tasks/21; ADR 0080).
     obfuscated: ObfuscatedHost,
+    /// The free plan's daily allowance on this machine (ADR 0172).
+    free: crate::free_usage::FreeAllowance,
+    /// Every session running now, in either role, as the allowance sees it
+    /// (ADR 0172). Kept in step with the sessions after every turn.
+    free_sessions: HashMap<NodeId, FreeSession>,
+    /// When the other side of a session said its free plan ends it, by the
+    /// allowance's clock (ADR 0172).
+    peer_free_deadline: HashMap<NodeId, u64>,
+    /// Whether a session ended here because the other side's allowance ran
+    /// out, and none has started since (ADR 0172).
+    free_peer_ended: bool,
+}
+
+/// One running session, as the free plan's daily allowance sees it
+/// (ADR 0172).
+#[derive(Debug, Clone, Copy)]
+struct FreeSession {
+    /// Out of the allowance's reach: neither counted nor ended by it. Set when
+    /// the session starts on a device whose plan is not the free one, and
+    /// raised for every running session when this device's plan becomes
+    /// paid; never lowered while the session runs (ADR 0163 §4). Batch 08
+    /// raises it for a session whose other side holds a license.
+    unlimited: bool,
+    /// Whether the other side has been told this device's allowance is about
+    /// to end the session.
+    warned: bool,
 }
 
 /// Host side: the warning window a guest's accepted `RebootRequest` started
@@ -6529,6 +6613,7 @@ impl Actor {
                 terminal_active: false,
                 kind: ticket.kind,
                 chat_unread: false,
+                free_limit: None,
             });
         }
         for (peer, role, grants) in self.sessions.active() {
@@ -6553,6 +6638,7 @@ impl Actor {
                 terminal_active: self.shells.keys().any(|(p, _)| *p == peer),
                 kind: self.sessions.kind(&peer).unwrap_or_default(),
                 chat_unread: self.chat.is_unread(&peer),
+                free_limit: self.free_warning(&peer),
             });
         }
         // Host side: every saved device gets a label too, whether or not it is
@@ -6599,6 +6685,10 @@ impl Actor {
         // Holds the desktop awake for a guest who can wake it (ADR 0123).
         let mut keep_awake = tokio::time::interval(Duration::from_secs(HOST_KEEP_AWAKE_SECS));
         keep_awake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // A turn every second, so the free plan's warning and its end are
+        // never later than that on a quiet connection (ADR 0172).
+        let mut free_tick = tokio::time::interval(Duration::from_secs(1));
+        free_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         self.rebind_restored_obfuscated();
         loop {
             tokio::select! {
@@ -6650,6 +6740,7 @@ impl Actor {
                 }
                 _ = locate.tick() => self.refresh_saved_hosts(),
                 _ = keep_awake.tick() => self.keep_desktop_awake(),
+                _ = free_tick.tick() => {}
             }
             // One place, after every turn, rather than at each of the half
             // dozen paths that start or end a session: a consent, a revoke, a
@@ -6658,6 +6749,7 @@ impl Actor {
             // at a bar for a guest who left.
             self.reconcile_host_bar();
             self.reconcile_stay_awake();
+            self.reconcile_free_limit();
         }
         // Nothing is being served any more, so nothing is left to show.
         self.windows.set_host_bar(false);
@@ -6693,6 +6785,168 @@ impl Actor {
     #[cfg(not(target_os = "windows"))]
     #[allow(clippy::unused_self, reason = "the Windows half needs the actor")]
     const fn reconcile_stay_awake(&mut self) {}
+
+    /// Every session running now, in either role (ADR 0172): a guest this
+    /// host admitted, and a host this node is in a session with — a screen,
+    /// a shell or the file manager alike. A session waiting out a dropped
+    /// link is not running, and neither is one still waiting for consent.
+    fn sessions_in_progress(&self) -> Vec<NodeId> {
+        let mut peers: Vec<NodeId> = self
+            .sessions
+            .active()
+            .into_iter()
+            .filter(|(peer, _, _)| self.sessions.state(peer) == SessionState::Active)
+            .map(|(peer, _, _)| peer)
+            .collect();
+        for peer in self.views.keys() {
+            if !peers.contains(peer) {
+                peers.push(*peer);
+            }
+        }
+        peers
+    }
+
+    /// Keeps the free plan's count in step with the sessions, warns both
+    /// sides of each session it is about to end, and ends them when the day's
+    /// allowance is gone (ADR 0172).
+    ///
+    /// After every turn, like the host bar: a session starts and ends on half
+    /// a dozen paths, and the count must follow all of them.
+    fn reconcile_free_limit(&mut self) {
+        let running = self.sessions_in_progress();
+        self.free_sessions.retain(|peer, _| running.contains(peer));
+        let paid = self.sessions.plan() != Plan::Free;
+        let mut started = false;
+        for peer in running {
+            self.free_sessions.entry(peer).or_insert_with(|| {
+                started = true;
+                FreeSession {
+                    unlimited: paid,
+                    warned: false,
+                }
+            });
+        }
+        if started {
+            self.free_peer_ended = false;
+        }
+        let counting = self
+            .free_sessions
+            .values()
+            .any(|session| !session.unlimited);
+        let now = self.free.now();
+        self.free.observe(counting, now);
+        if !counting {
+            return;
+        }
+        let left = self.free.seconds_left(now);
+        if left == 0 {
+            self.end_at_free_limit();
+            return;
+        }
+        if left > FREE_LIMIT_WARNING_SECS {
+            return;
+        }
+        let unwarned: Vec<NodeId> = self
+            .free_sessions
+            .iter()
+            .filter(|(_, session)| !session.unlimited && !session.warned)
+            .map(|(peer, _)| *peer)
+            .collect();
+        for peer in unwarned {
+            tracing::info!(
+                peer = %self.label_of(&peer),
+                seconds_left = left,
+                "the free plan's time for today runs out soon: telling the other side"
+            );
+            self.send_to(&peer, MessageKind::LicenseWarn { seconds_left: left });
+            if let Some(session) = self.free_sessions.get_mut(&peer) {
+                session.warned = true;
+            }
+        }
+    }
+
+    /// Ends every session the free plan counts, the day's allowance being used
+    /// up (ADR 0172): the far side reads [`CLOSE_FREE_LIMIT`] in the close
+    /// and, as a guest, does not dial again.
+    ///
+    /// [`CLOSE_FREE_LIMIT`]: lumepeer_net::connection::CLOSE_FREE_LIMIT
+    fn end_at_free_limit(&mut self) {
+        let limited: Vec<NodeId> = self
+            .free_sessions
+            .iter()
+            .filter(|(_, session)| !session.unlimited)
+            .map(|(peer, _)| *peer)
+            .collect();
+        for peer in limited {
+            let label = self.label_of(&peer);
+            tracing::info!(peer = %label, "the free plan's time for today is used up: ending the session");
+            if self.views.contains_key(&peer) {
+                // Guest side, the way leaving from the view window goes, so
+                // nothing parks the window or waits to dial again.
+                self.settle_connect(peer, ConnectPhase::Idle);
+                self.drop_file_state(peer);
+                self.stop_view(peer);
+                self.host_dialers.remove(&peer);
+            } else {
+                // Host side: ended here, so the close cannot park it.
+                let _ = self.sessions.revoke(peer);
+                self.audit(&peer, AuditEvent::ConsentRevoked);
+            }
+            self.close_connection_with(
+                peer,
+                lumepeer_net::connection::CLOSE_FREE_LIMIT,
+                lumepeer_net::error::close_code::FREE_LIMIT,
+            );
+            self.free_sessions.remove(&peer);
+        }
+    }
+
+    /// Whether this device's free plan has nothing left today, so a new
+    /// session in either role is refused before anybody is asked anything
+    /// (ADR 0172).
+    fn free_day_is_over(&self) -> bool {
+        self.sessions.plan() == Plan::Free && self.free.seconds_left(self.free.now()) == 0
+    }
+
+    /// Whether, and whose, free plan is about to end the session with `peer`
+    /// (ADR 0172). The nearer of the two ends, when both are coming.
+    fn free_warning(&self, peer: &NodeId) -> Option<FreeLimitWarning> {
+        let now = self.free.now();
+        let own = self
+            .free_sessions
+            .get(peer)
+            .filter(|session| !session.unlimited)
+            .map(|_| self.free.seconds_left(now))
+            .filter(|left| *left <= FREE_LIMIT_WARNING_SECS)
+            .map(|seconds_left| FreeLimitWarning {
+                seconds_left,
+                own: true,
+            });
+        let theirs = self
+            .peer_free_deadline
+            .get(peer)
+            .map(|deadline| FreeLimitWarning {
+                seconds_left: deadline.saturating_sub(now.unix),
+                own: false,
+            });
+        match (own, theirs) {
+            (Some(own), Some(theirs)) if theirs.seconds_left < own.seconds_left => Some(theirs),
+            (own, theirs) => own.or(theirs),
+        }
+    }
+
+    /// The free plan's day on this device, for the UI (ADR 0172).
+    fn free_plan_status(&self, label: Option<&str>) -> FreePlanStatus {
+        let warning = label
+            .and_then(|label| self.resolve(label).ok())
+            .and_then(|peer| self.free_warning(&peer));
+        FreePlanStatus {
+            limited: self.sessions.plan() == Plan::Free,
+            seconds_left: self.free.seconds_left(self.free.now()),
+            peer_ended: self.free_peer_ended,
+            warning,
+        }
+    }
 
     /// Puts the host's session bar up while at least one guest is connected,
     /// and takes it down when the last one leaves.
@@ -10005,6 +10259,17 @@ impl Actor {
                     );
                     return;
                 }
+                // The free plan's time for today is used up here: nothing is
+                // asked of anybody, and the guest reads why in the close
+                // (ADR 0172).
+                if self.free_day_is_over() {
+                    tracing::info!(
+                        peer = %self.label_of(&peer),
+                        "the free plan's time for today is used up: turning a guest away"
+                    );
+                    connection.close_with(&NetError::FreeLimit);
+                    return;
+                }
                 // First, before a single feature of this `Hello` is recorded:
                 // letting go of a connection this claim proves dead runs the
                 // per-connection teardown, which would otherwise wipe what is
@@ -11527,6 +11792,11 @@ impl Actor {
             handle
                 .connection
                 .closed_by_peer_with(lumepeer_net::connection::CLOSE_NORMAL)
+                // The guest's free plan ended it (ADR 0172): nobody is coming
+                // back before that guest's midnight either.
+                || handle
+                    .connection
+                    .closed_by_peer_with(lumepeer_net::connection::CLOSE_FREE_LIMIT)
         });
         if self.sessions.on_disconnect(peer).is_err() {
             // No active session to move into the reconnect window, so this was
@@ -12652,6 +12922,24 @@ impl Actor {
                     self.peer_devices.remove(&peer);
                 }
             },
+            // Either side: the other side's free plan ends this session soon
+            // (ADR 0172). Kept for the banner; the end itself is the other
+            // side's to make, in the close.
+            MessageKind::LicenseWarn { seconds_left } => {
+                let in_session = match origin {
+                    Origin::Dialed => self.views.contains_key(&peer),
+                    Origin::Accepted => self.sessions.state(&peer) == SessionState::Active,
+                };
+                if in_session {
+                    tracing::info!(peer = %tag, seconds_left, "the other side's free plan ends this session soon");
+                    let deadline = self
+                        .free
+                        .now()
+                        .unix
+                        .saturating_add(seconds_left.min(FREE_LIMIT_WARNING_SECS));
+                    self.peer_free_deadline.insert(peer, deadline);
+                }
+            }
             ref other => tracing::debug!(peer = %tag, ?other, "ignoring a control message"),
         }
     }
@@ -12690,6 +12978,7 @@ impl Actor {
         // A name belongs to the connection that said it; the next one says
         // its own (ADR 0121). A host's lives on in its history row.
         self.peer_devices.remove(&peer);
+        self.peer_free_deadline.remove(&peer);
         // An unanswered credential challenge dies with the connection that
         // carried it: a later connection from the same device gets a fresh
         // challenge, and its `UnattendedAuth` is never accepted against a
@@ -12795,6 +13084,26 @@ impl Actor {
                 .connection
                 .closed_by_peer_with(lumepeer_net::connection::CLOSE_RESTARTING)
         });
+        // The far side's free plan has nothing left today (ADR 0172): the
+        // session is over, and a dial before its midnight is turned away the
+        // same way, so nothing here dials again.
+        let free_limit = closed.as_ref().is_some_and(|handle| {
+            handle
+                .connection
+                .closed_by_peer_with(lumepeer_net::connection::CLOSE_FREE_LIMIT)
+        });
+        if free_limit {
+            tracing::info!(
+                peer = %self.label_of(&peer),
+                "the other side's free plan has no time left today"
+            );
+            if self.free_sessions.contains_key(&peer) {
+                self.free_peer_ended = true;
+            }
+            if self.connect_peer == Some(peer) && self.connect_phase.is_pending() {
+                self.connect_failure = Some(FREE_LIMIT_PEER);
+            }
+        }
         // Nor is there after a sleep longer than the host keeps a session
         // (ADR 0153): the answer to a resume is known, and the new session it
         // ends in is dialed at once instead.
@@ -12808,7 +13117,8 @@ impl Actor {
             );
         }
         let session_over = host_restarting || slept_past_window;
-        let dialing_again = self.connect_is_still_unanswered(peer, was_watching, closed.as_ref())
+        let dialing_again = !free_limit
+            && self.connect_is_still_unanswered(peer, was_watching, closed.as_ref())
             && self.retry_connect_soon(peer);
         if !dialing_again {
             self.settle_connect(peer, ConnectPhase::Failed);
@@ -12833,12 +13143,17 @@ impl Actor {
         // vanishing and reappearing (docs/bugs/22 task 2; ADR 0105). Either
         // branch writes the history row this wait reads its code out of, so
         // the row exists by the time anything below looks for it.
-        if was_watching {
+        if was_watching && !free_limit {
             self.park_view(peer);
         } else {
             self.stop_view(peer);
         }
-        if was_watching {
+        if free_limit {
+            // A wait whose dial was turned away ends here, window and all.
+            if self.reconnect_waits.contains_key(&peer) {
+                self.stop_reconnect_wait(peer);
+            }
+        } else if was_watching {
             self.start_reconnect_wait(
                 peer,
                 host_tag(&peer),
@@ -13380,6 +13695,17 @@ impl Actor {
                     tracing::info!(plan = plan.as_str(), "license plan in force");
                     self.sessions.set_plan(plan);
                 }
+                // A paid plan is never cut short, the sessions already running
+                // included; a lowered one leaves them as they started
+                // (ADR 0163 §4, ADR 0172).
+                if plan != Plan::Free {
+                    for session in self.free_sessions.values_mut() {
+                        session.unlimited = true;
+                    }
+                }
+            }
+            ActorCommand::FreePlan { label, reply } => {
+                let _ = reply.send(self.free_plan_status(label.as_deref()));
             }
         }
     }
@@ -17842,6 +18168,24 @@ impl Actor {
         self.spawn_dial_as(raw, None, ViewSurface::Screen)
     }
 
+    /// Turns a dial to `host` down when this device's free plan has nothing
+    /// left today (ADR 0172): the form says why, and a wait that would have
+    /// dialed ends with it. Whether it did.
+    fn refuse_dial_at_free_limit(&mut self, host: NodeId) -> bool {
+        if !self.free_day_is_over() {
+            return false;
+        }
+        tracing::info!("the free plan's time for today is used up: not dialing");
+        if self.reconnect_waits.contains_key(&host) {
+            self.stop_reconnect_wait(host);
+        }
+        self.stop_connect_retry();
+        self.connect_phase = ConnectPhase::Failed;
+        self.connect_failure = Some(FREE_LIMIT_OWN);
+        self.connect_peer = None;
+        true
+    }
+
     /// [`Self::spawn_dial`], resuming the session `resume` names when it names
     /// one (§10; ADR 0089), and asking for a shell (ADR 0101) or the file
     /// manager (ADR 0124) rather than a screen when `surface` says so.
@@ -17857,6 +18201,9 @@ impl Actor {
         // obfuscated address, the certificate that transport pins — is only
         // worth trusting as far as that signature goes.
         let addr = ticket.verify_issuer().map_err(ActorError::Net)?;
+        if self.refuse_dial_at_free_limit(addr.id) {
+            return Ok(());
+        }
         // Dialing a host this node is already talking to would replace the live
         // connection in `connections`, and the replacement's own teardown would
         // then close the session that was working. Refusing here is what makes
@@ -19465,6 +19812,7 @@ const fn is_verdict(error: &NetError) -> bool {
             | NetError::AlreadyConnected
             | NetError::ReconnectRejected
             | NetError::ConsentUnavailable
+            | NetError::FreeLimit
             | NetError::Framing(lumepeer_core::CoreError::IncompatibleVersion { .. })
     )
 }
@@ -19722,6 +20070,9 @@ pub struct ActorStores {
     /// `None` is the ordinary degraded state: no data directory, or a database
     /// that refused to open. The caller has already said so in the log.
     pub audit: Option<crate::audit_store::AuditStore>,
+    /// Where the free plan's daily session time is counted, and the other
+    /// processes' counts on this machine it adds in (ADR 0172).
+    pub free_usage: crate::free_usage::FreeUsageFiles,
 }
 
 impl std::fmt::Debug for ActorStores {
@@ -19746,6 +20097,7 @@ impl ActorStores {
             keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
             remembered_password_keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
             audit: None,
+            free_usage: crate::free_usage::FreeUsageFiles::in_memory(),
         }
     }
 }
@@ -19859,6 +20211,7 @@ pub fn spawn_actor_with(
         keystore,
         remembered_password_keystore,
         audit,
+        free_usage,
     } = stores;
     let remembered_passwords = RememberedPasswordStore::new(remembered_password_keystore);
     // Opened here rather than inside the struct literal below, so the keystore
@@ -20108,6 +20461,10 @@ pub fn spawn_actor_with(
         pending_surface: std::collections::HashMap::new(),
         presence: std::collections::HashMap::new(),
         presence_probing: std::collections::HashSet::new(),
+        free: crate::free_usage::FreeAllowance::open(free_usage),
+        free_sessions: HashMap::new(),
+        peer_free_deadline: HashMap::new(),
+        free_peer_ended: false,
     };
     tokio::spawn(actor.run());
     ActorHandle {
@@ -28636,5 +28993,287 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    use lumepeer_core::constants::FREE_DAILY_LIMIT_SECS;
+
+    /// A clock the free plan's tests move by hand (ADR 0172).
+    #[derive(Debug)]
+    struct HandClock(std::sync::Mutex<crate::free_usage::FreeMoment>);
+
+    impl HandClock {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(std::sync::Mutex::new(crate::free_usage::FreeMoment {
+                unix: 1_000_000,
+                day: 20_261_129,
+            })))
+        }
+
+        fn advance(&self, secs: u64) {
+            self.0.lock().unwrap().unix += secs;
+        }
+
+        /// Past local midnight.
+        fn next_day(&self) {
+            let mut now = self.0.lock().unwrap();
+            now.unix += 86_400;
+            now.day += 1;
+        }
+    }
+
+    impl crate::free_usage::FreeClock for HandClock {
+        fn now(&self) -> crate::free_usage::FreeMoment {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    /// An actor whose free plan reads the time off `clock`.
+    async fn actor_on_clock(
+        clock: Arc<dyn crate::free_usage::FreeClock>,
+        windows: Arc<dyn ViewWindows>,
+    ) -> ActorHandle {
+        let capture = test_capture();
+        let media = test_media(&capture);
+        let secret = iroh::SecretKey::generate();
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        spawn_actor_with(
+            endpoint,
+            identity,
+            windows,
+            media,
+            crate::clipboard_os::no_clipboard(),
+            ActorStores {
+                free_usage: crate::free_usage::FreeUsageFiles {
+                    own: None,
+                    others: Vec::new(),
+                    clock,
+                },
+                ..ActorStores::in_memory()
+            },
+            ActorPolicy::hosting(false),
+        )
+    }
+
+    /// `guest` in a granted session with `host`: the label the host knows the
+    /// guest by, and the one the guest knows the host by.
+    async fn free_session(
+        host: &ActorHandle,
+        guest: &ActorHandle,
+        recorder: &RecordingWindows,
+    ) -> (String, String) {
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        let guest_label = tokio::time::timeout(TIMEOUT, wait_for_pending(host))
+            .await
+            .unwrap();
+        host.grant(guest_label.clone(), Role::ViewOnly)
+            .await
+            .unwrap();
+        wait_for_phase(guest, ConnectPhase::Connected).await;
+        wait_until("the guest never opened a view", || {
+            !recorder.opened().is_empty()
+        })
+        .await;
+        let (_window, host_label, _input, _surface) = recorder.opened().pop().unwrap();
+        (guest_label, host_label)
+    }
+
+    /// A dial that `guest` starts towards `host` now, answered with `code`
+    /// without `host` ever showing a pending row.
+    async fn free_dial_refused(host: &ActorHandle, guest: &ActorHandle, code: &str) {
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        wait_for_phase(guest, ConnectPhase::Failed).await;
+        assert_eq!(guest.connect_state().await.unwrap().code, Some(code));
+        let rows = host.status().await.unwrap();
+        assert!(
+            rows.iter().all(|row| row.state != SessionStateDto::Pending),
+            "a refused guest reached the consent prompt"
+        );
+    }
+
+    /// The span between two ticks of the free plan's count, and then some.
+    async fn a_free_tick() {
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+    }
+
+    /// ADR 0172: the host's free plan warns both sides five minutes before
+    /// the day's two hours are up, ends the session at two hours with a
+    /// close the guest does not dial again after, turns every guest away
+    /// until midnight — before anybody is asked — and lets them in again
+    /// once the day has turned.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_host_free_plan_warns_ends_at_two_hours_and_refuses_until_midnight() {
+        let clock = HandClock::new();
+        let host = actor_on_clock(
+            Arc::clone(&clock) as Arc<dyn crate::free_usage::FreeClock>,
+            Arc::new(DetachedViewWindows),
+        )
+        .await;
+        let recorder = Arc::new(RecordingWindows::default());
+        let (guest, _endpoint, _capture, _windows) =
+            actor_with_windows(Arc::clone(&recorder) as Arc<dyn ViewWindows>).await;
+        let (guest_label, host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        // A second short of 1 h 55 min: nothing yet.
+        clock.advance(FREE_DAILY_LIMIT_SECS - FREE_LIMIT_WARNING_SECS - 1);
+        a_free_tick().await;
+        let row = wait_for_row(&host, &guest_label, "no session row", |_| true).await;
+        assert_eq!(row.free_limit, None, "warned before 1 h 55 min");
+
+        // 1 h 55 min: the host's row and the guest's window both say so.
+        clock.advance(1);
+        wait_for_row(&host, &guest_label, "the host was never warned", |row| {
+            row.free_limit
+                == Some(FreeLimitWarning {
+                    seconds_left: FREE_LIMIT_WARNING_SECS,
+                    own: true,
+                })
+        })
+        .await;
+        wait_until_async("the guest was never warned", || async {
+            let status = guest.free_plan(Some(host_label.clone())).await.unwrap();
+            matches!(
+                status.warning,
+                Some(FreeLimitWarning { seconds_left, own: false })
+                    if seconds_left <= FREE_LIMIT_WARNING_SECS
+            )
+        })
+        .await;
+
+        // 2 h: the session ends on both sides, and the guest knows why.
+        clock.advance(FREE_LIMIT_WARNING_SECS);
+        wait_until_async(
+            "the guest was never told the host's day is over",
+            || async { guest.free_plan(None).await.unwrap().peer_ended },
+        )
+        .await;
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+        let status = host.free_plan(None).await.unwrap();
+        assert!(status.limited);
+        assert_eq!(status.seconds_left, 0);
+
+        // Nothing dials again on its own: no row comes back at the host.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(
+            host.status().await.unwrap().is_empty(),
+            "the ended session came back"
+        );
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Idle,
+            "the guest dialed again after the free plan ended its session"
+        );
+
+        // Until midnight a new guest is turned away before consent, and the
+        // host's own outgoing session is refused here and then.
+        free_dial_refused(&host, &guest, "FREE_LIMIT_HOST").await;
+        free_dial_refused(&guest, &host, "FREE_LIMIT").await;
+
+        // After midnight the day starts over.
+        clock.next_day();
+        a_free_tick().await;
+        assert_eq!(
+            host.free_plan(None).await.unwrap().seconds_left,
+            FREE_DAILY_LIMIT_SECS
+        );
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+    }
+
+    /// ADR 0172: a guest's own free plan ends its view at two hours, the host
+    /// ends its side instead of keeping it for a resume, and the guest's next
+    /// dial is refused before it leaves the machine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_guest_free_plan_ends_its_view_and_refuses_its_next_dial() {
+        let clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let guest = actor_on_clock(
+            Arc::clone(&clock) as Arc<dyn crate::free_usage::FreeClock>,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+        )
+        .await;
+        let (host, _endpoint, _capture) = actor().await;
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        clock.advance(FREE_DAILY_LIMIT_SECS);
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+        wait_until_async("the host kept the session", || async {
+            host.status()
+                .await
+                .unwrap()
+                .iter()
+                .all(|row| row.label != guest_label)
+        })
+        .await;
+        assert!(
+            !guest.free_plan(None).await.unwrap().peer_ended,
+            "the guest's own day ended, not the host's"
+        );
+
+        free_dial_refused(&host, &guest, "FREE_LIMIT").await;
+    }
+
+    /// ADR 0172: sessions running at once, in either role, are counted once:
+    /// the day is wall-clock time with something running, not a sum.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sessions_running_at_once_are_counted_once() {
+        let clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let middle = actor_on_clock(
+            Arc::clone(&clock) as Arc<dyn crate::free_usage::FreeClock>,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+        )
+        .await;
+        let (upstream, _endpoint, _capture) = actor().await;
+        let guest_recorder = Arc::new(RecordingWindows::default());
+        let (guest, _guest_endpoint, _guest_capture, _windows) =
+            actor_with_windows(Arc::clone(&guest_recorder) as Arc<dyn ViewWindows>).await;
+        // `middle` hosts `guest` and is itself the guest of `upstream`.
+        free_session(&middle, &guest, &guest_recorder).await;
+        free_session(&upstream, &middle, &recorder).await;
+        a_free_tick().await;
+
+        clock.advance(1_000);
+        a_free_tick().await;
+        assert_eq!(
+            middle.free_plan(None).await.unwrap().seconds_left,
+            FREE_DAILY_LIMIT_SECS - 1_000
+        );
+    }
+
+    /// ADR 0172: a device on a paid plan is never ended by the free plan's
+    /// day, however long its sessions run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paid_plan_is_never_ended_by_the_free_day() {
+        let clock = HandClock::new();
+        let host = actor_on_clock(
+            Arc::clone(&clock) as Arc<dyn crate::free_usage::FreeClock>,
+            Arc::new(DetachedViewWindows),
+        )
+        .await;
+        host.set_plan(Plan::Pro).await.unwrap();
+        let recorder = Arc::new(RecordingWindows::default());
+        let (guest, _endpoint, _capture, _windows) =
+            actor_with_windows(Arc::clone(&recorder) as Arc<dyn ViewWindows>).await;
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        let row = wait_for_row(&host, &guest_label, "the paid session ended", |_| true).await;
+        assert_eq!(row.free_limit, None);
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected
+        );
+        assert!(!host.free_plan(None).await.unwrap().limited);
     }
 }

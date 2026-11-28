@@ -2291,6 +2291,25 @@ input[type='checkbox'].switch:disabled {
   font-weight: 600;
 }
 
+/* The free plan's day (ADR 0172): amber, the warning colour, and quieter
+   than the recording banner — it says when the limit ends and what lifts it,
+   nothing on this screen has gone wrong. */
+.free-plan-banner,
+.free-limit-note {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.free-limit-note {
+  margin: 8px 0 0;
+}
+
 /* The reboot warning (ADR 0084). Louder than the recording banner it sits
    above: solid red rather than a tint, because this one has a deadline and
    the person has to find the button on it without reading the sentence

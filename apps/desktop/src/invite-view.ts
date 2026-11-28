@@ -55,6 +55,9 @@ const FAILURE_TEXT: Record<string, TranslationKey> = {
   INCOMPATIBLE_VERSION: 'invite.versionMismatch',
   TRANSPORT_LOST: 'invite.failed',
   SESSION_NOT_RESUMED: 'invite.sessionNotResumed',
+  // The free plan's day is over (ADR 0172): this device's own, or the host's.
+  FREE_LIMIT: 'invite.freeLimit',
+  FREE_LIMIT_HOST: 'invite.freeLimitHost',
 };
 
 /**

@@ -19,7 +19,9 @@ use tauri::Window;
 use crate::AppState;
 use lumepeer_runtime::license_client::{LicenseError, LicenseStatus};
 use lumepeer_runtime::net_errors::classify_net;
-use lumepeer_runtime::network::{ActorError, ActorHandle, SessionStateDto, TransportKind};
+use lumepeer_runtime::network::{
+    ActorError, ActorHandle, FreeLimitWarning, FreePlanStatus, SessionStateDto, TransportKind,
+};
 use lumepeer_runtime::view::TerminalWindow;
 
 /// Label of the window allowed to call the session/invite/license commands.
@@ -487,6 +489,10 @@ pub struct SessionStatusDto {
     /// Whether this guest wrote in the chat and the host has not opened it
     /// yet (§9.2). Cleared by [`chat_mark_read`].
     pub chat_unread: bool,
+    /// Whether, and whose, free plan ends this session soon (ADR 0172).
+    /// Defaulted so a session host from before it still parses.
+    #[serde(default)]
+    pub free_limit: Option<FreeLimitWarning>,
 }
 
 /// One remembered host this node has connected to (§21 punch-list item 5).
@@ -1064,6 +1070,7 @@ pub fn session_status_dto(s: lumepeer_runtime::network::SessionSnapshot) -> Sess
         terminal_active: s.terminal_active,
         terminal_only: s.kind == lumepeer_core::consent::SessionKind::Terminal,
         chat_unread: s.chat_unread,
+        free_limit: s.free_limit,
     }
 }
 
@@ -2559,6 +2566,36 @@ pub async fn license_deactivate(
         .map_err(|_| IpcError::from(LicenseError::Storage))??;
     state.network.set_plan(status.plan).await?;
     Ok(status.into())
+}
+
+/// Argument of [`free_plan_status`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct FreePlanArgs {
+    /// The session a view window shows, whose end the free plan may be
+    /// warning of; `None` from the main window.
+    pub peer: Option<String>,
+}
+
+/// The free plan's day on this device (ADR 0172): whether it counts, what is
+/// left today, whether the other side's day just ended a session, and — for a
+/// view window's own session — whether, and whose, day is about to end it.
+///
+/// The main window asks for the device, a `view-{peer}` window for its own
+/// session only.
+///
+/// # Errors
+/// Rejects calls from any other window; [`IpcError`] if the actor is gone.
+#[tauri::command]
+pub async fn free_plan_status(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: FreePlanArgs,
+) -> Result<FreePlanStatus, IpcError> {
+    match &args.peer {
+        Some(peer) => check_view_window(&window, peer)?,
+        None => check_window(&window)?,
+    }
+    Ok(state.network.free_plan(args.peer).await?)
 }
 
 /// Argument of [`view_next_frame`].
@@ -5505,6 +5542,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR 0172: the free plan's status is the one license command a view
+    /// window may call — its own session's warning — and the main window's
+    /// license panel reads it too.
+    #[test]
+    fn the_free_plan_status_reaches_the_main_and_view_windows_only() {
+        for dir in ["capabilities", "capabilities-pilot"] {
+            for file in ["main.json", "view.json"] {
+                assert!(
+                    capability_commands(dir, file).contains(&"free_plan_status".to_owned()),
+                    "{dir}/{file} does not allow free_plan_status"
+                );
+            }
+            assert!(
+                !capability_commands(dir, "view.json").contains(&"license_status".to_owned()),
+                "{dir}/view.json allows the license itself"
+            );
+        }
+        assert!(
+            !capability_commands("capabilities", "hostbar.json")
+                .contains(&"free_plan_status".to_owned())
+        );
     }
 
     /// The application commands a capability file allows, as command names.

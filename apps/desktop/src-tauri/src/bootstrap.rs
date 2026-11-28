@@ -134,6 +134,7 @@ pub async fn spawn_actor(
         keystore: store,
         remembered_password_keystore,
         audit,
+        free_usage: free_usage(&app),
     };
 
     let handle = spawn_actor_with(
@@ -233,6 +234,24 @@ fn profile(app: &tauri::AppHandle) -> Profile {
         audit: local.map(|dir| dir.join("audit.db")),
         guest_key_hint: guest_key_hint_path(app),
     }
+}
+
+/// Where the free plan's day is counted (ADR 0172): this client's own count in
+/// the profile, beside the remembered-hosts list, and on Windows the one the
+/// `LocalSystem` hosts keep for the machine, which this client reads.
+fn free_usage(app: &tauri::AppHandle) -> lumepeer_runtime::free_usage::FreeUsageFiles {
+    use tauri::Manager as _;
+
+    let own = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join(lumepeer_runtime::free_usage::FREE_USAGE_FILE));
+    #[cfg(target_os = "windows")]
+    let others = vec![lumepeer_service::program_data::machine_free_usage_file()];
+    #[cfg(not(target_os = "windows"))]
+    let others = Vec::new();
+    lumepeer_runtime::free_usage::FreeUsageFiles::new(own, others)
 }
 
 /// Where the hosts that knew this computer as a guest by a key it no longer

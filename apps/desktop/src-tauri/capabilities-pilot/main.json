@@ -67,6 +67,7 @@
     "allow-license-status",
     "allow-license-activate",
     "allow-license-deactivate",
+    "allow-free-plan-status",
     "allow-invite-create",
     "allow-invite-current",
     "allow-invite-connect",
