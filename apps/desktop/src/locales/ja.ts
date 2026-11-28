@@ -189,7 +189,6 @@ export const ja: Dictionary = {
   'sidebar.inviteLabel': 'あなたの招待コード',
   'sidebar.copyCode': '招待コードをコピー',
   'sidebar.copied': 'コピーしました',
-  'sidebar.serverless': 'サーバーレス',
   'sidebar.settings': '設定',
   'sidebar.updateAvailable': (version) => `アップデートがあります: ${version}`,
   'settings.heading': '設定',

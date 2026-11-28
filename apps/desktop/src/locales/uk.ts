@@ -190,7 +190,6 @@ export const uk: Dictionary = {
   'sidebar.inviteLabel': 'Ваш код запрошення',
   'sidebar.copyCode': 'Копіювати код запрошення',
   'sidebar.copied': 'Скопійовано',
-  'sidebar.serverless': 'Без сервера',
   'sidebar.settings': 'Налаштування',
   'sidebar.updateAvailable': (version) => `Доступне оновлення: ${version}`,
   'settings.heading': 'Налаштування',

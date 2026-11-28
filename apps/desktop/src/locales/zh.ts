@@ -182,7 +182,6 @@ export const zh: Dictionary = {
   'sidebar.inviteLabel': '您的邀请代码',
   'sidebar.copyCode': '复制邀请代码',
   'sidebar.copied': '已复制',
-  'sidebar.serverless': '无服务器',
   'sidebar.settings': '设置',
   'sidebar.updateAvailable': (version) => `有可用更新：${version}`,
   'settings.heading': '设置',

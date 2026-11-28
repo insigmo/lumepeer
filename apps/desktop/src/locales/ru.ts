@@ -190,7 +190,6 @@ export const ru: Dictionary = {
   'sidebar.inviteLabel': 'Ваш код приглашения',
   'sidebar.copyCode': 'Скопировать код приглашения',
   'sidebar.copied': 'Скопировано',
-  'sidebar.serverless': 'Без сервера',
   'sidebar.settings': 'Настройки',
   'sidebar.updateAvailable': (version) => `Доступно обновление: ${version}`,
   'settings.heading': 'Настройки',

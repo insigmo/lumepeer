@@ -245,7 +245,6 @@ export type TranslationKey =
   | 'sidebar.inviteLabel'
   | 'sidebar.copyCode'
   | 'sidebar.copied'
-  | 'sidebar.serverless'
   | 'sidebar.settings'
   | 'sidebar.updateAvailable'
   | 'settings.heading'

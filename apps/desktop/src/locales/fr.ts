@@ -190,7 +190,6 @@ export const fr: Dictionary = {
   'sidebar.inviteLabel': "Votre code d'invitation",
   'sidebar.copyCode': "Copier le code d'invitation",
   'sidebar.copied': 'Copié',
-  'sidebar.serverless': 'Sans serveur',
   'sidebar.settings': 'Paramètres',
   'sidebar.updateAvailable': (version) => `Mise à jour disponible : ${version}`,
   'settings.heading': 'Paramètres',
