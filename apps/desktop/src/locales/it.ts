@@ -548,7 +548,7 @@ export const it: Dictionary = {
   'resume.waiting.title': 'La connessione si è interrotta',
   'resume.waiting.body': 'Ripristino di questa sessione in corso. Mantiene i permessi che aveva; nessuno viene interpellato di nuovo.',
   'resume.waiting.cancel': 'Interrompi la riconnessione',
-  'history.autoReconnect': 'Riconnettersi da solo',
-  'history.autoReconnect.hint': 'Se questo dispositivo sparisce, tornarci senza chiedere. Serve la sua password del dispositivo salvata qui, e finisce comunque in un nuovo accesso.',
+  'history.autoReconnect': 'Accedere senza chiedere quando torna',
+  'history.autoReconnect.hint': 'Se questo dispositivo sparisce, si riprova comunque. Questo lascia solo che la password salvata qui risponda alla sua richiesta di password senza chiedere. I diritti dell’ultima sessione non tornano.',
   'agent.indicator': 'L’accesso remoto è attivo su questo computer',
 };

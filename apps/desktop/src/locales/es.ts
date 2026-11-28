@@ -548,7 +548,7 @@ export const es: Dictionary = {
   'resume.waiting.title': 'Se perdió la conexión',
   'resume.waiting.body': 'Recuperando esta sesión. Conserva los permisos que tenía; no se vuelve a preguntar a nadie.',
   'resume.waiting.cancel': 'Dejar de reconectar',
-  'history.autoReconnect': 'Reconectar por su cuenta',
-  'history.autoReconnect.hint': 'Si este dispositivo desaparece, volver a él sin preguntar. Necesita su contraseña de dispositivo guardada aquí, y aún así termina en un inicio de sesión nuevo.',
+  'history.autoReconnect': 'Entrar sin preguntar cuando vuelva',
+  'history.autoReconnect.hint': 'Si este dispositivo desaparece, se vuelve a intentar de todos modos. Esto solo deja que la contraseña guardada aquí responda a su petición de contraseña sin preguntar. Los permisos de la última sesión no vuelven.',
   'agent.indicator': 'El acceso remoto está activo en este equipo',
 };

@@ -529,7 +529,7 @@ export const zh: Dictionary = {
   'resume.waiting.title': '连接已中断',
   'resume.waiting.body': '正在恢复此会话。它保留原有权限，不会再次询问任何人。',
   'resume.waiting.cancel': '停止重新连接',
-  'history.autoReconnect': '自动重新连接',
-  'history.autoReconnect.hint': '这台设备消失后，无需询问即可重新连接。需要在此保存它的设备密码，而且仍然会重新登录。',
+  'history.autoReconnect': '恢复后无需询问即登录',
+  'history.autoReconnect.hint': '这台设备消失后，无论如何都会再次尝试连接它。此项只是让此处保存的密码直接回答它的密码请求，而不询问你。上次会话的权限不会恢复。',
   'agent.indicator': '此计算机已启用远程访问',
 };

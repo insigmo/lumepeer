@@ -539,7 +539,7 @@ export const ja: Dictionary = {
   'resume.waiting.title': '接続が切断されました',
   'resume.waiting.body': 'このセッションを復元しています。権限はそのまま保持され、再度確認を求めることはありません。',
   'resume.waiting.cancel': '再接続をやめる',
-  'history.autoReconnect': '自動で再接続',
-  'history.autoReconnect.hint': 'このデバイスがいなくなったら、確認なしで戻ります。デバイスのパスワードの保存が必要で、それでもログインはやり直しになります。',
+  'history.autoReconnect': '戻ったら確認なしでログイン',
+  'history.autoReconnect.hint': 'このデバイスがいなくなっても、どのみち再接続を試みます。この項目は、ここに保存したパスワードで確認なしにパスワード要求へ答えるだけです。前回のセッションの権限は戻りません。',
   'agent.indicator': 'このコンピューターはリモートアクセスが有効です',
 };

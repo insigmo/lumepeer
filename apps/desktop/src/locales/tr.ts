@@ -548,7 +548,7 @@ export const tr: Dictionary = {
   'resume.waiting.title': 'Bağlantı koptu',
   'resume.waiting.body': 'Bu oturum geri getiriliyor. Sahip olduğu izinleri korur; kimseye yeniden sorulmaz.',
   'resume.waiting.cancel': 'Yeniden bağlanmayı durdur',
-  'history.autoReconnect': 'Kendiliğinden yeniden bağlan',
-  'history.autoReconnect.hint': 'Bu cihaz kaybolursa, sormadan ona geri dön. Burada kayıtlı cihaz parolası gerekir ve yine de yeni bir oturum açmayla biter.',
+  'history.autoReconnect': 'Geri geldiğinde sormadan giriş yap',
+  'history.autoReconnect.hint': 'Bu cihaz kaybolursa zaten yeniden bağlanmaya çalışılır. Bu yalnızca burada kayıtlı parolanın, size sormadan onun parola isteğini yanıtlamasına izin verir. Son oturumun yetkileri geri gelmez.',
   'agent.indicator': 'Bu bilgisayarda uzaktan erişim etkin',
 };
