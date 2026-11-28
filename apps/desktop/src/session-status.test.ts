@@ -118,7 +118,10 @@ describe('remembered-host row', () => {
   // ADR 0084 §6. The flag nothing else sets: a row that has merely been
   // connected to, granted a role, or had its password saved is still off.
   it('starts off for a remembered host and reads the flag rather than assuming it', () => {
-    render_();
+    render(
+      sessionStatus([], 'en', () => {}, [{ ...ENTRY, has_password: true }], () => {}),
+      container,
+    );
     const box = container.querySelector<HTMLInputElement>(
       '[data-testid="history-auto-reconnect"] input',
     );
@@ -126,7 +129,7 @@ describe('remembered-host row', () => {
     expect(box?.checked).toBe(false);
 
     render(
-      sessionStatus([], 'en', () => {}, [{ ...ENTRY, trusted: true }], () => {}),
+      sessionStatus([], 'en', () => {}, [{ ...ENTRY, has_password: true, trusted: true }], () => {}),
       container,
     );
     expect(
@@ -137,7 +140,10 @@ describe('remembered-host row', () => {
 
   it('switching it sends the host label and the new state, and refreshes', async () => {
     const onRefresh = vi.fn();
-    render_(onRefresh);
+    render(
+      sessionStatus([], 'en', onRefresh, [{ ...ENTRY, has_password: true }], () => {}),
+      container,
+    );
     const box = container.querySelector<HTMLInputElement>(
       '[data-testid="history-auto-reconnect"] input',
     );
@@ -154,7 +160,7 @@ describe('remembered-host row', () => {
     // a removal: this is a standing decision, not the row.
     invoke.mockClear();
     render(
-      sessionStatus([], 'en', onRefresh, [{ ...ENTRY, trusted: true }], () => {}),
+      sessionStatus([], 'en', onRefresh, [{ ...ENTRY, has_password: true, trusted: true }], () => {}),
       container,
     );
     const on = container.querySelector<HTMLInputElement>(
@@ -352,6 +358,57 @@ describe('remembered-host row behind the dialog plugin', () => {
     await vi.waitFor(() => {
       expect(invoke).toHaveBeenCalledWith('history_remove', { args: { peer: 'host-ab12' } });
     });
+  });
+});
+
+// ADR 0106 §3 and its amendment of 2026-11-28: the flag only decides whether
+// a saved password answers the host without asking, so the item is there only
+// while a password is saved, and forgetting the password takes it away.
+describe('sign-in-without-asking item', () => {
+  const item = '[data-testid="history-auto-reconnect"]';
+
+  it('is not offered for a host with no saved password', () => {
+    render_();
+    expect(container.querySelector(item)).toBeNull();
+    render(
+      sessionStatus([], 'en', () => {}, [{ ...ENTRY, has_password: false, trusted: true }], () => {}),
+      container,
+    );
+    expect(container.querySelector(item)).toBeNull();
+  });
+
+  it('is offered for a host with a saved password', () => {
+    render(
+      sessionStatus([], 'en', () => {}, [{ ...ENTRY, has_password: true }], () => {}),
+      container,
+    );
+    expect(container.querySelector(item)).not.toBeNull();
+  });
+
+  it('is gone once the password is forgotten', async () => {
+    vi.spyOn(globalThis, 'confirm').mockImplementation(
+      (() => Promise.resolve(true)) as unknown as typeof globalThis.confirm,
+    );
+    // What the runtime answers after the forget: no password, and the flag
+    // withdrawn with it.
+    const onRefresh = vi.fn(() => {
+      render(
+        sessionStatus([], 'en', onRefresh, [{ ...ENTRY, has_password: false, trusted: false }], () => {}),
+        container,
+      );
+    });
+    render(
+      sessionStatus([], 'en', onRefresh, [{ ...ENTRY, has_password: true, trusted: true }], () => {}),
+      container,
+    );
+    expect(container.querySelector(item)).not.toBeNull();
+
+    container.querySelector<HTMLButtonElement>('.history-forget-password')?.click();
+    await vi.waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('history_forget_password', { args: { peer: 'host-ab12' } });
+      expect(onRefresh).toHaveBeenCalled();
+    });
+    expect(container.querySelector(item)).toBeNull();
   });
 });
 

@@ -169,11 +169,12 @@ export interface HistoryEntry {
    */
   has_password?: boolean;
   /**
-   * Whether this node may dial that host again by itself after the link goes
-   * away (ADR 0084).
+   * Whether this node may answer that host's password request with the saved
+   * password, without asking, when it comes back (ADR 0084; ADR 0106 §3).
    *
    * Its own decision, and nothing else sets it: connecting to a host, being
-   * granted a role and saving its password all leave it alone. Optional so a
+   * granted a role and saving its password all leave it alone. Forgetting the
+   * password withdraws it (ADR 0106, amendment of 2026-11-28). Optional so a
    * row from an older answer reads as "no", which is the safe direction.
    */
   trusted?: boolean;
@@ -192,11 +193,12 @@ async function revoke(peer: string): Promise<void> {
 }
 
 /**
- * Switches unprompted reconnection to a remembered host on or off (ADR 0084).
+ * Switches signing in to a remembered host without asking on or off
+ * (ADR 0084; ADR 0106 §3).
  *
  * Widens nothing on the far side: what comes back is a new session that host
- * decides from scratch. What it permits is the asking, from here, without a
- * person pressing the button.
+ * decides from scratch. What it permits is answering the host's password
+ * request with the saved password, from here, without a person being asked.
  */
 async function setAutoReconnect(peer: string, trusted: boolean): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -1001,28 +1003,33 @@ export function sessionStatus(
                           ${t(locale, 'history.check')}
                         </button>
                       `,
-                      html`
-                        <label
-                          class="peer-menu-item history-autoreconnect"
-                          role="menuitem"
-                          title=${t(locale, 'history.autoReconnect.hint')}
-                          data-testid="history-auto-reconnect"
-                        >
-                          <input
-                            type="checkbox"
-                            .checked=${entry.trusted === true}
-                            aria-label=${`${t(locale, 'history.autoReconnect')}: ${name}`}
-                            @change=${(event: Event) => {
-                              const on = (event.target as HTMLInputElement).checked;
-                              void setAutoReconnect(entry.peer_label, on).then(onRefresh, (error: unknown) => {
-                                console.error('history_set_trusted failed:', error);
-                                onRefresh();
-                              });
-                            }}
-                          />
-                          <span>${t(locale, 'history.autoReconnect')}</span>
-                        </label>
-                      `,
+                      // Only next to a saved password: the flag decides
+                      // nothing else, and forgetting the password withdraws it
+                      // (ADR 0106, amendment of 2026-11-28).
+                      entry.has_password === true
+                        ? html`
+                            <label
+                              class="peer-menu-item history-autoreconnect"
+                              role="menuitem"
+                              title=${t(locale, 'history.autoReconnect.hint')}
+                              data-testid="history-auto-reconnect"
+                            >
+                              <input
+                                type="checkbox"
+                                .checked=${entry.trusted === true}
+                                aria-label=${`${t(locale, 'history.autoReconnect')}: ${name}`}
+                                @change=${(event: Event) => {
+                                  const on = (event.target as HTMLInputElement).checked;
+                                  void setAutoReconnect(entry.peer_label, on).then(onRefresh, (error: unknown) => {
+                                    console.error('history_set_trusted failed:', error);
+                                    onRefresh();
+                                  });
+                                }}
+                              />
+                              <span>${t(locale, 'history.autoReconnect')}</span>
+                            </label>
+                          `
+                        : '',
                       entry.has_password
                         ? html`<button
                             type="button"
