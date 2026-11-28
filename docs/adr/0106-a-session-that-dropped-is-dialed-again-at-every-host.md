@@ -156,3 +156,33 @@ open" branch means no second dial is made while it does.
   window, not to this one — `on_reconnect_wait_tick` deliberately refuses to
   raise a new session inside that window. Left for its own decision, with the
   observation written into the bug document.
+
+## Amendments
+
+### 2026-11-28: the flag lives only next to a saved password
+
+Release-readiness batch 03 (`docs/release-readiness/03-reconnect-switch.md`).
+§3 left the trusted flag deciding one thing: whether a saved device password
+answers the host's challenge without anybody being asked. Without a saved
+password it decides nothing, yet forgetting the password left it set. It
+stayed invisible and on, and the next time a password was saved for that host,
+for whatever reason, the return was silent again without anybody having
+ticked anything for it.
+
+- **Forgetting the password withdraws the flag in the same act.**
+  `Actor::forget_password` clears it, so every path that forgets a password
+  does: the "Forget password" menu item (`HistoryForgetPassword`), removing the
+  row (`HistoryRemove`), and the host refusing a remembered password that was
+  submitted by itself (`UnattendedReject` with `connect_credentials_auto`).
+  Saving a password again does not bring the flag back; ADR 0084 §6 still
+  holds, and only somebody ticking it does.
+- **The menu item is shown only while a password is saved** (`has_password`).
+  Its text now says what it permits ("Sign in without asking when it comes
+  back"), and its hint says the host is tried again either way and the last
+  session's rights do not come back (ADR 0084 §5). The keys
+  `history.autoReconnect*` are kept.
+
+Not changed: switching the flag on when the guest asks the host to restart.
+That would set it by something other than a person setting it, which ADR 0084
+§6 rules out. The host-side trust in the address book
+(`address_book_set_trusted`) is a different decision and is untouched.
