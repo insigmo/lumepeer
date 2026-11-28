@@ -533,4 +533,14 @@ export const fr: Dictionary = {
   'history.autoReconnect': 'Se connecter sans demander à son retour',
   'history.autoReconnect.hint': 'Si cet appareil disparaît, on réessaie de toute façon. Ceci laisse seulement le mot de passe enregistré ici répondre à sa demande de mot de passe sans vous demander. Les droits de la dernière session ne reviennent pas.',
   'agent.indicator': 'L’accès à distance est actif sur cet ordinateur',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} h`,
+  'freePlan.minutes': (n) => `${n} min`,
+  'freePlan.left': (left) => `Gratuit : encore ${left} aujourd'hui`,
+  'freePlan.exhausted': 'Les 2 heures gratuites d\'aujourd\'hui sont épuisées sur cet appareil. Les sessions seront de nouveau possibles demain ; une licence supprime la limite.',
+  'freePlan.peerEnded': 'La session est terminée : la formule gratuite de l\'autre appareil a épuisé ses 2 heures pour aujourd\'hui. La connexion sera de nouveau possible demain ; une licence supprime la limite.',
+  'freePlan.warning.own': (minutes) => `Cette session se termine dans ${minutes} min : les 2 heures gratuites d'aujourd'hui sont presque épuisées. Une licence supprime la limite.`,
+  'freePlan.warning.peer': (minutes) => `Cette session se termine dans ${minutes} min : la formule gratuite de l'autre appareil n'a presque plus de temps aujourd'hui.`,
+  'invite.freeLimit': 'Les 2 heures gratuites d\'aujourd\'hui sont épuisées sur cet appareil. Vous pourrez vous reconnecter demain ; une licence supprime la limite.',
+  'invite.freeLimitHost': 'La formule gratuite de l\'autre appareil a épuisé ses 2 heures pour aujourd\'hui. Réessayez demain ; une licence sur cet appareil supprime la limite.',
 };

@@ -532,4 +532,14 @@ export const pl: Dictionary = {
   'history.autoReconnect': 'Logować bez pytania, gdy wróci',
   'history.autoReconnect.hint': 'Gdy to urządzenie zniknie, i tak nastąpi ponowna próba połączenia. To tylko pozwala zapisanemu tu hasłu odpowiedzieć na jego prośbę o hasło bez pytania. Uprawnienia ostatniej sesji nie wracają.',
   'agent.indicator': 'Dostęp zdalny jest aktywny na tym komputerze',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} godz.`,
+  'freePlan.minutes': (n) => `${n} min`,
+  'freePlan.left': (left) => `Darmowy: dziś zostało ${left}`,
+  'freePlan.exhausted': 'Darmowe 2 godziny na dziś zostały wykorzystane na tym urządzeniu. Sesje będą znów możliwe jutro; licencja znosi limit.',
+  'freePlan.peerEnded': 'Sesja się zakończyła: plan darmowy drugiego urządzenia wykorzystał swoje 2 godziny na dziś. Połączenie będzie znów możliwe jutro; licencja znosi limit.',
+  'freePlan.warning.own': (minutes) => `Ta sesja zakończy się za ${minutes} min: darmowe 2 godziny na dziś są prawie wykorzystane. Licencja znosi limit.`,
+  'freePlan.warning.peer': (minutes) => `Ta sesja zakończy się za ${minutes} min: planowi darmowemu drugiego urządzenia prawie skończył się czas na dziś.`,
+  'invite.freeLimit': 'Darmowe 2 godziny na dziś zostały wykorzystane na tym urządzeniu. Możesz połączyć się ponownie jutro; licencja znosi limit.',
+  'invite.freeLimitHost': 'Plan darmowy drugiego urządzenia wykorzystał swoje 2 godziny na dziś. Spróbuj jutro; licencja na tamtym urządzeniu znosi limit.',
 };

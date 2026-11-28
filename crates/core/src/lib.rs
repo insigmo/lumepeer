@@ -18,6 +18,7 @@ pub mod consent;
 pub mod constants;
 pub mod device;
 pub mod error;
+pub mod free_day;
 pub mod license;
 pub mod protocol;
 pub mod remote_path;

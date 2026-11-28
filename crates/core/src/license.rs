@@ -10,7 +10,6 @@ use crate::constants::{
     CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, LICENSE_WARN_BEFORE_SECS,
     MAX_CONCURRENT_GUESTS_FREE, MAX_CONCURRENT_GUESTS_PRO, MAX_CONCURRENT_GUESTS_TEAM,
     MAX_CONCURRENT_GUESTS_TRIAL, OFFLINE_GRACE_PRO_DAYS, OFFLINE_GRACE_TEAM_DAYS,
-    TRIAL_SESSION_LIMIT_SECS,
 };
 use crate::error::{CoreError, Result};
 
@@ -24,15 +23,16 @@ pub const TOKEN_VERSION: u8 = 1;
 /// Commercial plan carried by a license token (§8.2, §12.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plan {
-    /// 30 minutes of cumulative active session time.
+    /// Kept in the wire format only: no install is put on it (ADR 0163), and
+    /// the cumulative-time counter it once had is gone (ADR 0172).
     Trial,
     /// Single guest, 7 days of offline grace.
     Pro,
     /// Up to 5 concurrent guests, 3 days of offline grace.
     Team,
-    /// No token at all: single guest, no time limit, nothing to refresh
-    /// (ADR 0163). Also what a paid plan falls back to once its token stops
-    /// being honoured.
+    /// No token at all: single guest, [`crate::constants::FREE_DAILY_LIMIT_SECS`]
+    /// of sessions a day (ADR 0172), nothing to refresh (ADR 0163). Also what
+    /// a paid plan falls back to once its token stops being honoured.
     Free,
 }
 
@@ -49,8 +49,7 @@ impl Plan {
     }
 
     /// Days the plan may run without a successful heartbeat (§12.3, §12.4).
-    /// The trial plan has no offline grace: it is bounded by cumulative
-    /// session time instead. The free plan has no token to keep alive.
+    /// Neither the trial plan nor the free plan has a token to keep alive.
     #[must_use]
     pub const fn offline_grace_days(self) -> Option<u64> {
         match self {
@@ -301,8 +300,6 @@ pub struct LicenseGuard {
     high_water_wall: u64,
     /// Wall clock of the last successful heartbeat.
     last_heartbeat_wall: u64,
-    /// Cumulative trial seconds already spent (§12.3).
-    trial_used_secs: u64,
     /// Set once a rollback is seen; cleared by a successful online check.
     rollback_seen: bool,
 }
@@ -315,7 +312,6 @@ impl LicenseGuard {
             token,
             high_water_wall: now,
             last_heartbeat_wall: now,
-            trial_used_secs: 0,
             rollback_seen: false,
         }
     }
@@ -336,17 +332,6 @@ impl LicenseGuard {
         self.last_heartbeat_wall = now;
         self.high_water_wall = self.high_water_wall.max(now);
         self.rollback_seen = false;
-    }
-
-    /// Adds elapsed trial time, measured on the monotonic clock by the caller.
-    pub fn add_trial_seconds(&mut self, elapsed_secs: u64) {
-        self.trial_used_secs = self.trial_used_secs.saturating_add(elapsed_secs);
-    }
-
-    /// Trial seconds still available (§12.3).
-    #[must_use]
-    pub const fn trial_remaining_secs(&self) -> u64 {
-        TRIAL_SESSION_LIMIT_SECS.saturating_sub(self.trial_used_secs)
     }
 
     /// Cached token, if any.
@@ -382,14 +367,6 @@ impl LicenseGuard {
             };
         };
 
-        // Trial is bounded by cumulative active time, not by offline grace, and
-        // being offline never extends it (§12.3).
-        if token.plan == Plan::Trial && self.trial_remaining_secs() == 0 {
-            return LicenseDecision::Deny {
-                reason: "the trial session limit is used up",
-            };
-        }
-
         if self.rollback_seen {
             return LicenseDecision::DenyNewSession {
                 reason: "system clock rolled back; an online check is required",
@@ -412,14 +389,9 @@ impl LicenseGuard {
             }
         }
 
-        let seconds_left = if token.plan == Plan::Trial {
-            Some(self.trial_remaining_secs().min(token.seconds_left(now)))
-        } else {
-            Some(token.seconds_left(now))
-        };
         LicenseDecision::Allow {
             plan: token.plan,
-            seconds_left,
+            seconds_left: Some(token.seconds_left(now)),
         }
     }
 }
@@ -626,28 +598,6 @@ mod tests {
         assert!(matches!(
             guard.evaluate(10_003),
             LicenseDecision::Allow { .. }
-        ));
-    }
-
-    #[test]
-    fn the_trial_is_bounded_by_cumulative_time_and_offline_does_not_extend_it() {
-        let mut guard = LicenseGuard::new(Some(token(Plan::Trial, 0, u64::MAX)), 0);
-        assert_eq!(guard.trial_remaining_secs(), TRIAL_SESSION_LIMIT_SECS);
-        assert!(matches!(
-            guard.evaluate(0),
-            LicenseDecision::Allow {
-                plan: Plan::Trial,
-                ..
-            }
-        ));
-
-        guard.add_trial_seconds(TRIAL_SESSION_LIMIT_SECS);
-        assert_eq!(guard.trial_remaining_secs(), 0);
-        // Trial has no offline grace, so this is a plain deny at any wall clock.
-        assert!(matches!(guard.evaluate(0), LicenseDecision::Deny { .. }));
-        assert!(matches!(
-            guard.evaluate(10 * SECS_PER_DAY),
-            LicenseDecision::Deny { .. }
         ));
     }
 

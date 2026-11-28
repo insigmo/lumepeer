@@ -556,4 +556,14 @@ export const en: Dictionary = {
   'history.autoReconnect': 'Sign in without asking when it comes back',
   'history.autoReconnect.hint': 'If this device goes away, it is tried again anyway. This only lets the password saved here answer its password request without asking you. The rights the last session had do not come back.',
   'agent.indicator': 'Remote access is active on this computer',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} h`,
+  'freePlan.minutes': (n) => `${n} min`,
+  'freePlan.left': (left) => `Free: ${left} left today`,
+  'freePlan.exhausted': 'Today\'s 2 hours of the free plan are used up on this device. Sessions are possible again tomorrow; a license lifts the limit.',
+  'freePlan.peerEnded': 'The session ended: the other device\'s free plan has used up its 2 hours for today. It can connect again tomorrow; a license lifts the limit.',
+  'freePlan.warning.own': (minutes) => `This session ends in ${minutes} min: today's 2 hours of the free plan are almost used up. A license lifts the limit.`,
+  'freePlan.warning.peer': (minutes) => `This session ends in ${minutes} min: the other device's free plan is almost out of time for today.`,
+  'invite.freeLimit': 'Today\'s 2 hours of the free plan are used up on this device. You can connect again tomorrow; a license lifts the limit.',
+  'invite.freeLimitHost': 'The other device\'s free plan has used up its 2 hours for today. Try again tomorrow; a license on that device lifts the limit.',
 };

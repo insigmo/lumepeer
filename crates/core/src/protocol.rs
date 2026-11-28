@@ -684,9 +684,10 @@ pub enum MessageKind {
     SessionStart,
     /// Media session must stop.
     SessionStop,
-    /// License expiry warning (§12).
+    /// License expiry warning (§12): sent by the side whose free plan is about
+    /// to end this session, from either end (ADR 0172).
     LicenseWarn {
-        /// Seconds left in the current license window.
+        /// Seconds left before the sender ends the session.
         seconds_left: u64,
     },
     /// License check failed; session must end (§12.4).
@@ -1620,7 +1621,6 @@ impl MessageKind {
             Self::HelloAck { .. }
             | Self::ConsentGrant(_)
             | Self::ConsentRevoke
-            | Self::LicenseWarn { .. }
             | Self::LicenseDeny { .. }
             | Self::RecordAck(_)
             | Self::CursorShape { .. }
@@ -1691,7 +1691,10 @@ impl MessageKind {
             | Self::TerminalClose { .. }
             // What each machine is called: both ends say it about themselves
             // (ADR 0121).
-            | Self::DeviceInfo { .. } => None,
+            | Self::DeviceInfo { .. }
+            // A side whose free plan is about to end the session says so,
+            // whichever side that is (ADR 0172).
+            | Self::LicenseWarn { .. } => None,
         }
     }
 }

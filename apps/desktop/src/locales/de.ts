@@ -532,4 +532,14 @@ export const de: Dictionary = {
   'history.autoReconnect': 'Ohne Nachfrage anmelden, wenn es zurück ist',
   'history.autoReconnect.hint': 'Verschwindet dieses Gerät, wird ohnehin erneut versucht, es zu erreichen. Dies lässt nur das hier gespeicherte Passwort seine Passwortabfrage beantworten, ohne Sie zu fragen. Die Rechte der letzten Sitzung kommen nicht zurück.',
   'agent.indicator': 'Fernzugriff ist auf diesem Computer aktiv',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} Std.`,
+  'freePlan.minutes': (n) => `${n} Min.`,
+  'freePlan.left': (left) => `Kostenlos: heute noch ${left}`,
+  'freePlan.exhausted': 'Die 2 kostenlosen Stunden für heute sind auf diesem Gerät aufgebraucht. Sitzungen sind morgen wieder möglich; eine Lizenz hebt die Grenze auf.',
+  'freePlan.peerEnded': 'Die Sitzung wurde beendet: Der kostenlose Tarif des anderen Geräts hat seine 2 Stunden für heute aufgebraucht. Morgen ist wieder eine Verbindung möglich; eine Lizenz hebt die Grenze auf.',
+  'freePlan.warning.own': (minutes) => `Diese Sitzung endet in ${minutes} Min.: Die 2 kostenlosen Stunden für heute sind fast aufgebraucht. Eine Lizenz hebt die Grenze auf.`,
+  'freePlan.warning.peer': (minutes) => `Diese Sitzung endet in ${minutes} Min.: Der kostenlose Tarif des anderen Geräts hat für heute fast keine Zeit mehr.`,
+  'invite.freeLimit': 'Die 2 kostenlosen Stunden für heute sind auf diesem Gerät aufgebraucht. Morgen können Sie sich wieder verbinden; eine Lizenz hebt die Grenze auf.',
+  'invite.freeLimitHost': 'Der kostenlose Tarif des anderen Geräts hat seine 2 Stunden für heute aufgebraucht. Versuchen Sie es morgen erneut; eine Lizenz auf diesem Gerät hebt die Grenze auf.',
 };

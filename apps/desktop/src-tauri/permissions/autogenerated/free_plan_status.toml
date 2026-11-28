@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-free-plan-status"
+description = "Enables the free_plan_status command without any pre-configured scope."
+commands.allow = ["free_plan_status"]
+
+[[permission]]
+identifier = "deny-free-plan-status"
+description = "Denies the free_plan_status command without any pre-configured scope."
+commands.deny = ["free_plan_status"]

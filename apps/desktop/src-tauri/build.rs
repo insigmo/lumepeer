@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "license_status",
     "license_activate",
     "license_deactivate",
+    "free_plan_status",
     "invite_create",
     "invite_current",
     "invite_connect",

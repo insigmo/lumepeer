@@ -512,4 +512,14 @@ export const zh: Dictionary = {
   'history.autoReconnect': '恢复后无需询问即登录',
   'history.autoReconnect.hint': '这台设备消失后，无论如何都会再次尝试连接它。此项只是让此处保存的密码直接回答它的密码请求，而不询问你。上次会话的权限不会恢复。',
   'agent.indicator': '此计算机已启用远程访问',
+  // The free plan's day (ADR 0172).
+  'freePlan.hours': (n) => `${n} 小时`,
+  'freePlan.minutes': (n) => `${n} 分钟`,
+  'freePlan.left': (left) => `免费：今天还剩 ${left}`,
+  'freePlan.exhausted': '此设备今天的 2 小时免费时长已用完。明天可以再次开始会话；许可证可取消此限制。',
+  'freePlan.peerEnded': '会话已结束：另一台设备的免费套餐今天的 2 小时已用完。明天可以再次连接；许可证可取消此限制。',
+  'freePlan.warning.own': (minutes) => `此会话将在 ${minutes} 分钟后结束：今天的 2 小时免费时长即将用完。许可证可取消此限制。`,
+  'freePlan.warning.peer': (minutes) => `此会话将在 ${minutes} 分钟后结束：另一台设备的免费套餐今天的时长即将用完。`,
+  'invite.freeLimit': '此设备今天的 2 小时免费时长已用完。明天可以再次连接；许可证可取消此限制。',
+  'invite.freeLimitHost': '另一台设备的免费套餐今天的 2 小时已用完。请明天再试；该设备上的许可证可取消此限制。',
 };

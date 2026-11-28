@@ -22,6 +22,7 @@
     "allow-view-next-chunk",
     "allow-view-cursor",
     "allow-view-media-stats",
+    "allow-free-plan-status",
     "allow-input-pointer-move",
     "allow-input-press",
     "allow-input-wheel",

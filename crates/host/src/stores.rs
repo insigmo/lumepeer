@@ -95,6 +95,9 @@ pub async fn open() -> Option<(ActorStores, PathBuf)> {
             keystore: Box::new(keystore),
             remembered_password_keystore: Box::new(open_keystore(&secret)),
             audit,
+            // The session-zero host never shipped (ADR 0126): its day is
+            // counted for as long as it runs (ADR 0172).
+            free_usage: lumepeer_runtime::free_usage::FreeUsageFiles::in_memory(),
         },
         directory,
     ))

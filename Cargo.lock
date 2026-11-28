@@ -4070,6 +4070,7 @@ dependencies = [
  "ed25519-dalek",
  "fs4",
  "iroh",
+ "jiff",
  "lumepeer-core",
  "lumepeer-media",
  "lumepeer-net",

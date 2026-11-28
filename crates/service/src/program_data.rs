@@ -277,6 +277,33 @@ fn set_logon_host_owner_in(root: &Path, sid: Option<&str>) -> bool {
     }
 }
 
+/// Name of the free plan's daily count the `LocalSystem` hosts keep for the
+/// whole machine (ADR 0172): the same name the runtime gives every process's
+/// own count.
+pub const FREE_USAGE_FILE: &str = "free-usage";
+
+/// The free plan's count of the `LocalSystem` hosts, one per machine in the
+/// root (ADR 0172): every account's client reads it, only `LocalSystem` and
+/// administrators write it. `None` when the root cannot be secured, or when
+/// something nobody here wrote sits where the count, or the copy it is
+/// written through, goes.
+#[must_use]
+pub fn free_usage_file() -> Option<PathBuf> {
+    let root = root();
+    if !secure_directory(&root, TREE_SDDL, Foreign::Adopt) {
+        return None;
+    }
+    let path = machine_free_usage_file();
+    (discard_untrusted_file(&path) && discard_untrusted_file(&path.with_extension("new")))
+        .then_some(path)
+}
+
+/// Where [`free_usage_file`] is, for a client that only reads it.
+#[must_use]
+pub fn machine_free_usage_file() -> PathBuf {
+    root().join(FREE_USAGE_FILE)
+}
+
 /// Name of the file in an account's own directory that says its owner turned
 /// hosting the logon screen off (ADR 0133). Its presence is the whole answer.
 const LOGON_HOST_DECLINED_FILE: &str = "logon-host-declined";
