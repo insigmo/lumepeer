@@ -81,6 +81,9 @@ lumepeer-terminal.workspace = true
 # has a safe binding.
 lumepeer-guestkeys.workspace = true
 ed25519-dalek.workspace = true
+# Hex node keys in the license share (`license.rs`) on every OS, and the
+# session host's updater on Windows.
+data-encoding.workspace = true
 iroh.workspace = true
 postcard.workspace = true
 rand.workspace = true
@@ -132,7 +135,6 @@ minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 semver = "1"
-data-encoding.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # `geteuid` for the sign-in screen host's "runs as root" check (ADR 0151).
