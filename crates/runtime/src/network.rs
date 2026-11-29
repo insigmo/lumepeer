@@ -50,12 +50,12 @@ use lumepeer_core::protocol::{
     DisplayModeUnavailableReason, EncoderChoice, FEATURE_CLIPBOARD_FILES, FEATURE_CODEC_AV1,
     FEATURE_CODEC_AV1_WORKER, FEATURE_CODEC_VP9, FEATURE_CURSOR_SHAPE, FEATURE_DIR_TRANSFER,
     FEATURE_DISPLAY_MODE, FEATURE_FILE_BROWSE, FEATURE_FILE_MANAGE, FEATURE_FILE_TRANSFER,
-    FEATURE_MEDIA_UNAVAILABLE, FEATURE_REBOOT, FEATURE_RECEIVER_REPORT, FEATURE_SESSION_GRANTS,
-    FEATURE_STREAM_SCALE, FEATURE_STREAM_SIZE, FEATURE_TERMINAL, FEATURE_TERMINAL_ONLY,
-    FEATURE_TUNNEL, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF, FileFetchRefusal, FileOp,
-    FileOpRefusal, InputDetail, InputEventPayload, ManifestEntry, MediaCodec,
-    MediaUnavailableReason, MessageKind, MonitorInfo, ProofKdf, RebootMode, TerminalRefusal,
-    TunnelRefusal, UnattendedRejection,
+    FEATURE_LICENSE_PREFIX, FEATURE_MEDIA_UNAVAILABLE, FEATURE_REBOOT, FEATURE_RECEIVER_REPORT,
+    FEATURE_SESSION_GRANTS, FEATURE_STREAM_SCALE, FEATURE_STREAM_SIZE, FEATURE_TERMINAL,
+    FEATURE_TERMINAL_ONLY, FEATURE_TUNNEL, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF,
+    FileFetchRefusal, FileOp, FileOpRefusal, InputDetail, InputEventPayload, ManifestEntry,
+    MediaCodec, MediaUnavailableReason, MessageKind, MonitorInfo, ProofKdf, RebootMode,
+    TerminalRefusal, TunnelRefusal, UnattendedRejection,
 };
 use lumepeer_core::remote_path::{
     is_safe_component, relative_components, safe_browse_path, safe_relative_path, split_entry_path,
@@ -257,6 +257,13 @@ const ENCODER_FAILED_MINOR: u16 = 22;
 /// A peer below it would read either as malformed and close the connection
 /// (§9.1).
 const ENCODER_CHOICE_MINOR: u16 = 23;
+
+/// First `PROTOCOL_MINOR` that carries `MessageKind::PeerLicense` (ADR 0173).
+///
+/// Read host side only: a host shows its license to a guest at this minor,
+/// which would otherwise read the message as malformed and close (§9.1). A
+/// guest's own license rides its `Hello` instead, which every host reads.
+const PEER_LICENSE_MINOR: u16 = 24;
 
 /// Whether a guest can decode `MediaUnavailable(reason)`: it advertised
 /// `FEATURE_MEDIA_UNAVAILABLE`, and for `CaptureDenied` or `EncoderFailed` it
@@ -1883,6 +1890,19 @@ enum ActorCommand {
     },
     /// Replaces the plan the license layer says is in force (§12; ADR 0163).
     SetPlan { plan: Plan },
+    /// Replaces this device's own license proof, or forgets it when empty
+    /// (ADR 0173). The reply says whether it was honoured; an empty one is.
+    SetLicense {
+        proof: Vec<u8>,
+        reply: oneshot::Sender<bool>,
+    },
+    /// This device's own license, delegated to `host` — this machine's own
+    /// host identity (ADR 0169) — or `None` with no license honoured here
+    /// (ADR 0173).
+    LicenseProofFor {
+        host: NodeId,
+        reply: oneshot::Sender<Option<Vec<u8>>>,
+    },
     /// The free plan's day on this device, and the warning of the session
     /// `label` names, if any (ADR 0172).
     FreePlan {
@@ -1920,9 +1940,17 @@ pub struct ActorHandle {
     /// and clearing a local table decides nothing, and routing those through
     /// the actor's mailbox would put disk latency in front of consent.
     audit: Option<crate::audit_store::AuditStore>,
+    /// This node's own id: what a license delegated to it names (ADR 0173).
+    node: NodeId,
 }
 
 impl ActorHandle {
+    /// This node's own id, the endpoint's public key.
+    #[must_use]
+    pub const fn node_id(&self) -> NodeId {
+        self.node
+    }
+
     /// Stream of [`ActorNotification`]s from this point on.
     #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<ActorNotification> {
@@ -3523,6 +3551,41 @@ impl ActorHandle {
             .map_err(|_| ActorError::ChannelClosed)
     }
 
+    /// Replaces this device's own license proof — the broker's token, or on
+    /// a host that is not the license's own device the token and its
+    /// delegation — or forgets it when `proof` is empty (ADR 0173).
+    ///
+    /// The actor checks it itself, with no network, against its own identity
+    /// and keeps it beside that identity for the next run and the logon
+    /// hosts. `Ok(false)` when it was not honoured: the proof is dropped and
+    /// the free plan stays in force.
+    ///
+    /// # Errors
+    /// [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn set_license(&self, proof: Vec<u8>) -> Result<bool, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::SetLicense { proof, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)
+    }
+
+    /// This device's own license, delegated to `host`, this machine's own
+    /// host identity (ADR 0169, ADR 0173): signed with this node's key, so
+    /// the one machine takes one seat. `None` with no license honoured here.
+    ///
+    /// # Errors
+    /// [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn license_proof_for(&self, host: NodeId) -> Result<Option<Vec<u8>>, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::LicenseProofFor { host, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)
+    }
+
     /// The free plan's day on this device: whether it counts, what is left,
     /// and — for the session `label` names — whether, and whose, free plan is
     /// about to end it (ADR 0172).
@@ -4589,21 +4652,30 @@ impl GuestCodecSupport {
 /// Settled on the actor's own thread when the dial starts, like the codecs it
 /// carries, so the task that talks to the network reads nothing the actor
 /// still owns.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct HelloExtras {
     /// What this process's own `WebView` decodes (§11; ADR 0067).
     codecs: GuestCodecSupport,
     /// This connect is for a shell and nothing else, which the host admits as
     /// a terminal session beside whoever is in control (ADR 0131).
     terminal_only: bool,
+    /// This device's license proof, shown to the host so its free plan's day
+    /// does not count this session either (ADR 0173).
+    license: Option<Vec<u8>>,
 }
 
 impl HelloExtras {
     /// The `Hello.features` strings these add.
-    fn features(self) -> Vec<String> {
+    fn features(&self) -> Vec<String> {
         let mut features = self.codecs.features();
         if self.terminal_only {
             features.push(FEATURE_TERMINAL_ONLY.to_owned());
+        }
+        if let Some(proof) = &self.license {
+            features.push(format!(
+                "{FEATURE_LICENSE_PREFIX}{}",
+                data_encoding::HEXLOWER.encode(proof)
+            ));
         }
         features
     }
@@ -5055,6 +5127,9 @@ enum ActorEvent {
         guest_codec_support: GuestCodecSupport,
         /// The session the guest says it is coming back to (§10; ADR 0089).
         resume_claim: Option<[u8; 16]>,
+        /// The license proof the guest's `Hello` carried, unchecked
+        /// (`FEATURE_LICENSE_PREFIX`; ADR 0173). Never stored or logged.
+        peer_license: Option<Vec<u8>>,
     },
     /// A live connection delivered a control message.
     Inbound {
@@ -5333,6 +5408,9 @@ enum Accepted {
         guest_codec_support: GuestCodecSupport,
         /// The session the guest says it is coming back to (§10; ADR 0089).
         resume_claim: Option<[u8; 16]>,
+        /// The license proof the guest's `Hello` carried, unchecked
+        /// (`FEATURE_LICENSE_PREFIX`; ADR 0173). Never stored or logged.
+        peer_license: Option<Vec<u8>>,
     },
     /// Media ALPN: authenticated only, nothing decided.
     Media {
@@ -6294,6 +6372,30 @@ struct Actor {
     /// Whether a session ended here because the other side's allowance ran
     /// out, and none has started since (ADR 0172).
     free_peer_ended: bool,
+    /// The broker key licenses are checked against (ADR 0173); `None`
+    /// honours none.
+    license_key: Option<ed25519_dalek::VerifyingKey>,
+    /// The plan this process's license layer says is in force (§12;
+    /// ADR 0163), before this device's own proof is counted.
+    granted_plan: Plan,
+    /// This device's own license proof, honoured against its own identity
+    /// (ADR 0173): what it shows the other side of each session, and the
+    /// plan a host with no license layer of its own — the logon hosts — runs
+    /// on.
+    own_license: Option<OwnLicense>,
+    /// The other side's license, honoured, for a session that has not started
+    /// yet, by when it stops being honoured (ADR 0173). Never the proof.
+    peer_licenses: HashMap<NodeId, u64>,
+}
+
+/// This device's own license proof and how it was honoured (ADR 0173).
+#[derive(Debug, Clone)]
+struct OwnLicense {
+    /// The token, and on a host that is not the license's own device the
+    /// delegation for it.
+    proof: Vec<u8>,
+    /// What it was honoured as.
+    honoured: lumepeer_core::license::HonouredLicense,
 }
 
 /// One running session, as the free plan's daily allowance sees it
@@ -6813,15 +6915,33 @@ impl Actor {
     /// After every turn, like the host bar: a session starts and ends on half
     /// a dozen paths, and the count must follow all of them.
     fn reconcile_free_limit(&mut self) {
+        // This device's own license ends with its proof, which the license
+        // layer renews long before (ADR 0173).
+        let now_unix = self.free.now().unix;
+        if self
+            .own_license
+            .as_ref()
+            .is_some_and(|own| own.honoured.until < now_unix)
+        {
+            tracing::info!("this device's license is no longer honoured");
+            self.own_license = None;
+            self.apply_plan();
+        }
         let running = self.sessions_in_progress();
         self.free_sessions.retain(|peer, _| running.contains(peer));
+        let connections = &self.connections;
+        self.peer_licenses
+            .retain(|peer, until| connections.contains_key(peer) && *until >= now_unix);
         let paid = self.sessions.plan() != Plan::Free;
         let mut started = false;
         for peer in running {
+            // The other side's license counts only for sessions it was shown
+            // for, and never lowers one later (ADR 0163 §4, ADR 0173).
+            let licensed = self.peer_licenses.contains_key(&peer);
             self.free_sessions.entry(peer).or_insert_with(|| {
                 started = true;
                 FreeSession {
-                    unlimited: paid,
+                    unlimited: paid || licensed,
                     warned: false,
                 }
             });
@@ -6945,6 +7065,178 @@ impl Actor {
             seconds_left: self.free.seconds_left(self.free.now()),
             peer_ended: self.free_peer_ended,
             warning,
+        }
+    }
+
+    /// Puts in force the plan this process's license layer granted, or the
+    /// one this device's own honoured license carries when that grants none
+    /// (ADR 0163, ADR 0173).
+    fn apply_plan(&mut self) {
+        let plan = match (&self.own_license, self.granted_plan) {
+            (Some(own), Plan::Free | Plan::Trial) => own.honoured.plan,
+            (_, granted) => granted,
+        };
+        if self.sessions.plan() != plan {
+            tracing::info!(plan = plan.as_str(), "license plan in force");
+            self.sessions.set_plan(plan);
+        }
+        // A paid plan is never cut short, the sessions already running
+        // included; a lowered one leaves them as they started (ADR 0163 §4,
+        // ADR 0172).
+        if plan != Plan::Free {
+            for session in self.free_sessions.values_mut() {
+                session.unlimited = true;
+            }
+        }
+    }
+
+    /// Whether `proof` lets `presenter` off the free plan now, checked here
+    /// with no network (ADR 0173). `None` for any failure, which is never
+    /// said to anybody: the free plan simply stays in force.
+    fn honour(
+        &self,
+        proof: &[u8],
+        presenter: &NodeId,
+    ) -> Option<lumepeer_core::license::HonouredLicense> {
+        let key = self.license_key.as_ref()?;
+        lumepeer_core::license::honour_proof(proof, key, presenter.as_bytes(), self.free.now().unix)
+    }
+
+    /// This node's own id, as a license names it.
+    fn own_node(&self) -> NodeId {
+        self.endpoint.node_id()
+    }
+
+    /// Picks up the license proof a previous run, or this account's client,
+    /// kept beside the identity (ADR 0173): how a logon host, which has no
+    /// license layer, knows this device's plan.
+    fn restore_license(&mut self) {
+        let Some(proof) = self.unattended_store.license_proof() else {
+            return;
+        };
+        let own = self.own_node();
+        if let Some(honoured) = self.honour(&proof, &own) {
+            tracing::info!(
+                plan = honoured.plan.as_str(),
+                until = honoured.until,
+                "this device's kept license is honoured"
+            );
+            self.own_license = Some(OwnLicense { proof, honoured });
+            self.apply_plan();
+        } else {
+            tracing::info!("this device's kept license is no longer honoured");
+        }
+    }
+
+    /// Replaces this device's own license proof (ADR 0173); whether it was
+    /// honoured, an empty one — none — counting as honoured.
+    fn on_set_license(&mut self, proof: Vec<u8>) -> bool {
+        let own = self.own_node();
+        let honoured = if proof.is_empty() {
+            None
+        } else {
+            self.honour(&proof, &own)
+        };
+        let changed = self
+            .own_license
+            .as_ref()
+            .is_none_or(|kept| kept.proof != proof);
+        let ok = proof.is_empty() || honoured.is_some();
+        let kept: &[u8] = if honoured.is_some() { &proof } else { &[] };
+        if changed && let Err(error) = self.unattended_store.keep_license_proof(kept) {
+            tracing::warn!(%error, "cannot keep the license proof for the next run");
+        }
+        if let Some(honoured) = honoured {
+            if changed {
+                tracing::info!(
+                    plan = honoured.plan.as_str(),
+                    until = honoured.until,
+                    "this device's license is honoured"
+                );
+            }
+            self.own_license = Some(OwnLicense { proof, honoured });
+            if changed {
+                let guests: Vec<NodeId> = self
+                    .connections
+                    .iter()
+                    .filter(|(_, c)| c.origin == Origin::Accepted)
+                    .map(|(peer, _)| *peer)
+                    .collect();
+                for guest in guests {
+                    self.show_license_to(guest);
+                }
+            }
+        } else {
+            if !ok {
+                tracing::warn!(
+                    "this device's license proof is not honoured; the free plan stays in force"
+                );
+            }
+            self.own_license = None;
+        }
+        self.apply_plan();
+        ok
+    }
+
+    /// This device's own license, delegated to `host` (ADR 0173).
+    fn license_proof_for(&self, host: &NodeId) -> Option<Vec<u8>> {
+        use ed25519_dalek::Signer as _;
+
+        let own = self.own_license.as_ref()?;
+        let token = own.proof.get(..lumepeer_core::license::TOKEN_LEN)?;
+        let signature: &[u8; 64] = token.get(token.len() - 64..)?.try_into().ok()?;
+        let delegation = self
+            .identity
+            .sign(&lumepeer_core::license::delegation_message(
+                signature,
+                host.as_bytes(),
+            ))
+            .to_bytes();
+        Some(lumepeer_core::license::encode_proof(
+            token,
+            Some(&delegation),
+        ))
+    }
+
+    /// This device's own proof while it is still honoured, to show the other
+    /// side of a session (ADR 0173).
+    fn license_to_show(&self) -> Option<Vec<u8>> {
+        let own = self.own_license.as_ref()?;
+        (self.free.now().unix <= own.honoured.until).then(|| own.proof.clone())
+    }
+
+    /// Host side: shows `peer` this device's license, when it has one and the
+    /// guest's build can read the message (ADR 0173).
+    fn show_license_to(&mut self, peer: NodeId) {
+        if self
+            .connections
+            .get(&peer)
+            .is_none_or(|c| c.peer_minor < PEER_LICENSE_MINOR)
+        {
+            return;
+        }
+        if let Some(proof) = self.license_to_show() {
+            self.send_to(&peer, MessageKind::PeerLicense { proof });
+        }
+    }
+
+    /// Guest side: the host showed its license (ADR 0173). Honoured, it takes
+    /// the session with that host out of this device's free plan; refused, it
+    /// changes nothing and nobody is told.
+    fn on_peer_license(&mut self, peer: NodeId, proof: &[u8]) {
+        let Some(honoured) = self.honour(proof, &peer) else {
+            tracing::debug!(peer = %self.label_of(&peer), "the host's license is not honoured");
+            return;
+        };
+        tracing::info!(
+            peer = %self.label_of(&peer),
+            "the host holds a license: this session is not counted against the free plan"
+        );
+        match self.free_sessions.get_mut(&peer) {
+            Some(session) => session.unlimited = true,
+            None => {
+                self.peer_licenses.insert(peer, honoured.until);
+            }
         }
     }
 
@@ -10177,6 +10469,11 @@ impl Actor {
                 last_heard: std::time::SystemTime::now(),
             },
         );
+        // First, before anything else this host says: the guest's free plan
+        // should not count a second of this session (ADR 0173).
+        if origin == Origin::Accepted {
+            self.show_license_to(peer);
+        }
     }
 
     /// Tells `peer` what this machine is called (ADR 0121), when its build can
@@ -10247,6 +10544,7 @@ impl Actor {
                 asks_terminal_only,
                 guest_codec_support,
                 resume_claim,
+                peer_license,
             } => {
                 // A guest that reached this process after it said it is
                 // restarting would get a session that dies with it a moment
@@ -10259,10 +10557,24 @@ impl Actor {
                     );
                     return;
                 }
+                // A guest's own license lifts the free plan for its session
+                // here too, the day already used up included (ADR 0173).
+                // Checked with no network; a proof that fails is the free plan
+                // as before, and nobody is told.
+                let peer_licensed = peer_license
+                    .as_deref()
+                    .and_then(|proof| self.honour(proof, &peer));
+                if let Some(honoured) = peer_licensed {
+                    tracing::info!(
+                        peer = %self.label_of(&peer),
+                        "the guest holds a license: its session is not counted against the free plan"
+                    );
+                    self.peer_licenses.insert(peer, honoured.until);
+                }
                 // The free plan's time for today is used up here: nothing is
                 // asked of anybody, and the guest reads why in the close
                 // (ADR 0172).
-                if self.free_day_is_over() {
+                if self.free_day_is_over() && peer_licensed.is_none() {
                     tracing::info!(
                         peer = %self.label_of(&peer),
                         "the free plan's time for today is used up: turning a guest away"
@@ -12649,6 +12961,7 @@ impl Actor {
             // Host side: the guest picked the encoder for its picture
             // (ADR 0143).
             MessageKind::EncoderSelect { choice } => self.on_encoder_select(peer, choice),
+            MessageKind::PeerLicense { ref proof } => self.on_peer_license(peer, proof),
             // Guest side: what the host could encode this picture with, and
             // what it is using (ADR 0143). Kept on the view, exactly as
             // `DisplayModesList` is.
@@ -13691,18 +14004,14 @@ impl Actor {
                 let _ = reply.send(());
             }
             ActorCommand::SetPlan { plan } => {
-                if self.sessions.plan() != plan {
-                    tracing::info!(plan = plan.as_str(), "license plan in force");
-                    self.sessions.set_plan(plan);
-                }
-                // A paid plan is never cut short, the sessions already running
-                // included; a lowered one leaves them as they started
-                // (ADR 0163 §4, ADR 0172).
-                if plan != Plan::Free {
-                    for session in self.free_sessions.values_mut() {
-                        session.unlimited = true;
-                    }
-                }
+                self.granted_plan = plan;
+                self.apply_plan();
+            }
+            ActorCommand::SetLicense { proof, reply } => {
+                let _ = reply.send(self.on_set_license(proof));
+            }
+            ActorCommand::LicenseProofFor { host, reply } => {
+                let _ = reply.send(self.license_proof_for(&host));
             }
             ActorCommand::FreePlan { label, reply } => {
                 let _ = reply.send(self.free_plan_status(label.as_deref()));
@@ -17878,6 +18187,7 @@ impl Actor {
         let says = HelloExtras {
             codecs: self.own_codec_support,
             terminal_only: false,
+            license: None,
         };
         tracing::info!(peer = %tag, "telling the host the session it holds is over");
         tokio::spawn(async move {
@@ -18320,6 +18630,7 @@ impl Actor {
         let says = HelloExtras {
             codecs: self.own_codec_support,
             terminal_only: surface == ViewSurface::Terminal,
+            license: self.license_to_show(),
         };
         tracing::info!(peer = %tag, plan = ?plan.kinds(), "dialing the host");
         tokio::spawn(async move {
@@ -19381,6 +19692,7 @@ async fn handshake_and_dispatch(
             asks_terminal_only,
             guest_codec_support,
             resume_claim,
+            peer_license,
         }) => ActorEvent::Handshaked {
             connection,
             peer,
@@ -19405,6 +19717,7 @@ async fn handshake_and_dispatch(
             asks_terminal_only,
             guest_codec_support,
             resume_claim,
+            peer_license,
             ticket: *ticket,
         },
         Some(Accepted::Media { connection, peer }) => {
@@ -19601,9 +19914,23 @@ async fn classify_incoming(
             .any(|feature| feature == FEATURE_TERMINAL_ONLY),
         guest_codec_support: GuestCodecSupport::from_features(&hello.features),
         resume_claim: hello.resume_claim,
+        peer_license: license_in(&hello.features),
         connection: Box::new(control),
         peer,
         ticket: Box::new(ticket),
+    })
+}
+
+/// The license proof a `Hello` carries (ADR 0173): the first
+/// [`FEATURE_LICENSE_PREFIX`] string that decodes, no longer than any proof
+/// can be. Unchecked; the actor honours it or not.
+fn license_in(features: &[String]) -> Option<Vec<u8>> {
+    features.iter().find_map(|feature| {
+        let hex = feature.strip_prefix(FEATURE_LICENSE_PREFIX)?;
+        if hex.len() > 2 * lumepeer_core::license::MAX_PROOF_LEN {
+            return None;
+        }
+        data_encoding::HEXLOWER.decode(hex.as_bytes()).ok()
     })
 }
 
@@ -19722,7 +20049,7 @@ async fn dial_over_plan(
             role,
             proof.clone(),
             tag,
-            says,
+            says.clone(),
             resume,
         )
         .await
@@ -19881,7 +20208,7 @@ async fn dial_with_retries(
         let by_lookup = attempt.is_multiple_of(2);
         let outcome = tokio::time::timeout(
             attempt_budget,
-            connect_once(dialer, by_lookup, role, proof.clone(), says, resume),
+            connect_once(dialer, by_lookup, role, proof.clone(), says.clone(), resume),
         )
         .await
         .unwrap_or_else(|_| {
@@ -20125,6 +20452,10 @@ pub struct ActorPolicy {
     pub hosting: bool,
     /// Whether the obfuscated transport is offered (ADR 0051, ADR 0083).
     pub obfuscated: bool,
+    /// The broker key a paid license is checked against, this device's own
+    /// and the other side's alike (ADR 0173); `None` honours none, which is
+    /// a build with no broker.
+    pub license_key: Option<ed25519_dalek::VerifyingKey>,
 }
 
 impl ActorPolicy {
@@ -20134,6 +20465,7 @@ impl ActorPolicy {
         Self {
             hosting: true,
             obfuscated,
+            license_key: None,
         }
     }
 
@@ -20143,7 +20475,15 @@ impl ActorPolicy {
         Self {
             hosting: false,
             obfuscated,
+            license_key: None,
         }
+    }
+
+    /// The same policy, checking licenses against `key` (ADR 0173).
+    #[must_use]
+    pub const fn with_license_key(mut self, key: Option<ed25519_dalek::VerifyingKey>) -> Self {
+        self.license_key = key;
+        self
     }
 }
 
@@ -20213,6 +20553,7 @@ pub fn spawn_actor_with(
         audit,
         free_usage,
     } = stores;
+    let node = endpoint.node_id();
     let remembered_passwords = RememberedPasswordStore::new(remembered_password_keystore);
     // Opened here rather than inside the struct literal below, so the keystore
     // probe that seeds `remembered_password_tags` has the rows to probe for.
@@ -20300,7 +20641,7 @@ pub fn spawn_actor_with(
     let (notify, _) = broadcast::channel(NOTIFY_CAPACITY);
     let mut install_salt = [0u8; 32];
     rand::rng().fill_bytes(&mut install_salt);
-    let actor = Actor {
+    let mut actor = Actor {
         rx,
         sessions: SessionManager::new(),
         install_salt,
@@ -20465,7 +20806,12 @@ pub fn spawn_actor_with(
         free_sessions: HashMap::new(),
         peer_free_deadline: HashMap::new(),
         free_peer_ended: false,
+        license_key: policy.license_key,
+        granted_plan: Plan::Free,
+        own_license: None,
+        peer_licenses: HashMap::new(),
     };
+    actor.restore_license();
     tokio::spawn(actor.run());
     ActorHandle {
         tx,
@@ -20474,6 +20820,7 @@ pub fn spawn_actor_with(
         health,
         views: view_feeds,
         audit: audit_reader,
+        node,
     }
 }
 
@@ -27382,7 +27729,10 @@ mod tests {
         // The premise: every actor here runs on a plan with one guest place.
         // With two, the second grant below would pass whatever the host did
         // with the first session.
-        assert_eq!(SessionManager::new().plan().max_concurrent_guests(), 1);
+        assert_eq!(
+            SessionManager::new().plan().max_concurrent_guests(),
+            Some(1)
+        );
 
         let (host, _host_endpoint, _capture) = actor().await;
         let recorder = Arc::new(RecordingWindows::default());
@@ -27554,7 +27904,10 @@ mod tests {
     /// for the rest of the resume window.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn closing_a_window_that_is_reconnecting_ends_the_session_at_the_host() {
-        assert_eq!(SessionManager::new().plan().max_concurrent_guests(), 1);
+        assert_eq!(
+            SessionManager::new().plan().max_concurrent_guests(),
+            Some(1)
+        );
 
         let (host, _host_endpoint, _capture) = actor().await;
         let recorder = Arc::new(RecordingWindows::default());
@@ -29279,5 +29632,314 @@ mod tests {
             ConnectPhase::Connected
         );
         assert!(!host.free_plan(None).await.unwrap().limited);
+    }
+
+    use lumepeer_core::constants::LICENSE_OFFLINE_GRACE_SECS;
+    use lumepeer_net::keystore::{LICENSE_PROOF_ENTRY, MemoryKeystore};
+
+    /// The broker key the license tests' actors check against (ADR 0173).
+    fn license_broker() -> SigningKey {
+        SigningKey::from_bytes(&[5u8; 32])
+    }
+
+    /// A Pro token for `node`, issued at `issued_at`, signed by `broker`.
+    fn license_proof(node: NodeId, broker: &SigningKey, issued_at: u64) -> Vec<u8> {
+        let mut token = lumepeer_core::license::LicenseToken {
+            version: lumepeer_core::license::TOKEN_VERSION,
+            key_id: 1,
+            license_id: [7u8; 16],
+            plan: Plan::Pro,
+            node_id: *node.as_bytes(),
+            issued_at,
+            not_before: issued_at,
+            expires_at: issued_at + LICENSE_OFFLINE_GRACE_SECS,
+            license_expires_at: issued_at + 365 * 86_400,
+            features: 0,
+            payload_hash: [0u8; 32],
+            signature: [0u8; 64],
+        };
+        token.sign(broker);
+        token.encode()
+    }
+
+    /// The time a [`HandClock`] starts at.
+    const HAND_CLOCK_START: u64 = 1_000_000;
+
+    /// An actor on `clock` that checks licenses against `key`, with `secret`
+    /// as its identity and `keystore` as its store when given (ADR 0173).
+    async fn licensed_actor(
+        clock: &Arc<HandClock>,
+        windows: Arc<dyn ViewWindows>,
+        key: &SigningKey,
+        secret: Option<iroh::SecretKey>,
+        keystore: Option<MemoryKeystore>,
+    ) -> ActorHandle {
+        let capture = test_capture();
+        let media = test_media(&capture);
+        let secret = secret.unwrap_or_else(iroh::SecretKey::generate);
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        let clock = Arc::clone(clock) as Arc<dyn crate::free_usage::FreeClock>;
+        spawn_actor_with(
+            endpoint,
+            identity,
+            windows,
+            media,
+            crate::clipboard_os::no_clipboard(),
+            ActorStores {
+                keystore: Box::new(keystore.unwrap_or_default()),
+                free_usage: crate::free_usage::FreeUsageFiles {
+                    own: None,
+                    others: Vec::new(),
+                    clock,
+                },
+                ..ActorStores::in_memory()
+            },
+            ActorPolicy::hosting(false).with_license_key(Some(key.verifying_key())),
+        )
+    }
+
+    /// Uses up `host`'s free day with a guest of no license, which ends.
+    async fn use_up_the_free_day(host: &ActorHandle, clock: &HandClock) {
+        let recorder = Arc::new(RecordingWindows::default());
+        let (guest, _endpoint, _capture, _windows) =
+            actor_with_windows(Arc::clone(&recorder) as Arc<dyn ViewWindows>).await;
+        free_session(host, &guest, &recorder).await;
+        a_free_tick().await;
+        clock.advance(FREE_DAILY_LIMIT_SECS);
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+        assert_eq!(host.free_plan(None).await.unwrap().seconds_left, 0);
+    }
+
+    /// ADR 0173: a guest's license lifts the host's free day for its session
+    /// — a day already used up included — and the session is never ended by
+    /// it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_licensed_guest_lifts_the_hosts_free_day() {
+        let broker = license_broker();
+        let host_clock = HandClock::new();
+        let host = licensed_actor(
+            &host_clock,
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        use_up_the_free_day(&host, &host_clock).await;
+
+        let guest_clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let guest = licensed_actor(
+            &guest_clock,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        let proof = license_proof(guest.node_id(), &broker, HAND_CLOCK_START);
+        assert!(guest.set_license(proof).await.unwrap());
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        host_clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        let row = wait_for_row(&host, &guest_label, "the licensed session ended", |_| true).await;
+        assert_eq!(row.free_limit, None);
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected
+        );
+        assert!(host.free_plan(None).await.unwrap().limited);
+    }
+
+    /// ADR 0173: a token the broker did not sign, and one older than the
+    /// grace, leave the host's free plan in force: the guest is turned away
+    /// as any other, and nobody is told why. (A token for another node never
+    /// leaves its own device: the guest checks it against itself first, and
+    /// `honour_proof`'s own tests hold the host to the same.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forged_and_expired_licenses_leave_the_free_limit_in_force() {
+        let broker = license_broker();
+        let host_clock = HandClock::new();
+        let host = licensed_actor(
+            &host_clock,
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        use_up_the_free_day(&host, &host_clock).await;
+
+        // Signed by a key that is not the broker's, which this guest trusts.
+        let forger = SigningKey::from_bytes(&[6u8; 32]);
+        let counterfeit = licensed_actor(
+            &HandClock::new(),
+            Arc::new(DetachedViewWindows),
+            &forger,
+            None,
+            None,
+        )
+        .await;
+        let proof = license_proof(counterfeit.node_id(), &forger, HAND_CLOCK_START);
+        assert!(counterfeit.set_license(proof).await.unwrap());
+        free_dial_refused(&host, &counterfeit, "FREE_LIMIT_HOST").await;
+
+        // Still inside the window on the guest's clock, past it on the host's.
+        let expired = licensed_actor(
+            &HandClock::new(),
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        let issued = HAND_CLOCK_START + 100 - LICENSE_OFFLINE_GRACE_SECS;
+        let proof = license_proof(expired.node_id(), &broker, issued);
+        assert!(expired.set_license(proof).await.unwrap());
+        free_dial_refused(&host, &expired, "FREE_LIMIT_HOST").await;
+    }
+
+    /// ADR 0173: a host's license reaches its guest at the start of the
+    /// session and lifts the guest's own free day for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_licensed_host_lifts_the_guests_free_day() {
+        let broker = license_broker();
+        let host = licensed_actor(
+            &HandClock::new(),
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        let proof = license_proof(host.node_id(), &broker, HAND_CLOCK_START);
+        assert!(host.set_license(proof).await.unwrap());
+        assert!(!host.free_plan(None).await.unwrap().limited);
+
+        let guest_clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let guest = licensed_actor(
+            &guest_clock,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        guest_clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected,
+            "the guest's free day ended a session with a licensed host"
+        );
+        let status = guest.free_plan(None).await.unwrap();
+        assert!(status.limited, "the guest itself is still on the free plan");
+        assert_eq!(status.seconds_left, FREE_DAILY_LIMIT_SECS);
+    }
+
+    /// ADR 0173 task 5: Pro has no limit on guests at once; the free plan
+    /// keeps its one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pro_host_admits_more_than_one_guest() {
+        let (host, _host_endpoint, _capture) = actor().await;
+        host.set_plan(Plan::Pro).await.unwrap();
+        // Kept, so no guest's actor stops and takes its session with it.
+        let mut guests = Vec::new();
+        for _ in 0..3 {
+            let recorder = Arc::new(RecordingWindows::default());
+            let guest = actor_with_windows(Arc::clone(&recorder) as Arc<dyn ViewWindows>).await;
+            free_session(&host, &guest.0, &recorder).await;
+            guests.push(guest);
+        }
+        let active = host
+            .status()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.state == SessionStateDto::Active)
+            .count();
+        assert_eq!(active, 3);
+    }
+
+    /// ADR 0173 task 4.6: a host that has no license layer of its own — the
+    /// session host, the logon hosts — runs on the plan of the license its
+    /// client delegated to it and left beside its identity, and is not cut
+    /// off at two hours.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_session_host_runs_on_its_clients_delegated_license() {
+        let broker = license_broker();
+        let client = licensed_actor(
+            &HandClock::new(),
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        let token = license_proof(client.node_id(), &broker, HAND_CLOCK_START);
+        assert!(client.set_license(token).await.unwrap());
+
+        let host_secret = iroh::SecretKey::generate();
+        let delegated = client
+            .license_proof_for(host_secret.public())
+            .await
+            .unwrap()
+            .expect("a licensed client delegates its license");
+        let keystore = MemoryKeystore::new();
+        keystore
+            .store_secret(LICENSE_PROOF_ENTRY, &delegated)
+            .unwrap();
+
+        let host_clock = HandClock::new();
+        let host = licensed_actor(
+            &host_clock,
+            Arc::new(DetachedViewWindows),
+            &broker,
+            Some(host_secret),
+            Some(keystore),
+        )
+        .await;
+        assert!(!host.free_plan(None).await.unwrap().limited);
+
+        let recorder = Arc::new(RecordingWindows::default());
+        let (guest, _endpoint, _capture, _windows) =
+            actor_with_windows(Arc::clone(&recorder) as Arc<dyn ViewWindows>).await;
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+        host_clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        wait_for_row(
+            &host,
+            &guest_label,
+            "the Pro session host cut the session",
+            |_| true,
+        )
+        .await;
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected
+        );
+
+        // The same proof is no license for any other identity.
+        let elsewhere = licensed_actor(
+            &HandClock::new(),
+            Arc::new(DetachedViewWindows),
+            &broker,
+            None,
+            None,
+        )
+        .await;
+        assert!(!elsewhere.set_license(delegated).await.unwrap());
+        assert!(elsewhere.free_plan(None).await.unwrap().limited);
     }
 }

@@ -23,6 +23,12 @@
 //! other guest (ADR 0169 §5), and the code is for view only — the request has
 //! no field that could name another role.
 //!
+//! [`Request::License`] shows the host the client's paid license, delegated to
+//! the host's own identity, which is [`Effect::Licenses`]: the host honours it
+//! only after checking it itself with no network (ADR 0173), and all an
+//! honoured one changes is that the free plan's day stops counting. It admits
+//! nobody and raises no grant.
+//!
 //! The one request that names a widening, [`Request::AskToWiden`], is
 //! [`Effect::Asks`]: it puts the session host's own dialog in front of the
 //! person at the machine, which a program of theirs cannot press (ADR 0169
@@ -125,6 +131,12 @@ const KIND_INSTALL_UPDATE: u8 = 0x40;
 const KIND_CURRENT_INVITE: u8 = 0x05;
 /// Kind byte of [`Request::Invite`] (ADR 0170).
 const KIND_INVITE: u8 = 0x50;
+/// Kind byte of [`Request::License`] (ADR 0173).
+const KIND_LICENSE: u8 = 0x60;
+/// Longest license proof [`Request::License`] carries: a token and a
+/// delegation (`lumepeer_core::license::MAX_PROOF_LEN`, which this crate
+/// cannot import; a test in the desktop app holds the two equal).
+pub const MAX_LICENSE_PROOF_BYTES: usize = 254;
 
 /// Kind byte of [`Reply::Snapshot`].
 const KIND_REPLY_SNAPSHOT: u8 = 0x81;
@@ -260,6 +272,17 @@ pub enum Request {
         /// Retire every earlier code and issue a new one.
         renew: bool,
     },
+    /// The client's paid license, delegated by the client to this host's own
+    /// identity, or nothing when the client holds none any more (ADR 0173).
+    ///
+    /// The host honours it only after checking it itself with no network —
+    /// the broker's signature, its plan, its age, and that the client's own
+    /// key handed it to this host — and keeps it for the logon screen. An
+    /// honoured one stops the free plan's day counting; nothing else.
+    License {
+        /// A token and its delegation; empty for none.
+        proof: Vec<u8>,
+    },
 }
 
 /// What a running session's host can be asked to give it, in the session
@@ -321,6 +344,9 @@ pub enum Effect {
     /// nobody and raises nothing: whoever arrives with it meets the session
     /// host's own consent dialog, and the code is for view only.
     Invites,
+    /// Shows the host a license it checks itself (ADR 0173). Admits nobody
+    /// and raises no grant: an honoured one only stops the free plan's day.
+    Licenses,
 }
 
 impl Request {
@@ -354,6 +380,7 @@ impl Request {
             Self::AskToWiden { .. } => Effect::Asks,
             Self::InstallUpdate => Effect::Updates,
             Self::Invite { .. } => Effect::Invites,
+            Self::License { .. } => Effect::Licenses,
         }
     }
 }
@@ -486,6 +513,7 @@ fn encode_request(request: &Request) -> (u8, Vec<u8>) {
         Request::InstallUpdate => (KIND_INSTALL_UPDATE, Vec::new()),
         Request::CurrentInvite => (KIND_CURRENT_INVITE, Vec::new()),
         Request::Invite { renew } => (KIND_INVITE, vec![u8::from(*renew)]),
+        Request::License { proof } => (KIND_LICENSE, proof.clone()),
     }
 }
 
@@ -543,6 +571,9 @@ fn decode_request(kind: u8, payload: &[u8]) -> Option<Request> {
             [1] => Some(Request::Invite { renew: true }),
             _ => None,
         },
+        KIND_LICENSE => (payload.len() <= MAX_LICENSE_PROOF_BYTES).then(|| Request::License {
+            proof: payload.to_vec(),
+        }),
         _ => None,
     }
 }
@@ -624,6 +655,10 @@ mod tests {
             Request::CurrentInvite,
             Request::Invite { renew: false },
             Request::Invite { renew: true },
+            Request::License { proof: Vec::new() },
+            Request::License {
+                proof: vec![7; MAX_LICENSE_PROOF_BYTES],
+            },
         ]
     }
 
@@ -653,6 +688,7 @@ mod tests {
                         | Effect::Asks
                         | Effect::Updates
                         | Effect::Invites
+                        | Effect::Licenses
                 ),
                 "{request:?} is {effect:?}"
             );
@@ -884,5 +920,20 @@ mod tests {
         assert_eq!(decode_request(KIND_CURRENT_INVITE, b"x"), None);
         assert_eq!(Request::Invite { renew: false }.effect(), Effect::Invites);
         assert_eq!(Request::CurrentInvite.effect(), Effect::Reads);
+    }
+
+    /// ADR 0173: a license proof rides the channel up to its bound, and one
+    /// byte past it is not a request at all.
+    #[test]
+    fn a_license_proof_is_bounded() {
+        assert_eq!(
+            Request::License { proof: Vec::new() }.effect(),
+            Effect::Licenses
+        );
+        assert!(decode_request(KIND_LICENSE, &[1; MAX_LICENSE_PROOF_BYTES]).is_some());
+        assert_eq!(
+            decode_request(KIND_LICENSE, &[1; MAX_LICENSE_PROOF_BYTES + 1]),
+            None
+        );
     }
 }

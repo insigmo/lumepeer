@@ -1,24 +1,47 @@
-//! License token format and validation (design doc §12).
+//! License token format and validation (design doc §12; ADR 0173).
 //!
 //! The token is a compact custom binary format, not a JWT (§5.1), signed with
 //! Ed25519 over every byte preceding the signature and verified with
 //! `verify_strict` — no hand-rolled constant-time comparison (§12.1, §20).
+//!
+//! A token names the one device it was issued to by its node ID: the public
+//! key its endpoint already authenticates every connection with (ADR 0173).
+//! That is what lets the other side of a session honour it without asking
+//! anybody ([`honour_proof`]), and what a device signs its broker requests
+//! with ([`broker_request_message`]).
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::constants::{
-    CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, LICENSE_WARN_BEFORE_SECS,
-    MAX_CONCURRENT_GUESTS_FREE, MAX_CONCURRENT_GUESTS_PRO, MAX_CONCURRENT_GUESTS_TEAM,
-    MAX_CONCURRENT_GUESTS_TRIAL, OFFLINE_GRACE_PRO_DAYS, OFFLINE_GRACE_TEAM_DAYS,
+    CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, LICENSE_EXPIRY_WARN_DAYS,
+    LICENSE_OFFLINE_GRACE_SECS, LICENSE_REQUEST_MAX_SKEW_SECS, LICENSE_WARN_BEFORE_SECS,
+    MAX_CONCURRENT_GUESTS_FREE, MAX_CONCURRENT_GUESTS_TEAM, MAX_CONCURRENT_GUESTS_TRIAL,
 };
 use crate::error::{CoreError, Result};
 
 /// Length of the signed prefix of a token: everything up to `signature`.
-const SIGNED_PREFIX_LEN: usize = 1 + 4 + 16 + 1 + 16 + 8 + 8 + 8 + 8 + 32;
+const SIGNED_PREFIX_LEN: usize = 1 + 4 + 16 + 1 + 32 + 8 + 8 + 8 + 8 + 8 + 32;
 /// Total on-wire length of a license token (§12.1).
 pub const TOKEN_LEN: usize = SIGNED_PREFIX_LEN + 64;
-/// Only token layout version understood by this build.
-pub const TOKEN_VERSION: u8 = 1;
+/// Only token layout version understood by this build. 2: the device is its
+/// 32-byte node ID instead of a 16-byte hash of a random id, and the license's
+/// own end date rides along (ADR 0173).
+pub const TOKEN_VERSION: u8 = 2;
+/// Length of a host delegation: one Ed25519 signature (ADR 0173).
+pub const DELEGATION_LEN: usize = 64;
+/// Longest license proof: a token and a delegation.
+pub const MAX_PROOF_LEN: usize = TOKEN_LEN + DELEGATION_LEN;
+
+/// Domain of a device's signature over a broker request (ADR 0173). Distinct
+/// from anything else a node key signs, so a request signature can never be
+/// replayed as an invite ticket or a delegation, or the other way round.
+const BROKER_REQUEST_CONTEXT: &[u8] = b"lumepeer/license/broker-request/v1\0";
+/// Domain of a device's signature handing its token to its own machine's
+/// host identity (ADR 0173).
+const DELEGATION_CONTEXT: &[u8] = b"lumepeer/license/host-delegation/v1\0";
+
+/// Seconds in a day.
+const SECS_PER_DAY: u64 = 24 * 60 * 60;
 
 /// Commercial plan carried by a license token (§8.2, §12.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +49,10 @@ pub enum Plan {
     /// Kept in the wire format only: no install is put on it (ADR 0163), and
     /// the cumulative-time counter it once had is gone (ADR 0172).
     Trial,
-    /// Single guest, 7 days of offline grace.
+    /// Paid: no limit on guests at once (ADR 0173), three days of offline
+    /// grace.
     Pro,
-    /// Up to 5 concurrent guests, 3 days of offline grace.
+    /// Up to 5 concurrent guests, three days of offline grace. Not on sale.
     Team,
     /// No token at all: single guest, [`crate::constants::FREE_DAILY_LIMIT_SECS`]
     /// of sessions a day (ADR 0172), nothing to refresh (ADR 0163). Also what
@@ -37,26 +61,34 @@ pub enum Plan {
 }
 
 impl Plan {
-    /// Total concurrent guests allowed, controller included (§8.2).
+    /// Total concurrent screen guests allowed, controller included (§8.2);
+    /// `None` for no limit (Pro, ADR 0173). Whatever the number, one guest
+    /// controls at a time.
     #[must_use]
-    pub const fn max_concurrent_guests(self) -> u8 {
+    pub const fn max_concurrent_guests(self) -> Option<u8> {
         match self {
-            Self::Trial => MAX_CONCURRENT_GUESTS_TRIAL,
-            Self::Pro => MAX_CONCURRENT_GUESTS_PRO,
-            Self::Team => MAX_CONCURRENT_GUESTS_TEAM,
-            Self::Free => MAX_CONCURRENT_GUESTS_FREE,
+            Self::Trial => Some(MAX_CONCURRENT_GUESTS_TRIAL),
+            Self::Pro => None,
+            Self::Team => Some(MAX_CONCURRENT_GUESTS_TEAM),
+            Self::Free => Some(MAX_CONCURRENT_GUESTS_FREE),
         }
     }
 
-    /// Days the plan may run without a successful heartbeat (§12.3, §12.4).
+    /// Seconds the plan may run without a successful check (§12.3; ADR 0173).
     /// Neither the trial plan nor the free plan has a token to keep alive.
     #[must_use]
-    pub const fn offline_grace_days(self) -> Option<u64> {
+    pub const fn offline_grace_secs(self) -> Option<u64> {
         match self {
             Self::Trial | Self::Free => None,
-            Self::Pro => Some(OFFLINE_GRACE_PRO_DAYS),
-            Self::Team => Some(OFFLINE_GRACE_TEAM_DAYS),
+            Self::Pro | Self::Team => Some(LICENSE_OFFLINE_GRACE_SECS),
         }
+    }
+
+    /// Whether this is a plan somebody paid for: the ones that lift the free
+    /// plan's day, here and on the other side of a session (ADR 0173).
+    #[must_use]
+    pub const fn is_paid(self) -> bool {
+        matches!(self, Self::Pro | Self::Team)
     }
 
     const fn from_wire(value: u8) -> Option<Self> {
@@ -104,7 +136,7 @@ impl Plan {
     }
 }
 
-/// Decoded license token (§12.1).
+/// Decoded license token (§12.1; ADR 0173).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LicenseToken {
     /// Layout version.
@@ -115,14 +147,18 @@ pub struct LicenseToken {
     pub license_id: [u8; 16],
     /// Plan encoded by the token.
     pub plan: Plan,
-    /// Random local device identifier, not a hardware fingerprint (§7).
-    pub device_id: [u8; 16],
+    /// Node ID of the one device the token was issued to: its endpoint's
+    /// Ed25519 public key (ADR 0173).
+    pub node_id: [u8; 32],
     /// Unix seconds the token was issued at.
     pub issued_at: u64,
     /// Unix seconds before which the token is not valid.
     pub not_before: u64,
     /// Unix seconds after which the token is not valid.
     pub expires_at: u64,
+    /// Unix seconds the license itself ends at, whatever the token's own
+    /// window: what the app warns about (ADR 0173).
+    pub license_expires_at: u64,
     /// Feature bitmask.
     pub features: u64,
     /// BLAKE3 of the broker-side payload this token was derived from.
@@ -174,10 +210,11 @@ impl LicenseToken {
             key_id,
             license_id,
             plan,
-            device_id: cursor.array16(),
+            node_id: cursor.array32(),
             issued_at: cursor.u64(),
             not_before: cursor.u64(),
             expires_at: cursor.u64(),
+            license_expires_at: cursor.u64(),
             features: cursor.u64(),
             payload_hash: cursor.array32(),
             signature,
@@ -204,10 +241,11 @@ impl LicenseToken {
         out.extend_from_slice(&self.key_id.to_be_bytes());
         out.extend_from_slice(&self.license_id);
         out.push(self.plan.to_wire());
-        out.extend_from_slice(&self.device_id);
+        out.extend_from_slice(&self.node_id);
         out.extend_from_slice(&self.issued_at.to_be_bytes());
         out.extend_from_slice(&self.not_before.to_be_bytes());
         out.extend_from_slice(&self.expires_at.to_be_bytes());
+        out.extend_from_slice(&self.license_expires_at.to_be_bytes());
         out.extend_from_slice(&self.features.to_be_bytes());
         out.extend_from_slice(&self.payload_hash);
         out
@@ -242,6 +280,135 @@ impl LicenseToken {
             .into_iter()
             .find(|threshold| before > *threshold && after <= *threshold)
     }
+}
+
+/// The bytes a device signs with its node key to call the broker as itself
+/// (ADR 0173): the route, the node ID and the time, under a domain of their
+/// own.
+#[must_use]
+pub fn broker_request_message(path: &str, node_id: &[u8; 32], timestamp: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(BROKER_REQUEST_CONTEXT.len() + path.len() + 1 + 32 + 8);
+    out.extend_from_slice(BROKER_REQUEST_CONTEXT);
+    out.extend_from_slice(path.as_bytes());
+    out.push(0);
+    out.extend_from_slice(node_id);
+    out.extend_from_slice(&timestamp.to_be_bytes());
+    out
+}
+
+/// Whether `timestamp` on a signed broker request is close enough to `now`
+/// to be taken as fresh (ADR 0173).
+#[must_use]
+pub const fn request_is_fresh(timestamp: u64, now: u64) -> bool {
+    timestamp.abs_diff(now) <= LICENSE_REQUEST_MAX_SKEW_SECS
+}
+
+/// The bytes a device signs with its node key to let `host` — its own
+/// machine's host identity (ADR 0169) — show the token whose signature is
+/// `token_signature` as its own (ADR 0173). Bound to that one token, so it
+/// ends with it.
+#[must_use]
+pub fn delegation_message(token_signature: &[u8; 64], host: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DELEGATION_CONTEXT.len() + 64 + 32);
+    out.extend_from_slice(DELEGATION_CONTEXT);
+    out.extend_from_slice(token_signature);
+    out.extend_from_slice(host);
+    out
+}
+
+/// Whether `signature` over `message` was made with the key whose public half
+/// is `node_id`.
+#[must_use]
+pub fn verify_node_signature(node_id: &[u8; 32], message: &[u8], signature: &[u8]) -> bool {
+    let Ok(signature) = <[u8; 64]>::try_from(signature) else {
+        return false;
+    };
+    VerifyingKey::from_bytes(node_id).is_ok_and(|key| {
+        key.verify_strict(message, &Signature::from_bytes(&signature))
+            .is_ok()
+    })
+}
+
+/// A paid license somebody showed, as it was honoured (ADR 0173).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HonouredLicense {
+    /// Its plan; always a paid one.
+    pub plan: Plan,
+    /// Unix seconds until which it is honoured: the token's own end, or
+    /// [`LICENSE_OFFLINE_GRACE_SECS`] after it was issued, whichever is first.
+    pub until: u64,
+}
+
+/// Decides, with no network, whether the license proof `proof` lets
+/// `presenter` off the free plan at `now` (ADR 0173).
+///
+/// A proof is a token, and optionally a delegation: the token's own device
+/// signing that `presenter` — its machine's host identity — may show it. It
+/// is honoured only if the broker `key` signed the token, its plan is paid,
+/// `now` is inside its window (allowing [`LICENSE_REQUEST_MAX_SKEW_SECS`] for
+/// a clock a little behind), it was issued no longer than
+/// [`LICENSE_OFFLINE_GRACE_SECS`] ago — or a license revoked at the broker
+/// would work forever — and it names `presenter`, directly or through the
+/// delegation.
+#[must_use]
+pub fn honour_proof(
+    proof: &[u8],
+    key: &VerifyingKey,
+    presenter: &[u8; 32],
+    now: u64,
+) -> Option<HonouredLicense> {
+    if proof.len() != TOKEN_LEN && proof.len() != MAX_PROOF_LEN {
+        return None;
+    }
+    let (token, delegation) = proof.split_at(TOKEN_LEN);
+    let token = LicenseToken::parse_and_verify(token, key).ok()?;
+    let fresh_until = token.issued_at.saturating_add(LICENSE_OFFLINE_GRACE_SECS);
+    let inside = now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= token.not_before
+        && now <= token.expires_at
+        && now <= fresh_until;
+    if !token.plan.is_paid() || !inside {
+        return None;
+    }
+    let bound = if delegation.is_empty() {
+        token.node_id == *presenter
+    } else {
+        verify_node_signature(
+            &token.node_id,
+            &delegation_message(&token.signature, presenter),
+            delegation,
+        )
+    };
+    bound.then_some(HonouredLicense {
+        plan: token.plan,
+        until: token.expires_at.min(fresh_until),
+    })
+}
+
+/// A proof of `token`, shown by the device it names (`delegation` `None`) or
+/// by that device's own host identity (ADR 0173).
+#[must_use]
+pub fn encode_proof(token: &[u8], delegation: Option<&[u8; DELEGATION_LEN]>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(MAX_PROOF_LEN);
+    out.extend_from_slice(token);
+    if let Some(delegation) = delegation {
+        out.extend_from_slice(delegation);
+    }
+    out
+}
+
+/// Which of [`LICENSE_EXPIRY_WARN_DAYS`] is due for a license ending at
+/// `license_expires_at`, given the nearest one already shown for that end
+/// (ADR 0173). Each is shown once; when several came due at once (the app was
+/// not running), only the nearest one is. `None` once the license has ended:
+/// that is said otherwise.
+#[must_use]
+pub fn expiry_warning_due(license_expires_at: u64, now: u64, shown: Option<u64>) -> Option<u64> {
+    let left = license_expires_at.checked_sub(now)?;
+    let due = LICENSE_EXPIRY_WARN_DAYS
+        .into_iter()
+        .filter(|days| left <= days.saturating_mul(SECS_PER_DAY))
+        .min()?;
+    shown.is_none_or(|shown| due < shown).then_some(due)
 }
 
 /// What the license layer allows right now (§12.4).
@@ -284,9 +451,6 @@ impl LicenseDecision {
     }
 }
 
-/// Seconds in a day, for the offline grace of §12.3 expressed in days.
-const SECS_PER_DAY: u64 = 24 * 60 * 60;
-
 /// Client-side license state: the single place that implements the offline
 /// table of §12.4.
 ///
@@ -298,7 +462,7 @@ pub struct LicenseGuard {
     token: Option<LicenseToken>,
     /// Highest wall clock observed, for rollback detection.
     high_water_wall: u64,
-    /// Wall clock of the last successful heartbeat.
+    /// Wall clock of the last successful check.
     last_heartbeat_wall: u64,
     /// Set once a rollback is seen; cleared by a successful online check.
     rollback_seen: bool,
@@ -346,6 +510,20 @@ impl LicenseGuard {
         self.rollback_seen
     }
 
+    /// Until when the cached token is honoured with no further check: its own
+    /// end, or the offline grace after the last check, whichever is first
+    /// (ADR 0173). `None` without a paid token.
+    #[must_use]
+    pub fn honoured_until(&self) -> Option<u64> {
+        let token = self.token.as_ref()?;
+        let grace = token.plan.offline_grace_secs()?;
+        Some(
+            token
+                .expires_at
+                .min(self.last_heartbeat_wall.saturating_add(grace)),
+        )
+    }
+
     /// Feeds the current wall clock in and decides what is allowed (§12.4).
     ///
     /// Going backwards at all is treated as a rollback: the client has no
@@ -380,9 +558,9 @@ impl LicenseGuard {
             };
         }
 
-        if let Some(grace_days) = token.plan.offline_grace_days() {
+        if let Some(grace) = token.plan.offline_grace_secs() {
             let offline_for = now.saturating_sub(self.last_heartbeat_wall);
-            if offline_for > grace_days.saturating_mul(SECS_PER_DAY) {
+            if offline_for > grace {
                 return LicenseDecision::Deny {
                     reason: "offline grace elapsed without a successful heartbeat",
                 };
@@ -441,7 +619,7 @@ impl<'a> Cursor<'a> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     use super::*;
 
@@ -449,22 +627,35 @@ mod tests {
         SigningKey::from_bytes(&[5u8; 32])
     }
 
-    fn token(plan: Plan, not_before: u64, expires_at: u64) -> LicenseToken {
+    fn device_key() -> SigningKey {
+        SigningKey::from_bytes(&[8u8; 32])
+    }
+
+    fn node_of(key: &SigningKey) -> [u8; 32] {
+        key.verifying_key().to_bytes()
+    }
+
+    fn token_for(node_id: [u8; 32], plan: Plan, issued_at: u64, expires_at: u64) -> LicenseToken {
         let mut token = LicenseToken {
             version: TOKEN_VERSION,
             key_id: 1,
             license_id: [7u8; 16],
             plan,
-            device_id: [9u8; 16],
-            issued_at: not_before,
-            not_before,
+            node_id,
+            issued_at,
+            not_before: issued_at,
             expires_at,
+            license_expires_at: u64::MAX,
             features: 0,
             payload_hash: [0u8; 32],
             signature: [0u8; 64],
         };
         token.sign(&signing_key());
         token
+    }
+
+    fn token(plan: Plan, not_before: u64, expires_at: u64) -> LicenseToken {
+        token_for([9u8; 32], plan, not_before, expires_at)
     }
 
     #[test]
@@ -546,14 +737,14 @@ mod tests {
         assert_eq!(expired.plan_in_force(), Plan::Free);
     }
 
+    /// ADR 0173: three days from the last check, to the second, for every
+    /// paid plan; a check starts them again.
     #[test]
-    fn offline_grace_is_per_plan_and_ends_in_a_deny() {
-        for (plan, days) in [
-            (Plan::Pro, OFFLINE_GRACE_PRO_DAYS),
-            (Plan::Team, OFFLINE_GRACE_TEAM_DAYS),
-        ] {
+    fn the_offline_grace_is_three_days_and_ends_in_a_deny() {
+        for plan in [Plan::Pro, Plan::Team] {
             let mut guard = LicenseGuard::new(Some(token(plan, 0, u64::MAX)), 0);
-            let inside = days * SECS_PER_DAY;
+            let inside = 3 * SECS_PER_DAY;
+            assert_eq!(guard.honoured_until(), Some(inside));
             assert!(matches!(
                 guard.evaluate(inside),
                 LicenseDecision::Allow { .. }
@@ -562,12 +753,13 @@ mod tests {
                 guard.evaluate(inside + 1),
                 LicenseDecision::Deny { .. }
             ));
-            // A heartbeat resets the window.
+            // A check resets the window.
             guard.on_heartbeat(inside + 1);
             assert!(matches!(
                 guard.evaluate(inside + 2),
                 LicenseDecision::Allow { .. }
             ));
+            assert_eq!(guard.honoured_until(), Some(2 * inside + 1));
         }
     }
 
@@ -603,12 +795,14 @@ mod tests {
 
     #[test]
     fn plan_limits_follow_constants() {
-        assert_eq!(Plan::Trial.max_concurrent_guests(), 1);
-        assert_eq!(Plan::Pro.max_concurrent_guests(), 1);
-        assert_eq!(Plan::Team.max_concurrent_guests(), 5);
-        assert_eq!(Plan::Free.max_concurrent_guests(), 1);
-        assert_eq!(Plan::Trial.offline_grace_days(), None);
-        assert_eq!(Plan::Free.offline_grace_days(), None);
+        assert_eq!(Plan::Trial.max_concurrent_guests(), Some(1));
+        assert_eq!(Plan::Pro.max_concurrent_guests(), None);
+        assert_eq!(Plan::Team.max_concurrent_guests(), Some(5));
+        assert_eq!(Plan::Free.max_concurrent_guests(), Some(1));
+        assert_eq!(Plan::Trial.offline_grace_secs(), None);
+        assert_eq!(Plan::Free.offline_grace_secs(), None);
+        assert!(Plan::Pro.is_paid() && Plan::Team.is_paid());
+        assert!(!Plan::Free.is_paid() && !Plan::Trial.is_paid());
         assert_eq!(Plan::from_wire_or_trial(Plan::Free.to_wire()), Plan::Free);
     }
 
@@ -618,5 +812,111 @@ mod tests {
         if let Ok(key) = key {
             assert!(LicenseToken::parse_and_verify(&[0u8; 8], &key).is_err());
         }
+    }
+
+    /// ADR 0173: the other side honours a token offline only when the broker
+    /// signed it, it is paid, current, fresh and names the device showing it.
+    #[test]
+    fn a_proof_is_honoured_only_for_the_device_it_names() {
+        let broker = signing_key().verifying_key();
+        let device = node_of(&device_key());
+        let now = 10_000;
+        let good = token_for(device, Plan::Pro, now - 100, now + 1_000).encode();
+        assert_eq!(
+            honour_proof(&good, &broker, &device, now),
+            Some(HonouredLicense {
+                plan: Plan::Pro,
+                until: now + 1_000
+            })
+        );
+        // Someone else's node ID.
+        assert_eq!(honour_proof(&good, &broker, &[1u8; 32], now), None);
+        // A forged signature.
+        let forged = {
+            let mut token = token_for(device, Plan::Pro, now - 100, now + 1_000);
+            token.sign(&SigningKey::from_bytes(&[6u8; 32]));
+            token.encode()
+        };
+        assert_eq!(honour_proof(&forged, &broker, &device, now), None);
+        // Expired.
+        assert_eq!(honour_proof(&good, &broker, &device, now + 1_001), None);
+        // Issued more than three days ago, however long it says it lives.
+        let stale = token_for(device, Plan::Pro, 0, u64::MAX).encode();
+        let three_days = LICENSE_OFFLINE_GRACE_SECS;
+        assert!(honour_proof(&stale, &broker, &device, three_days).is_some());
+        assert_eq!(honour_proof(&stale, &broker, &device, three_days + 1), None);
+        // A free or trial token lifts nothing.
+        for plan in [Plan::Free, Plan::Trial] {
+            let unpaid = token_for(device, plan, now, now + 1_000).encode();
+            assert_eq!(honour_proof(&unpaid, &broker, &device, now), None);
+        }
+        // Garbage.
+        assert_eq!(honour_proof(&good[1..], &broker, &device, now), None);
+    }
+
+    /// ADR 0173: a device's own host identity shows its token with the
+    /// device's signature naming that host, and nobody else can.
+    #[test]
+    fn a_delegated_proof_is_honoured_for_the_host_it_names() {
+        let broker = signing_key().verifying_key();
+        let device = device_key();
+        let host = [4u8; 32];
+        let now = 10_000;
+        let token = token_for(node_of(&device), Plan::Pro, now, now + 1_000);
+        let delegation = device
+            .sign(&delegation_message(&token.signature, &host))
+            .to_bytes();
+        let proof = encode_proof(&token.encode(), Some(&delegation));
+        assert_eq!(proof.len(), MAX_PROOF_LEN);
+        assert!(honour_proof(&proof, &broker, &host, now).is_some());
+        assert_eq!(honour_proof(&proof, &broker, &[3u8; 32], now), None);
+        // Signed by anyone but the device the token names.
+        let stranger = SigningKey::from_bytes(&[2u8; 32])
+            .sign(&delegation_message(&token.signature, &host))
+            .to_bytes();
+        let proof = encode_proof(&token.encode(), Some(&stranger));
+        assert_eq!(honour_proof(&proof, &broker, &host, now), None);
+    }
+
+    #[test]
+    fn a_broker_request_signature_is_bound_to_its_route_and_time() {
+        let device = device_key();
+        let node = node_of(&device);
+        let message = broker_request_message("/v1/license/refresh", &node, 77);
+        let signature = device.sign(&message).to_bytes();
+        assert!(verify_node_signature(&node, &message, &signature));
+        let other = broker_request_message("/v1/license/revoke", &node, 77);
+        assert!(!verify_node_signature(&node, &other, &signature));
+        assert!(!verify_node_signature(&node, &message, &signature[1..]));
+        assert!(request_is_fresh(100, 100 + LICENSE_REQUEST_MAX_SKEW_SECS));
+        assert!(!request_is_fresh(100, 101 + LICENSE_REQUEST_MAX_SKEW_SECS));
+    }
+
+    /// ADR 0173: 30, 5 and 1 day before the end, each once.
+    #[test]
+    fn each_expiry_warning_is_due_once() {
+        let end = 100 * SECS_PER_DAY;
+        assert_eq!(expiry_warning_due(end, end - 31 * SECS_PER_DAY, None), None);
+        assert_eq!(
+            expiry_warning_due(end, end - 30 * SECS_PER_DAY, None),
+            Some(30)
+        );
+        assert_eq!(
+            expiry_warning_due(end, end - 20 * SECS_PER_DAY, Some(30)),
+            None
+        );
+        assert_eq!(
+            expiry_warning_due(end, end - 5 * SECS_PER_DAY, Some(30)),
+            Some(5)
+        );
+        assert_eq!(
+            expiry_warning_due(end, end - SECS_PER_DAY, Some(5)),
+            Some(1)
+        );
+        assert_eq!(expiry_warning_due(end, end - 60, Some(1)), None);
+        // Several due at once: only the nearest.
+        assert_eq!(expiry_warning_due(end, end - 60, None), Some(1));
+        // Ended: not a warning any more.
+        assert_eq!(expiry_warning_due(end, end + 1, None), None);
     }
 }

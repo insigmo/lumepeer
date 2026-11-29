@@ -381,19 +381,28 @@ pub const FREE_LIMIT_WARNING_SECS: u64 = 5 * 60;
 pub const FREE_USAGE_COMMIT_SECS: u64 = 10;
 /// Thresholds before license expiry at which `LicenseWarn` is sent (§9.1).
 pub const LICENSE_WARN_BEFORE_SECS: [u64; 2] = [300, 60];
-/// Client heartbeat interval towards the broker (§12.2).
-pub const HEARTBEAT_INTERVAL_SECS: u64 = 180;
-/// Offline grace without a successful heartbeat, Pro plan (§12.3).
-pub const OFFLINE_GRACE_PRO_DAYS: u64 = 7;
-/// Offline grace without a successful heartbeat, Team plan (§12.3).
-pub const OFFLINE_GRACE_TEAM_DAYS: u64 = 3;
+/// How often a running app checks its license with the broker: five times a
+/// day, the first time in the background right after start (ADR 0173).
+pub const LICENSE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60 / 5;
+/// How long a paid license keeps working after the last successful check,
+/// when the broker cannot be reached (ADR 0173). A token is issued for exactly
+/// this long, so it never runs out before the grace does, and a token shown to
+/// the other side of a session is honoured only this long after it was issued.
+pub const LICENSE_OFFLINE_GRACE_SECS: u64 = 3 * 24 * 60 * 60;
+/// Days before a license's own end at which the app says so, each once
+/// (ADR 0173).
+pub const LICENSE_EXPIRY_WARN_DAYS: [u64; 3] = [30, 5, 1];
+/// Devices a license holds at once, each by its node ID (ADR 0173). Whatever
+/// the plan: a fifth is refused, never let in by pushing another one out.
+pub const MAX_DEVICES_PER_LICENSE: usize = 4;
+/// How far a signed broker request's clock may be from the broker's
+/// (ADR 0173).
+pub const LICENSE_REQUEST_MAX_SKEW_SECS: u64 = 5 * 60;
 /// Concurrent guest connections allowed on the free plan, the one an install
 /// without a license token runs on (ADR 0163).
 pub const MAX_CONCURRENT_GUESTS_FREE: u8 = 1;
 /// Concurrent guest connections allowed on the trial plan (§8.2).
 pub const MAX_CONCURRENT_GUESTS_TRIAL: u8 = 1;
-/// Concurrent guest connections allowed on the Pro plan (§8.2).
-pub const MAX_CONCURRENT_GUESTS_PRO: u8 = 1;
 /// Concurrent guest connections allowed on the Team plan, controller
 /// included in the ceiling (§8.2).
 pub const MAX_CONCURRENT_GUESTS_TEAM: u8 = 5;

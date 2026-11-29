@@ -1,11 +1,13 @@
-// The license this install runs on (§12; ADR 0163).
+// The license this install runs on (§12; ADR 0163, ADR 0173).
 //
 // No license is the free plan, not an error state: the panel says which plan
-// is in force and, where this build can reach a license server, takes the key
-// a buyer was given. Everything the server says is decided in the core; this
-// only shows it and passes the key along.
+// is in force and until when, that it works offline until a date, or that it
+// ended, and, where this build can reach a license server, takes the key a
+// buyer was given. The main window's banner says the license is about to end,
+// once for each of the core's warnings. Everything the server says is decided
+// in the core; this only shows it and passes the key along.
 
-import { html, type TemplateResult } from 'lit-html';
+import { html, nothing, type TemplateResult } from 'lit-html';
 
 import { freePlanStatus, freeTimeLeft } from './free-plan';
 import type { Locale, TranslationKey } from './i18n';
@@ -17,6 +19,14 @@ export interface LicenseStatus {
   licensed: boolean;
   seconds_left: number | null;
   offline: boolean;
+  /** While offline and licensed: until when (Unix seconds) it still works. */
+  offline_until: number | null;
+  /** When the license ends (Unix seconds), while one is held. */
+  license_expires_at: number | null;
+  /** The warning due now, in days before the end: 30, 5 or 1. */
+  expiry_warning_days: number | null;
+  /** When the license that was here ended (Unix seconds). */
+  ended_at: number | null;
   reason: string | null;
   activation_available: boolean;
 }
@@ -52,6 +62,7 @@ const PLAN_NAMES: Record<LicenseStatus['plan'], TranslationKey> = {
 
 /** The IPC error codes `license_activate` answers with, by message. */
 const ERRORS: Record<string, TranslationKey> = {
+  LICENSE_DEVICE_LIMIT: 'license.error.deviceLimit',
   LICENSE_REJECTED: 'license.error.rejected',
   LICENSE_UNREACHABLE: 'license.error.unreachable',
   LICENSE_INVALID: 'license.error.invalid',
@@ -79,6 +90,86 @@ export function resetLicenseSettings(): void {
   state.requested = false;
   state.busy = false;
   state.error = null;
+  lastRefresh = 0;
+}
+
+/** How often the main window reads the license again, for its banner. */
+const REFRESH_MS = 60_000;
+
+let lastRefresh = 0;
+
+/**
+ * Reads the license again, at most once a minute: the core checks it five
+ * times a day, and a warning it finds should reach the banner without the
+ * settings being opened.
+ */
+export function refreshLicenseStatus(commands: LicenseCommands = tauriLicenseCommands, now = Date.now()): void {
+  if (state.busy || now - lastRefresh < REFRESH_MS) {
+    return;
+  }
+  lastRefresh = now;
+  state.requested = true;
+  void commands.status().then(
+    (status) => {
+      state.status = status;
+      onChange?.();
+    },
+    (error: unknown) => {
+      console.error('license status unavailable:', error);
+    },
+  );
+}
+
+/** A Unix time as a date in `locale`'s words. */
+export function licenseDate(locale: Locale, unixSeconds: number): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(new Date(unixSeconds * 1000));
+}
+
+/** Where a dismissed warning is remembered, so each is shown once. */
+const DISMISSED_KEY = 'lumepeer.license.warningDismissed';
+
+function warningId(status: LicenseStatus): string | null {
+  return status.expiry_warning_days !== null && status.license_expires_at != null
+    ? `${status.license_expires_at}:${status.expiry_warning_days}`
+    : null;
+}
+
+function dismissedWarning(): string | null {
+  try {
+    return localStorage.getItem(DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The main window's banner: the license ends soon (30, 5 and 1 days before,
+ * each once — the core says which is due), until it is dismissed.
+ */
+export function licenseBanner(locale: Locale): TemplateResult | typeof nothing {
+  const status = state.status;
+  const id = status ? warningId(status) : null;
+  if (!status?.licensed || id === null || status.license_expires_at === null || dismissedWarning() === id) {
+    return nothing;
+  }
+  return html`<p class="free-plan-banner" role="status" aria-live="polite" data-testid="license-expiring">
+    ${t(locale, 'license.expiring', licenseDate(locale, status.license_expires_at))}
+    <button
+      type="button"
+      class="btn btn-link"
+      data-testid="license-expiring-dismiss"
+      @click=${() => {
+        try {
+          localStorage.setItem(DISMISSED_KEY, id);
+        } catch {
+          // Nowhere to remember it: it shows again until the next warning.
+        }
+        onChange?.();
+      }}
+    >
+      ${t(locale, 'license.expiring.dismiss')}
+    </button>
+  </p>`;
 }
 
 function load(commands: LicenseCommands): void {
@@ -133,10 +224,22 @@ export function licenseSettings(
         <span class="setting-text">
           <span class="setting-label" data-testid="license-plan">${plan}</span>
           ${status?.licensed ? '' : freeTimeLeft(locale, freePlanStatus())}
-          ${status?.licensed && status.offline
-            ? html`<span class="setting-note">${t(locale, 'license.offline')}</span>`
+          ${status?.licensed && !status.offline && status.license_expires_at != null
+            ? html`<span class="setting-note" data-testid="license-until"
+                >${t(locale, 'license.until', licenseDate(locale, status.license_expires_at))}</span
+              >`
             : ''}
-          ${status && !status.licensed && status.reason
+          ${status?.licensed && status.offline && status.offline_until != null
+            ? html`<span class="setting-note" data-testid="license-offline"
+                >${t(locale, 'license.offline', licenseDate(locale, status.offline_until))}</span
+              >`
+            : ''}
+          ${status && !status.licensed && status.ended_at != null
+            ? html`<span class="setting-note" data-testid="license-ended"
+                >${t(locale, 'license.ended', licenseDate(locale, status.ended_at))}</span
+              >`
+            : ''}
+          ${status && !status.licensed && status.ended_at == null && status.reason
             ? html`<span class="setting-note" data-testid="license-lapsed">${t(locale, 'license.lapsed')}</span>`
             : ''}
           ${status && !status.licensed && !status.activation_available

@@ -2,7 +2,8 @@
 //!
 //! PostgreSQL is a separate task with its own ADR, not a "just in case"
 //! abstraction. Nothing here stores session content: only account ids, license
-//! and device pseudonyms and token lifecycle (§15).
+//! pseudonyms, the node IDs of licensed devices (ADR 0173) and token lifecycle
+//! (§15).
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
@@ -41,7 +42,6 @@ struct LicenseRow {
 struct DeviceRow {
     license_id: String,
     trial_seconds_used: i64,
-    displaced_at: Option<i64>,
 }
 
 /// Newest non-revoked, non-expired license of an account.
@@ -112,17 +112,15 @@ pub struct DeviceView {
     pub license_id: String,
     /// Cumulative trial seconds already recorded.
     pub trial_seconds_used: u64,
-    /// Set once another device took the seat (§12.2).
-    pub displaced_at: Option<u64>,
 }
 
-/// One device by id.
+/// One device by its node ID (hex; ADR 0173).
 ///
 /// # Errors
 /// Propagates query failures.
 pub async fn device(pool: &SqlitePool, device_id: &str) -> sqlx::Result<Option<DeviceView>> {
     let row = sqlx::query_as::<_, DeviceRow>(
-        "SELECT license_id, trial_seconds_used, displaced_at FROM devices WHERE id = ?1",
+        "SELECT license_id, trial_seconds_used FROM devices WHERE id = ?1",
     )
     .bind(device_id)
     .fetch_optional(pool)
@@ -130,30 +128,31 @@ pub async fn device(pool: &SqlitePool, device_id: &str) -> sqlx::Result<Option<D
     Ok(row.map(|row| DeviceView {
         license_id: row.license_id,
         trial_seconds_used: u64::try_from(row.trial_seconds_used).unwrap_or(0),
-        displaced_at: row.displaced_at.map(|at| u64::try_from(at).unwrap_or(0)),
     }))
 }
 
-/// Token previously issued for an idempotency key, if any (§12.2).
+/// Token previously issued for an idempotency key, if any, and the device it
+/// was issued to (§12.2; ADR 0173).
 ///
 /// # Errors
 /// Propagates query failures.
 pub async fn token_for_idempotency_key(
     pool: &SqlitePool,
     key: &str,
-) -> sqlx::Result<Option<Vec<u8>>> {
-    let row: Option<(Vec<u8>,)> =
-        sqlx::query_as("SELECT token FROM issued_tokens WHERE idempotency_key = ?1")
-            .bind(key)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.map(|(token,)| token))
+) -> sqlx::Result<Option<(Vec<u8>, String)>> {
+    sqlx::query_as("SELECT token, device_id FROM issued_tokens WHERE idempotency_key = ?1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
 }
 
-/// Records a device and the token issued for it, in one transaction.
+/// Seats a device on a license and records the token issued for it, in one
+/// transaction; `false`, with nothing written, when the license already holds
+/// `max_devices` other devices (ADR 0173).
 ///
-/// The device row uses `INSERT OR IGNORE`, so a retry that slipped past the
-/// idempotency lookup still cannot create a second device (§12.2, §18).
+/// The seat is taken by one conditional statement, so two activations racing
+/// for the last seat cannot both get it. A device already on the license
+/// keeps its seat; one on another license moves to this one.
 ///
 /// # Errors
 /// Propagates query failures, including the unique violation when two calls
@@ -164,21 +163,30 @@ pub async fn record_issue(
     device_id: &str,
     idempotency_key: &str,
     token: &[u8],
+    max_devices: usize,
     now: u64,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<bool> {
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     let mut tx = pool.begin().await?;
 
-    sqlx::query(
+    let seated = sqlx::query(
         "INSERT INTO devices (id, license_id, last_heartbeat_at, trial_seconds_used, created_at)
-         VALUES (?1, ?2, NULL, 0, ?3)
-         ON CONFLICT (id) DO UPDATE SET displaced_at = NULL",
+         SELECT ?1, ?2, ?3, 0, ?3
+          WHERE (SELECT COUNT(*) FROM devices WHERE license_id = ?2 AND id <> ?1) < ?4
+         ON CONFLICT (id) DO UPDATE SET
+             license_id = excluded.license_id,
+             last_heartbeat_at = excluded.last_heartbeat_at",
     )
     .bind(device_id)
     .bind(license_id)
     .bind(now)
+    .bind(i64::try_from(max_devices).unwrap_or(i64::MAX))
     .execute(&mut *tx)
     .await?;
+    if seated.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
 
     sqlx::query(
         "INSERT INTO issued_tokens (idempotency_key, license_id, device_id, token, issued_at)
@@ -192,7 +200,8 @@ pub async fn record_issue(
     .execute(&mut *tx)
     .await?;
 
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Records a heartbeat and the cumulative trial seconds.
@@ -214,53 +223,89 @@ pub async fn record_heartbeat(
     Ok(())
 }
 
-/// Marks a license revoked. Idempotent.
+/// Records that a device checked in (ADR 0173).
 ///
 /// # Errors
 /// Propagates query failures.
-pub async fn revoke_license(pool: &SqlitePool, license_id: &str, now: u64) -> sqlx::Result<()> {
-    sqlx::query("UPDATE licenses SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL")
-        .bind(license_id)
+pub async fn record_seen(pool: &SqlitePool, device_id: &str, now: u64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE devices SET last_heartbeat_at = ?2 WHERE id = ?1")
+        .bind(device_id)
         .bind(i64::try_from(now).unwrap_or(i64::MAX))
         .execute(pool)
         .await?;
     Ok(())
 }
 
-/// Live devices of a license, ordered by their last heartbeat, most recent
-/// first. A device that was already displaced is not in the list.
+/// Takes a device off its license, freeing the seat (ADR 0173); whether it
+/// held one.
 ///
 /// # Errors
 /// Propagates query failures.
-pub async fn live_devices(
+pub async fn remove_device(pool: &SqlitePool, device_id: &str) -> sqlx::Result<bool> {
+    let removed = sqlx::query("DELETE FROM devices WHERE id = ?1")
+        .bind(device_id)
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected() > 0)
+}
+
+/// Takes a device off whichever of `account_id`'s licenses it is on
+/// (ADR 0173); whether it was on one.
+///
+/// # Errors
+/// Propagates query failures.
+pub async fn remove_account_device(
+    pool: &SqlitePool,
+    account_id: &str,
+    device_id: &str,
+) -> sqlx::Result<bool> {
+    let removed = sqlx::query(
+        "DELETE FROM devices
+          WHERE id = ?1
+            AND license_id IN (SELECT id FROM licenses WHERE account_id = ?2)",
+    )
+    .bind(device_id)
+    .bind(account_id)
+    .execute(pool)
+    .await?;
+    Ok(removed.rows_affected() > 0)
+}
+
+/// One device on a license, for its owner's list (ADR 0173).
+#[derive(Debug, Clone)]
+pub struct DeviceRecord {
+    /// Its node ID, hex.
+    pub id: String,
+    /// Unix seconds it was first activated.
+    pub created_at: u64,
+    /// Unix seconds it last checked in, if it has.
+    pub last_seen_at: Option<u64>,
+}
+
+/// The devices on a license, oldest first.
+///
+/// # Errors
+/// Propagates query failures.
+pub async fn devices_of_license(
     pool: &SqlitePool,
     license_id: &str,
-) -> sqlx::Result<Vec<(String, Option<u64>)>> {
-    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, last_heartbeat_at FROM devices
-          WHERE license_id = ?1 AND displaced_at IS NULL
-          ORDER BY COALESCE(last_heartbeat_at, 0) DESC",
+) -> sqlx::Result<Vec<DeviceRecord>> {
+    let rows: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, created_at, last_heartbeat_at FROM devices
+          WHERE license_id = ?1
+          ORDER BY created_at, id",
     )
     .bind(license_id)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, at)| (id, at.map(|at| u64::try_from(at).unwrap_or(0))))
+        .map(|(id, created_at, seen)| DeviceRecord {
+            id,
+            created_at: u64::try_from(created_at).unwrap_or(0),
+            last_seen_at: seen.map(|at| u64::try_from(at).unwrap_or(0)),
+        })
         .collect())
-}
-
-/// Displaces `device_id`: another device took the seat (§12.2, §19 phase 3).
-///
-/// # Errors
-/// Propagates query failures.
-pub async fn displace_device(pool: &SqlitePool, device_id: &str, now: u64) -> sqlx::Result<()> {
-    sqlx::query("UPDATE devices SET displaced_at = ?2 WHERE id = ?1 AND displaced_at IS NULL")
-        .bind(device_id)
-        .bind(i64::try_from(now).unwrap_or(i64::MAX))
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 /// Inserts a webhook event and applies the entitlement change in the same

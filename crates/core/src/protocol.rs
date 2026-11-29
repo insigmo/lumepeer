@@ -359,7 +359,15 @@ pub const PROTOCOL_MAJOR: u16 = 1;
 /// whose `Hello` minor is at least this one, and a guest asks only a host
 /// whose `HelloAck` minor is. See
 /// `docs/adr/0143-the-guest-can-pick-the-hosts-encoder.md`.
-pub const PROTOCOL_MINOR: u16 = 23;
+///
+/// 24: appended [`MessageKind::PeerLicense`] after `EncoderSelect`: a host
+/// with a paid license shows it to the guest, so a license on either side of
+/// a session lifts the free plan's day for both (ADR 0173). A host sends it
+/// only to a guest whose `Hello` minor is at least this one. The guest's own
+/// license travels the other way inside its `Hello`, as a feature string
+/// starting [`FEATURE_LICENSE_PREFIX`], because the host has to know it before
+/// it decides whether a guest may come in at all.
+pub const PROTOCOL_MINOR: u16 = 24;
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::MediaUnavailable`].
@@ -626,6 +634,17 @@ pub const FEATURE_SESSION_GRANTS: &str = "session-grants";
 /// exchange of [`FEATURE_UNATTENDED`], which stays only for guests too old to
 /// advertise this.
 pub const FEATURE_UNATTENDED_PROOF: &str = "unattended-proof";
+
+/// Start of the `Hello.features` string a guest with a paid license sends:
+/// the prefix, then the lowercase hex of its license proof (ADR 0173).
+///
+/// A feature string rather than a message, because the host decides whether
+/// a guest may come in at all from its `Hello` — before consent, before any
+/// other message — and a host whose own free day is used up still admits a
+/// guest that holds a license. An older host ignores the unknown string
+/// (§9.1). The proof is honoured only after the host checked it with no
+/// network (`lumepeer_core::license::honour_proof`), and never kept.
+pub const FEATURE_LICENSE_PREFIX: &str = "license=";
 
 /// Direction of a control message, part of the anti-replay tuple (§9.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1479,6 +1498,20 @@ pub enum MessageKind {
         /// The encoder asked for.
         choice: EncoderChoice,
     },
+    /// Host to guest: this host holds a paid license, and here is its proof
+    /// (ADR 0173). New in minor 24.
+    ///
+    /// Sent right after the handshake to a guest at this minor, before
+    /// anything else of the session. The guest checks it with no network
+    /// (`lumepeer_core::license::honour_proof`) against the host's
+    /// authenticated node ID; an honoured one takes the session off the free
+    /// plan's day on the guest's side too. A proof that is not honoured is
+    /// ignored, never an error. Never kept, never logged.
+    PeerLicense {
+        /// A license token, optionally followed by the delegation that lets
+        /// this host show its machine's client's token.
+        proof: Vec<u8>,
+    },
 }
 
 /// One encoder a guest can ask its host to use (ADR 0143).
@@ -1622,6 +1655,7 @@ impl MessageKind {
             | Self::ConsentGrant(_)
             | Self::ConsentRevoke
             | Self::LicenseDeny { .. }
+            | Self::PeerLicense { .. }
             | Self::RecordAck(_)
             | Self::CursorShape { .. }
             | Self::MonitorsList { .. }
@@ -2340,6 +2374,13 @@ impl MessageEnvelope {
             }
             MessageKind::ClipboardSync { data } => {
                 if data.len() > CLIPBOARD_MAX_BYTES {
+                    return Err(CoreError::Malformed);
+                }
+            }
+            // A token and at most a delegation: anything longer is not a
+            // proof this build could honour (ADR 0173).
+            MessageKind::PeerLicense { proof } => {
+                if proof.len() > crate::license::MAX_PROOF_LEN {
                     return Err(CoreError::Malformed);
                 }
             }
@@ -3108,6 +3149,9 @@ mod tests {
             choice: EncoderChoice::H264Software,
         };
         assert_eq!(select.direction(), Some(Direction::GuestToHost));
+        // ADR 0173: only a host shows its license in a message.
+        let license = MessageKind::PeerLicense { proof: vec![1, 2] };
+        assert_eq!(license.direction(), Some(Direction::HostToGuest));
         for kind in [options, select] {
             let original = envelope(kind);
             let bytes = original.encode().unwrap();

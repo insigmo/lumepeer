@@ -36,8 +36,8 @@ use ed25519_dalek::SigningKey;
 use lumepeer_core::consent::HostAttendance;
 use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::{
-    AUDIT_SALT_ENTRY, IDENTITY_ENTRY, Keystore, MemoryKeystore, UNATTENDED_PASSWORD_ENTRY,
-    UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY, load_or_create,
+    AUDIT_SALT_ENTRY, IDENTITY_ENTRY, Keystore, LICENSE_PROOF_ENTRY, MemoryKeystore,
+    UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY, load_or_create,
 };
 use lumepeer_runtime::network::{ActorPolicy, ActorStores, default_capture, spawn_actor_with};
 use lumepeer_runtime::view::{ViewSurface, ViewWindows};
@@ -155,7 +155,11 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         default_capture(None),
         lumepeer_runtime::clipboard_os::platform_clipboard(),
         stores,
-        ActorPolicy::hosting(settings.obfuscated()),
+        // The plan comes from the license proof in the enrolled copy, checked
+        // against this key (ADR 0173).
+        ActorPolicy::hosting(settings.obfuscated()).with_license_key(
+            lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key,
+        ),
     );
 
     tokio::spawn({
@@ -189,6 +193,7 @@ fn clone_keystore(keystore: &MemoryKeystore) -> MemoryKeystore {
         UNATTENDED_ROLE_ENTRY,
         UNATTENDED_TOTP_ENTRY,
         AUDIT_SALT_ENTRY,
+        LICENSE_PROOF_ENTRY,
     ] {
         if let Ok(Some(bytes)) = keystore.load_secret(entry) {
             let _ = copy.store_secret(entry, &bytes);
@@ -247,8 +252,8 @@ mod linux {
 #[cfg(target_os = "macos")]
 mod macos {
     use lumepeer_net::keystore::{
-        AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, MemoryKeystore,
-        UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
+        AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, LICENSE_PROOF_ENTRY,
+        MemoryKeystore, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
     };
 
     /// `LUMEPEER_LOGON_KEYSTORE` is the owner's keystore directory (their
@@ -273,6 +278,7 @@ mod macos {
             UNATTENDED_ROLE_ENTRY,
             UNATTENDED_TOTP_ENTRY,
             AUDIT_SALT_ENTRY,
+            LICENSE_PROOF_ENTRY,
         ] {
             match file.load_secret(entry) {
                 Ok(Some(bytes)) => {

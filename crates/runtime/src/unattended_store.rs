@@ -15,7 +15,8 @@
 use lumepeer_core::consent::Role;
 use lumepeer_core::unattended::UnattendedAccess;
 use lumepeer_net::keystore::{
-    Keystore, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
+    Keystore, LICENSE_PROOF_ENTRY, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY,
+    UNATTENDED_TOTP_ENTRY,
 };
 
 /// Bytes of a TOTP shared secret, as `UnattendedAccess` stores it.
@@ -181,6 +182,31 @@ impl UnattendedStore {
         self.store.delete_secret(UNATTENDED_TOTP_ENTRY)?;
         self.store.delete_secret(UNATTENDED_ROLE_ENTRY)?;
         self.store.delete_secret(UNATTENDED_PASSWORD_ENTRY)
+    }
+
+    /// The license proof kept beside the identity (ADR 0173), or `None` when
+    /// there is none or it cannot be read. The caller checks it; this only
+    /// hands over bytes.
+    #[must_use]
+    pub fn license_proof(&self) -> Option<Vec<u8>> {
+        self.store
+            .load_secret(LICENSE_PROOF_ENTRY)
+            .inspect_err(|error| tracing::warn!(%error, "cannot read the license proof"))
+            .ok()
+            .flatten()
+    }
+
+    /// Keeps `proof` for the next run and for this account's logon hosts, or
+    /// forgets it when empty (ADR 0173).
+    ///
+    /// # Errors
+    /// [`lumepeer_net::NetError`] if the keystore refuses the write.
+    pub fn keep_license_proof(&self, proof: &[u8]) -> Result<(), lumepeer_net::NetError> {
+        if proof.is_empty() {
+            self.store.delete_secret(LICENSE_PROOF_ENTRY)
+        } else {
+            self.store.store_secret(LICENSE_PROOF_ENTRY, proof)
+        }
     }
 }
 

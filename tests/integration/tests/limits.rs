@@ -58,14 +58,14 @@ async fn connect_guest(host: &PeerEndpoint, role: Role) -> Pair {
     }
 }
 
-/// §8.2: Trial and Pro admit exactly one guest, whatever its role. The second
+/// §8.2: Trial and Free admit exactly one guest, whatever its role. The second
 /// guest is refused before a `ConsentGrant` is ever sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_second_guest_of_a_one_seat_plan_is_refused_before_any_grant() {
     let host = PeerEndpoint::bind_local(iroh::SecretKey::generate())
         .await
         .unwrap();
-    let mut sessions = SessionManager::with_plan(Plan::Pro);
+    let mut sessions = SessionManager::with_plan(Plan::Free);
 
     let mut first = connect_guest(&host, Role::FullControl).await;
     let mut second = connect_guest(&host, Role::ViewOnly).await;
