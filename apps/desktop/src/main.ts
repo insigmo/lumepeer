@@ -39,7 +39,7 @@ import {
   tauriSystemCommands,
 } from './system-settings';
 import { freePlanBanner, freePlanStatus, setFreePlanStatus, type FreePlanStatus } from './free-plan';
-import { onLicenseStateChange } from './license-settings';
+import { licenseBanner, onLicenseStateChange, refreshLicenseStatus } from './license-settings';
 import { logoMark } from './logo';
 import { PresenceSchedule, probeSavedHosts } from './presence';
 import { onRecordingsStateChange, tauriRecordingsCommands, type RecordingEntry } from './recordings';
@@ -359,7 +359,8 @@ function renderNow(): void {
             </aside>
             <main class="main-panel">
               ${rebootBanner(rebootPending, locale, () => void cancelReboot())}
-              ${recordingBanner()} ${freePlanBanner(locale, freePlanStatus())} ${hostedNotice()} ${mediaWarning()}
+              ${recordingBanner()} ${freePlanBanner(locale, freePlanStatus())} ${licenseBanner(locale)}
+              ${hostedNotice()} ${mediaWarning()}
               ${connectPanel(locale)}
               <div class="main-divider"></div>
               ${sessionStatus(
@@ -526,6 +527,8 @@ async function refresh(): Promise<void> {
     } catch (error) {
       console.error('free_plan_status failed:', error);
     }
+    // The license, for its banner: read again once a minute (ADR 0173).
+    refreshLicenseStatus();
     sessions = sessionResult;
     history = historyResult;
     unattended = unattendedResult;

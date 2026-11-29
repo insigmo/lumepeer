@@ -917,7 +917,7 @@ pub struct TransportFallbackDto {
     pub failure: &'static str,
 }
 
-/// License state for the UI (ADR 0163).
+/// License state for the UI (ADR 0163, ADR 0173).
 #[derive(Debug, Clone, Serialize)]
 pub struct LicenseStatusDto {
     /// Plan in force: `free`, `trial`, `pro` or `team`.
@@ -928,6 +928,16 @@ pub struct LicenseStatusDto {
     pub seconds_left: Option<u64>,
     /// A license is held but the last contact with the server failed (§12.4).
     pub offline: bool,
+    /// While offline and licensed: until when (Unix seconds) it works with no
+    /// check (ADR 0173).
+    pub offline_until: Option<u64>,
+    /// When the license ends (Unix seconds), while one is held.
+    pub license_expires_at: Option<u64>,
+    /// The days-before-the-end warning due now: 30, 5 or 1, once each.
+    pub expiry_warning_days: Option<u64>,
+    /// When the license that was here ended (Unix seconds), while this device
+    /// is on the free plan because of it.
+    pub ended_at: Option<u64>,
     /// Why a held license is not honoured or was dropped; safe to show.
     pub reason: Option<String>,
     /// Whether this build can activate a license at all.
@@ -941,6 +951,10 @@ impl From<LicenseStatus> for LicenseStatusDto {
             licensed: status.licensed,
             seconds_left: status.seconds_left,
             offline: status.offline,
+            offline_until: status.offline_until,
+            license_expires_at: status.license_expires_at,
+            expiry_warning_days: status.expiry_warning_days,
+            ended_at: status.ended_at,
             reason: status.reason,
             activation_available: status.activation_available,
         }
@@ -951,6 +965,9 @@ impl From<LicenseError> for IpcError {
     fn from(error: LicenseError) -> Self {
         let code = match &error {
             LicenseError::NotConfigured => "LICENSE_NOT_CONFIGURED",
+            // The license is on all the devices it holds (ADR 0173): the UI
+            // says what to do about it in words.
+            LicenseError::Rejected { code, .. } if code == "DEVICE_LIMIT" => "LICENSE_DEVICE_LIMIT",
             LicenseError::Rejected { .. } => "LICENSE_REJECTED",
             LicenseError::Unreachable => "LICENSE_UNREACHABLE",
             LicenseError::InvalidToken => "LICENSE_INVALID",
@@ -2145,13 +2162,14 @@ fn logon_screen_status() -> Option<bool> {
     }
 }
 
-/// The five keystore entries a sign-in-screen host needs, read from this
-/// client's own keystore to hand to the Linux supervisor (ADR 0151).
+/// The keystore entries a sign-in-screen host needs, read from this client's
+/// own keystore to hand to the Linux supervisor (ADR 0151): the license proof
+/// too, so the sign-in screen knows this device's plan (ADR 0173).
 #[cfg(target_os = "linux")]
 fn owner_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
     use lumepeer_net::keystore::{
-        AUDIT_SALT_ENTRY, IDENTITY_ENTRY, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY,
-        UNATTENDED_TOTP_ENTRY,
+        AUDIT_SALT_ENTRY, IDENTITY_ENTRY, LICENSE_PROOF_ENTRY, UNATTENDED_PASSWORD_ENTRY,
+        UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
     };
 
     let keystore = lumepeer_net::keystore::open().map_err(|error| error.to_string())?;
@@ -2162,6 +2180,7 @@ fn owner_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
         UNATTENDED_ROLE_ENTRY,
         UNATTENDED_TOTP_ENTRY,
         AUDIT_SALT_ENTRY,
+        LICENSE_PROOF_ENTRY,
     ] {
         if let Some(bytes) = keystore
             .load_secret(entry)
@@ -2545,7 +2564,13 @@ pub async fn license_activate(
     let status = tauri::async_runtime::spawn_blocking(move || license.activate(&args.key))
         .await
         .map_err(|_| IpcError::from(LicenseError::Storage))??;
-    state.network.set_plan(status.plan).await?;
+    crate::license::apply(
+        &state.license,
+        &state.network,
+        state.host_panel.as_ref(),
+        &status,
+    )
+    .await?;
     Ok(status.into())
 }
 
@@ -2564,7 +2589,13 @@ pub async fn license_deactivate(
     let status = tauri::async_runtime::spawn_blocking(move || license.deactivate())
         .await
         .map_err(|_| IpcError::from(LicenseError::Storage))??;
-    state.network.set_plan(status.plan).await?;
+    crate::license::apply(
+        &state.license,
+        &state.network,
+        state.host_panel.as_ref(),
+        &status,
+    )
+    .await?;
     Ok(status.into())
 }
 

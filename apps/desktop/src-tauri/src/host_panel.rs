@@ -44,6 +44,10 @@ pub struct HostSnapshot {
     /// (ADR 0169 §9); `None` when it cannot say. Open or closed alike.
     #[serde(default)]
     pub accept_after_sign_in: Option<bool>,
+    /// Its node ID, lowercase hex, while open: what this client's license is
+    /// delegated to, so the machine takes one seat (ADR 0173).
+    #[serde(default)]
+    pub node_key: Option<String>,
 }
 
 /// Where the session host's updates stand, as the client shows them
@@ -271,6 +275,16 @@ impl HostPanel {
             Some(_) => Err(PanelError::Refused),
             None => Err(PanelError::Unreachable),
         }
+    }
+
+    /// Shows the session host this client's license, delegated to its own
+    /// identity, or that there is none any more with an empty `proof`
+    /// (ADR 0173).
+    ///
+    /// # Errors
+    /// [`PanelError`] when there is no host, or it did not honour the proof.
+    pub fn license(&self, proof: Vec<u8>) -> Result<(), PanelError> {
+        self.act(&Request::License { proof })
     }
 
     /// Asks the host to install the update it found (ADR 0169 §8). The
@@ -575,6 +589,7 @@ mod served {
                         unattended: unattended_of(runtime, &actor),
                         update: self.updates.state(),
                         accept_after_sign_in: self.accept_after_sign_in(),
+                        node_key: Some(data_encoding::HEXLOWER.encode(actor.node_id().as_bytes())),
                     })
                 }
                 Request::Transcript { peer } => runtime
@@ -646,6 +661,12 @@ mod served {
                 Request::InstallUpdate => self.install_update(),
                 Request::CurrentInvite => current_invite_reply(runtime, &actor),
                 Request::Invite { renew } => invite_reply(runtime, &actor, renew),
+                // Checked by the actor itself, with no network, against this
+                // host's own identity; an honoured one only stops the free
+                // plan's day (ADR 0173).
+                Request::License { proof } => {
+                    done(runtime.block_on(actor.set_license(proof)).unwrap_or(false))
+                }
             }
         }
 

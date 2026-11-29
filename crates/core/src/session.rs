@@ -322,8 +322,10 @@ impl SessionManager {
             .count();
         match kind {
             SessionKind::Screen => {
-                let limit = self.plan.max_concurrent_guests();
-                if !already_active && others >= usize::from(limit) {
+                if let Some(limit) = self.plan.max_concurrent_guests()
+                    && !already_active
+                    && others >= usize::from(limit)
+                {
                     return Err(CoreError::ConcurrentGuestLimit { limit });
                 }
                 if role.is_controller() && self.controller().is_some_and(|holder| holder != peer) {
@@ -773,8 +775,8 @@ mod tests {
     ];
 
     #[test]
-    fn trial_and_pro_admit_exactly_one_guest() {
-        for plan in [Plan::Trial, Plan::Pro] {
+    fn trial_and_free_admit_exactly_one_guest() {
+        for plan in [Plan::Trial, Plan::Free] {
             let mut manager = SessionManager::with_plan(plan);
             manager.grant(peer(1), Role::ViewOnly).unwrap();
             let second = manager.grant(peer(2), Role::ViewOnly);
@@ -784,6 +786,16 @@ mod tests {
             ));
             assert_eq!(manager.active_guest_count(), 1);
         }
+    }
+
+    /// ADR 0173: a paid host has no limit on concurrent guests.
+    #[test]
+    fn pro_admits_more_than_one_guest() {
+        let mut manager = SessionManager::with_plan(Plan::Pro);
+        for n in 1..=3 {
+            manager.grant(peer(n), Role::ViewOnly).unwrap();
+        }
+        assert_eq!(manager.active_guest_count(), 3);
     }
 
     /// docs/bugs/03-connection-list.md, task 2: a peer that completed a
@@ -1225,7 +1237,7 @@ mod tests {
     /// on the plans that admit a single guest, where it matters most.
     #[test]
     fn terminal_sessions_sit_beside_the_controller_and_outside_the_plan() {
-        for plan in [Plan::Trial, Plan::Pro] {
+        for plan in [Plan::Trial, Plan::Free] {
             let mut manager = SessionManager::with_plan(plan);
             manager.grant(peer(1), Role::FullControl).unwrap();
             for n in 2..=3 {
@@ -1318,7 +1330,7 @@ mod tests {
     /// new screen guest, held to the plan like one.
     #[test]
     fn a_terminal_session_asking_for_the_screen_counts_as_a_screen_guest() {
-        let mut manager = SessionManager::with_plan(Plan::Pro);
+        let mut manager = SessionManager::with_plan(Plan::Free);
         manager.grant(peer(1), Role::FullControl).unwrap();
         manager
             .grant_as(peer(2), Role::FullControl, SessionKind::Terminal)

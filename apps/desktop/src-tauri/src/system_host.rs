@@ -251,7 +251,12 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         default_capture(None),
         lumepeer_runtime::clipboard_os::platform_clipboard(),
         stores,
-        ActorPolicy::hosting(settings.obfuscated()),
+        // This account's license reaches a `LocalSystem` host as the proof its
+        // client keeps beside the identity, checked here against this key
+        // (ADR 0173).
+        ActorPolicy::hosting(settings.obfuscated()).with_license_key(
+            lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key,
+        ),
     );
     tokio::spawn({
         let online = handle.online_flag();

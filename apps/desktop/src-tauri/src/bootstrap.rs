@@ -80,11 +80,13 @@ fn machine_id() -> String {
     String::new()
 }
 
+/// Binds the endpoint and spawns the actor; its handle, and the node key the
+/// license layer signs as this device with (ADR 0173).
 pub async fn spawn_actor(
     app: tauri::AppHandle,
     settings: &lumepeer_runtime::config::Settings,
     policy: ActorPolicy,
-) -> Result<ActorHandle, NetError> {
+) -> Result<(ActorHandle, SigningKey), NetError> {
     // Where every store lives this run: the profile, or — for an elevated
     // Windows client — a directory only administrators can write (ADR 0123).
     let Placement {
@@ -97,6 +99,7 @@ pub async fn spawn_actor(
     } = placement::choose(profile(&app), &open_keystore)?;
     let secret_key = load_or_create(store.as_ref())?;
     let identity = SigningKey::from_bytes(&secret_key.to_bytes());
+    let device = identity.clone();
     let relay = settings.relay_url();
     let relay_cache = relay_cache_path(&app);
     let portal_grant = portal_grant_path(&app);
@@ -171,7 +174,7 @@ pub async fn spawn_actor(
         }
     });
 
-    Ok(handle)
+    Ok((handle, device))
 }
 
 /// Opens the audit log and starts its daily retention sweep (§15; ADR 0041).

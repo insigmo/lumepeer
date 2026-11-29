@@ -72,6 +72,16 @@ pub const UNATTENDED_TOTP_ENTRY: &str = "lumepeer.unattended.totp";
 /// it is not a key.
 pub const AUDIT_SALT_ENTRY: &str = "lumepeer.audit.salt";
 
+/// Keystore entry name of this device's paid-license proof (ADR 0173): the
+/// broker's token, and on a host that is not the license's own device the
+/// delegation the client signed for it.
+///
+/// Not secret — it proves nothing to anybody without the key it names — but
+/// kept beside the identity it is bound to, because that is the one store
+/// every host of this account reads: the logon hosts included, which have no
+/// license client of their own.
+pub const LICENSE_PROOF_ENTRY: &str = "lumepeer.license.proof";
+
 /// Domain separator of the file-fallback key derivation.
 const KDF_CONTEXT: &str = "lumepeer 2026 endpoint identity file keystore";
 

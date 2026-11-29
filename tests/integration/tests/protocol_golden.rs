@@ -23,7 +23,8 @@
 //! minor 20 appended `FileOpRequest` and `FileOpResult` (ADR 0124), minor 21
 //! appended `DeviceInfo` (ADR 0121), minor 22 added no message but appended
 //! the `EncoderFailed` reason to `MediaUnavailable` (ADR 0135), minor 23
-//! appended `EncoderOptions` and `EncoderSelect` (ADR 0143) — and every
+//! appended `EncoderOptions` and `EncoderSelect` (ADR 0143), minor 24
+//! appended `PeerLicense` (ADR 0173) — and every
 //! earlier vector is still in the file with the same bytes, which is the
 //! compatibility claim this test checks.
 //!
@@ -100,7 +101,7 @@ fn vectors() -> Vec<Vector> {
 #[test]
 fn the_golden_vectors_still_hold_for_this_minor_version() {
     assert_eq!(
-        PROTOCOL_MINOR, 23,
+        PROTOCOL_MINOR, 24,
         "the vectors are frozen per minor; bump the file together with the version"
     );
 

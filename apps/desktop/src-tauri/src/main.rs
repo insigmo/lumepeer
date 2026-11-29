@@ -468,8 +468,9 @@ fn setup_app(
         network::ActorPolicy::hosting(settings.obfuscated())
     } else {
         network::ActorPolicy::not_hosting(settings.obfuscated())
-    };
-    let network = runtime
+    }
+    .with_license_key(lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key);
+    let (network, device) = runtime
         .block_on(bootstrap::spawn_actor(
             app.handle().clone(),
             settings,
@@ -520,10 +521,16 @@ fn setup_app(
         let app = app.handle().clone();
         std::thread::spawn(move || host_panel::stay_attached(&panel, &app));
     }
-    // Before the state, so the first heartbeat round has already told the
-    // actor the plan by the time a guest can knock (ADR 0163).
-    let license = license::License::load(app.handle());
-    license::spawn_heartbeat(&runtime, std::sync::Arc::clone(&license), network.clone());
+    // Before the state, so the cached license is in force by the time a guest
+    // can knock, while the first check runs in the background (ADR 0163,
+    // ADR 0173).
+    let license = license::License::load(app.handle(), device);
+    license::spawn_checks(
+        &runtime,
+        std::sync::Arc::clone(&license),
+        network.clone(),
+        host_panel.clone(),
+    );
     app.manage(AppState {
         network,
         update_url,

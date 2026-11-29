@@ -45,10 +45,11 @@ fn token(plan: Plan, expires_at: u64) -> LicenseToken {
         key_id: 1,
         license_id: [1u8; 16],
         plan,
-        device_id: [2u8; 16],
+        node_id: [2u8; 32],
         issued_at: 0,
         not_before: 0,
         expires_at,
+        license_expires_at: expires_at,
         features: 0,
         payload_hash: [0u8; 32],
         signature: [0u8; 64],
@@ -224,7 +225,7 @@ fn row_reconnect_with_a_foreign_peer_is_refused() {
 /// Refuse the `ConsentGrant` until an existing guest is revoked.
 #[test]
 fn row_guest_limit_refuses_the_grant_until_a_revoke() {
-    let mut sessions = SessionManager::with_plan(Plan::Pro);
+    let mut sessions = SessionManager::with_plan(Plan::Free);
     sessions.grant(peer(1), Role::ViewOnly).unwrap();
     assert!(matches!(
         sessions.grant(peer(2), Role::ViewOnly),
