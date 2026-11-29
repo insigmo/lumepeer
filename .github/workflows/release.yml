@@ -233,11 +233,11 @@ jobs:
             target: aarch64-pc-windows-msvc
             features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
             features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio
           - name: macos-amd64
-            os: macos-14
+            os: macos-15
             target: x86_64-apple-darwin
             features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio
             nasm: true
