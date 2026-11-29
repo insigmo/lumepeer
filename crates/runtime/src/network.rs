@@ -28024,7 +28024,11 @@ mod tests {
             crate::view::VIEW_RESPONSE_HEADER_BYTES,
             "no picture has been decoded yet, so only the header comes back"
         );
-        assert_eq!(frame[1], 1, "the live input grant rides on every frame");
+        assert_eq!(
+            frame[1] & crate::view::VIEW_FLAG_INPUT,
+            crate::view::VIEW_FLAG_INPUT,
+            "the live input grant rides on every frame"
+        );
 
         // Input is forwarded while the grant carries it.
         guest
@@ -28295,7 +28299,7 @@ mod tests {
             Err(ActorError::Core(CoreError::NotPermitted))
         ));
         let frame = guest.view_frame(&peer_label, 0).unwrap();
-        assert_eq!(frame[1], 0);
+        assert_eq!(frame[1] & crate::view::VIEW_FLAG_INPUT, 0);
     }
 
     /// One session row of `handle`, waited for rather than assumed.
