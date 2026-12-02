@@ -92,10 +92,6 @@ function notify(): void {
   onChange?.();
 }
 
-export function isSettingsOpen(): boolean {
-  return open;
-}
-
 /**
  * Opens the settings screen on `section`, remembering what to return focus to.
  * Already open, it only switches section: the sidebar's version line and its
@@ -131,11 +127,6 @@ export function selectTab(next: SettingsTab): void {
   }
   tab = next;
   notify();
-}
-
-/** Which section is showing; exported for the tests. */
-export function activeTab(): SettingsTab {
-  return tab;
 }
 
 /**
