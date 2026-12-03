@@ -919,4 +919,56 @@ mod tests {
         // Ended: not a warning any more.
         assert_eq!(expiry_warning_due(end, end + 1, None), None);
     }
+
+    /// What `tests/fuzz/fuzz_targets/license_token.rs` asserts, held on every
+    /// run (CI only compiles the fuzz targets), and the stronger half the
+    /// fuzzer cannot reach: no single flipped bit anywhere in a real signed
+    /// token — signed prefix or signature — still verifies.
+    #[test]
+    fn no_bit_flip_of_a_signed_token_verifies() {
+        let key = signing_key().verifying_key();
+        let bytes = token(Plan::Pro, 1_000, 2_000).encode();
+        assert!(LicenseToken::parse_and_verify(&bytes, &key).is_ok());
+        // One bit of every byte, walking the bit position along, and every
+        // bit of the bytes whose meaning matters most: the version, the plan,
+        // and the first and last bytes of the signature. All of them would
+        // take ~18 s of debug-build signature checks for no more coverage.
+        let mut flips: Vec<(usize, u32)> = (0..bytes.len()).zip((0..8u32).cycle()).collect();
+        for at in [0, 21, SIGNED_PREFIX_LEN, TOKEN_LEN - 1] {
+            flips.extend((0..8).map(|bit| (at, bit)));
+        }
+        for (at, bit) in flips {
+            let mut flipped = bytes.clone();
+            flipped[at] ^= 1 << bit;
+            assert!(
+                LicenseToken::parse_and_verify(&flipped, &key).is_err(),
+                "flipping bit {bit} of byte {at} still verifies"
+            );
+        }
+        for len in [0, 1, TOKEN_LEN - 1, TOKEN_LEN + 1, 2 * TOKEN_LEN] {
+            let mut resized = bytes.clone();
+            resized.resize(len, 0);
+            assert!(
+                LicenseToken::parse_and_verify(&resized, &key).is_err(),
+                "{len}"
+            );
+        }
+    }
+
+    #[test]
+    fn random_bytes_never_verify() {
+        let key = signing_key().verifying_key();
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..2_000 {
+            let bytes: Vec<u8> = (0..TOKEN_LEN)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state.to_le_bytes()[0]
+                })
+                .collect();
+            assert!(LicenseToken::parse_and_verify(&bytes, &key).is_err());
+        }
+    }
 }

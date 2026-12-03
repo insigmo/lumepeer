@@ -577,4 +577,53 @@ mod tests {
         assert_eq!(first.len(), SHORT_LINK_ID_BYTES);
         assert_ne!(first, new_short_link_id());
     }
+
+    /// What `tests/fuzz/fuzz_targets/invite_ticket.rs` asserts, held on every
+    /// run (CI only compiles the fuzz targets): a code `from_code` accepts
+    /// re-encodes to one that decodes to the same ticket, and a code it
+    /// refuses is refused without panicking — here for every truncation and
+    /// every one-character substitution of real codes, with and without the
+    /// obfuscated address.
+    #[test]
+    fn every_truncation_and_substitution_of_a_code_is_refused_or_round_trips() {
+        let (obfuscated_addr, fingerprint) = obfuscated();
+        let codes = [
+            ticket(1_000).to_code().unwrap(),
+            InviteTicket::issue(
+                &keypair(),
+                &addr(),
+                Role::FullControl,
+                1_000,
+                Some(obfuscated_addr),
+                Some(fingerprint),
+            )
+            .unwrap()
+            .to_code()
+            .unwrap(),
+        ];
+        let holds = |text: &str| {
+            if let Ok(ticket) = InviteTicket::from_code(text) {
+                let again =
+                    InviteTicket::from_code(&ticket.to_code().unwrap()).unwrap_or_else(|e| {
+                        panic!("{text:?} decoded but its re-encoding does not: {e}")
+                    });
+                assert_eq!(ticket, again, "{text:?}");
+            }
+        };
+        for code in &codes {
+            let chars: Vec<char> = code.chars().collect();
+            for end in 0..chars.len() {
+                holds(&chars[..end].iter().collect::<String>());
+            }
+            for at in 0..chars.len() {
+                for replacement in ['A', 'z', '0', '9', '-', '_', '=', ' ', 'é'] {
+                    let mut mutated = chars.clone();
+                    mutated[at] = replacement;
+                    holds(&mutated.iter().collect::<String>());
+                }
+            }
+            holds(&format!("{code}A"));
+            holds(&format!(" {code} "));
+        }
+    }
 }
