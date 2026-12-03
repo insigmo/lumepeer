@@ -17,7 +17,26 @@ import { html, render, type TemplateResult } from 'lit-html';
 
 import type { Locale } from './i18n';
 import { t } from './i18n';
-import { SETTINGS_ICON } from './icons';
+import {
+  CHAT_DOT_ICON,
+  CHAT_ICON,
+  CHEVRON_DOWN_ICON,
+  CHEVRON_UP_ICON,
+  FOLDER_DOT_ICON,
+  FOLDER_ICON,
+  GRIP_ICON,
+  KEYBOARD_ICON,
+  MAXIMIZE_ICON,
+  MIC_ICON,
+  MIC_OFF_ICON,
+  MINIMIZE_ICON,
+  RECORD_ICON,
+  SETTINGS_ICON,
+  SOUND_ICON,
+  SOUND_OFF_ICON,
+  TERMINAL_ICON,
+  monitorNumberIcon,
+} from './icons';
 import { CLIPBOARD_NOTE_MS } from './session-status';
 import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
@@ -519,30 +538,26 @@ export interface ToolbarHooks {
 }
 
 const ICONS = {
-  handle: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h4M4 6h8M4 9h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
+  handle: GRIP_ICON,
   settings: SETTINGS_ICON,
-  monitor: (n: string) => html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="9" rx="1" stroke="currentColor" stroke-width="1.5" fill="none"/><text x="8" y="10" text-anchor="middle" font-size="7" fill="currentColor" stroke="none" font-family="system-ui">${n}</text></svg>`,
-  files: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.4l1.2 1.5h5.4A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/></svg>`,
-  filesPending: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.4l1.2 1.5h5.4A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><circle cx="13" cy="3" r="3" fill="#f2b441" stroke="none"/></svg>`,
-  // A prompt and a caret: the one drawing of a terminal nobody has to be told
-  // the meaning of.
-  terminal: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M5 6.5 7 8l-2 1.5M8.5 10h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,
-  chat: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 3v-3H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/></svg>`,
-  chatUnread: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 3v-3H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><circle cx="13" cy="3" r="3" fill="#f2b441" stroke="none"/></svg>`,
-  mic: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
-  micOff: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="7" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2M3 3l10 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
-  sound: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.5L8 3v10L4.5 10H2V6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
-  soundOff: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.5L8 3v10L4.5 10H2V6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/><path d="m10.5 6 4 4M14.5 6l-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>`,
-  record: html`<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="currentColor"/><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>`,
-  // A bolt. The corner brackets this used to wear were the full-screen icon
-  // with a gap in it, sitting one place away from the real full-screen
-  // button, so the control read as a broken duplicate of its neighbour
-  // rather than as the interrupt it is.
-  cad: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 3.5 9.5H8l-1.5 5 6-8H8l1.5-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/></svg>`,
-  fullscreen: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,
-  fullscreenExit: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,
-  collapse: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,
-  expand: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`,
+  monitor: monitorNumberIcon,
+  files: FOLDER_ICON,
+  filesPending: FOLDER_DOT_ICON,
+  terminal: TERMINAL_ICON,
+  chat: CHAT_ICON,
+  chatUnread: CHAT_DOT_ICON,
+  mic: MIC_ICON,
+  micOff: MIC_OFF_ICON,
+  sound: SOUND_ICON,
+  soundOff: SOUND_OFF_ICON,
+  record: RECORD_ICON,
+  // Keys: Ctrl+Alt+Del is a key press sent to the other machine. The bolt
+  // this used to wear said "power" or "fast", not "keys".
+  cad: KEYBOARD_ICON,
+  fullscreen: MAXIMIZE_ICON,
+  fullscreenExit: MINIMIZE_ICON,
+  collapse: CHEVRON_UP_ICON,
+  expand: CHEVRON_DOWN_ICON,
 };
 
 /**

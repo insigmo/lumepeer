@@ -46,7 +46,7 @@ export const en: Dictionary = {
   'invite.versionMismatch': 'The other device runs an incompatible version of Lumepeer.',
   'status.inputOn': 'input on',
   'status.inputOff': 'input off',
-  'status.revoke': 'Revoke',
+  'status.revoke': 'Disconnect',
   // The non-removable indicator while it is actually happening (ADR 0049,
   // §17-equivalent) — distinct from the grant above the same way the
   // recording indicator is distinct from the recording grant.

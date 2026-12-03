@@ -43,7 +43,7 @@ export const ja: Dictionary = {
   'invite.versionMismatch': '相手のデバイスは互換性のないバージョンの Lumepeer を実行しています。',
   'status.inputOn': '入力オン',
   'status.inputOff': '入力オフ',
-  'status.revoke': '取り消す',
+  'status.revoke': '切断',
   'status.secureDesktop.active': '管理者プロンプトまたはロック画面を表示中',
   'status.recording.start': 'セッションを録画',
   'status.recording.stop': '録画を停止',

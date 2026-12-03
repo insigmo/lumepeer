@@ -18,6 +18,7 @@ import type { Locale } from './i18n';
 import { t } from './i18n';
 import { askFirst } from './ask-first';
 import type { Role } from './consent-dialog';
+import { P, lucide } from './icons';
 
 /** What `unattended_status` reports. Note what is absent (§13). */
 export interface UnattendedStatus {
@@ -322,19 +323,8 @@ export function unattendedSettings(
   `;
 }
 
-/** The shield on the button that asks Windows for administrator rights. */
-const SHIELD_ICON = html`<svg
-  viewBox="0 0 16 16"
-  width="14"
-  height="14"
-  aria-hidden="true"
-  fill="none"
-  stroke="currentColor"
-  stroke-width="1.4"
-  stroke-linejoin="round"
->
-  <path d="M8 1.75 2.75 3.9v3.6c0 3.1 2.2 5.6 5.25 6.75 3.05-1.15 5.25-3.65 5.25-6.75V3.9Z" />
-</svg>`;
+/** The shield on the button that asks for administrator rights. */
+const SHIELD_ICON = lucide(P.shieldCheck, undefined, 14);
 
 /**
  * The panel where the Lumepeer service hosts this machine (ADR 0169 §5).

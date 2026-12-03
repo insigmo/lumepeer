@@ -176,18 +176,26 @@
         display: flex;
         color: var(--red);
       }
-      /* Ending a guest's session is the stop key: red, round-ended. */
+      /* Ending a guest's session is the stop key: red, round, a cross. A
+         word ("Disconnect", "Bağlantıyı kes") took the room the guest's name
+         needs in a 262 px bar; the name and tooltip carry the words. */
       .bar-revoke {
         flex: none;
-        padding: 2px 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
         background: transparent;
         color: var(--red);
         border: 1px solid var(--red);
         border-radius: var(--radius-key);
-        font: inherit;
-        font-size: 11px;
-        font-weight: 600;
         cursor: pointer;
+      }
+      .bar-revoke svg {
+        width: 14px;
+        height: 14px;
       }
       .bar-revoke:hover {
         background: var(--red-soft);
@@ -198,7 +206,7 @@
         align-items: center;
         justify-content: center;
         width: 24px;
-        height: 20px;
+        height: 24px;
         padding: 0;
         background: var(--amber-soft);
         color: var(--text);

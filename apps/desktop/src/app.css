@@ -936,10 +936,6 @@ button.peer-card-face:disabled {
   background: var(--surface-2);
 }
 
-.chat-unread-dot {
-  fill: var(--amber-dot);
-}
-
 .peer-dot {
   inline-size: 8px;
   block-size: 8px;
@@ -2130,13 +2126,16 @@ label.setting-row {
   color: var(--text);
 }
 
+/* The chosen segment is a key standing proud of its track. Its ring is the
+   strong border: in dark the plain one is the track's own colour, and the
+   choice could not be seen. */
 .segment input:checked + span {
-  background: var(--raised);
+  background: var(--control-bg);
   color: var(--text);
   font-weight: 600;
   box-shadow:
     var(--shadow-sm),
-    0 0 0 1px var(--border);
+    0 0 0 1px var(--border-strong);
 }
 
 .segment input:focus-visible + span {

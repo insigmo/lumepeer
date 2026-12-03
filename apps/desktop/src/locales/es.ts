@@ -44,7 +44,7 @@ export const es: Dictionary = {
   'invite.versionMismatch': 'El otro dispositivo ejecuta una versión incompatible de Lumepeer.',
   'status.inputOn': 'entrada activada',
   'status.inputOff': 'entrada desactivada',
-  'status.revoke': 'Revocar',
+  'status.revoke': 'Desconectar',
   'status.secureDesktop.active': 'Viendo el mensaje de administrador o la pantalla de bloqueo',
   'status.recording.start': 'Grabar sesión',
   'status.recording.stop': 'Detener grabación',

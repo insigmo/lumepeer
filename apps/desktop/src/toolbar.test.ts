@@ -405,7 +405,7 @@ describe('the floating session toolbar', () => {
     const button = (): HTMLButtonElement | null =>
       container.querySelector<HTMLButtonElement>('[data-testid="toolbar-chat"]');
     expect(button()?.getAttribute('aria-label')).toBe(t('en', 'toolbar.chat.unread'));
-    expect(button()?.querySelector('circle')?.getAttribute('fill')).toBe('#f2b441');
+    expect(button()?.querySelector('circle.icon-dot')).not.toBeNull();
 
     // Opened from the collapsed pill: still there, so it can be closed again.
     visible = true;
@@ -434,7 +434,7 @@ describe('the floating session toolbar', () => {
     pending = true;
     draw(stateWith(), fakeCommands(), hooks);
     expect(button()?.getAttribute('aria-label')).toBe(t('en', 'toolbar.files.pending'));
-    expect(button()?.querySelector('circle')?.getAttribute('fill')).toBe('#f2b441');
+    expect(button()?.querySelector('circle.icon-dot')).not.toBeNull();
 
     // Collapsed, an offer waiting is not folded away either; without one the
     // pill is the way out and nothing else.
