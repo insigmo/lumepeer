@@ -275,7 +275,7 @@ VIEW_STATE_JS = """(() => {
 # The guest's keyboard grab (ADR 0090/0107) sends Ctrl, Alt and Shift from
 # its OS hook and drops the webview's copies while it is live. Synthetic key
 # events never pass that hook, so with the grab live every chord would lose
-# its modifiers on the way: the keys test releases it, as Ctrl+Alt+Shift+K
+# its modifiers on the way: the keys test releases it, as Ctrl+Alt+K
 # does, and the hotkeys test, which presses real keys, turns it back on. The
 # setting lasts as long as the app.
 GRAB_JS = """(async () => {
@@ -415,7 +415,8 @@ VIEW_GEOMETRY_JS = """(async () => {
 })()"""
 
 # One of the view window's own layout gestures, made the way a person makes
-# it: a Ctrl+Alt+Shift chord (0 resets to fit, M steps fit -> 1:1 -> zoom),
+# it: a Ctrl+Alt chord, the default bindings of ADR 0174 (0 resets to fit,
+# M steps fit -> 1:1 -> zoom),
 # Ctrl+wheel notches over the picture (zoom in for a positive count), a
 # middle-button drag (pan), or the window's area changed to a share of it
 # and the page told, as a resize does (none restores it).
@@ -424,7 +425,7 @@ VIEW_GESTURE_JS = """((kind, a, b) => {
   const r = v.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   if (kind === 'chord') {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: a, code: b, ctrlKey: true, altKey: true,
-      shiftKey: true, bubbles: true, cancelable: true }));
+      bubbles: true, cancelable: true }));
   } else if (kind === 'zoom') {
     for (let i = 0; i < Math.abs(a); i++) {
       v.dispatchEvent(new WheelEvent('wheel', { deltaY: a > 0 ? -100 : 100, ctrlKey: true, clientX: cx,

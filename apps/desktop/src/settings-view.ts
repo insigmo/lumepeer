@@ -26,9 +26,10 @@ import { systemSettings, updateSettings } from './system-settings';
 import type { UnattendedStatus } from './unattended-settings';
 import { unattendedSettings } from './unattended-settings';
 import { P, lucide } from './icons';
+import { shortcutSettings } from './shortcut-settings';
 
-/** The four sections the panels are grouped into. */
-export type SettingsTab = 'system' | 'access' | 'recordings' | 'about';
+/** The sections the panels are grouped into. */
+export type SettingsTab = 'system' | 'access' | 'recordings' | 'shortcuts' | 'about';
 
 /**
  * The tabs, in order, with the label key each one carries.
@@ -44,11 +45,16 @@ export type SettingsTab = 'system' | 'access' | 'recordings' | 'about';
  * the unattended password are one subject read twice — which devices are
  * trusted, and what a trusted device must still prove — and splitting them
  * only decided which half an operator had to click past first.
+ *
+ * `shortcuts` is the remote-screen window's hotkeys, listed and changed here
+ * rather than in that window's toolbar, where eight rows of chords crowded a
+ * popover meant for a few switches (ADR 0174).
  */
 const TABS: readonly { readonly id: SettingsTab; readonly label: TranslationKey }[] = [
   { id: 'system', label: 'settings.tab.system' },
   { id: 'access', label: 'settings.tab.access' },
   { id: 'recordings', label: 'settings.tab.recordings' },
+  { id: 'shortcuts', label: 'settings.tab.shortcuts' },
   { id: 'about', label: 'settings.tab.about' },
 ];
 
@@ -57,6 +63,7 @@ const TAB_ICONS: Record<SettingsTab, TemplateResult> = {
   system: lucide(P.slidersHorizontal, undefined, 16),
   access: lucide(P.shieldCheck, undefined, 16),
   recordings: lucide(P.video, undefined, 16),
+  shortcuts: lucide(P.keyboard, undefined, 16),
   about: lucide(P.info, undefined, 16),
 };
 
@@ -189,6 +196,9 @@ function section(panels: SettingsPanels): TemplateResult {
         ${recordingsPanel(panels.recordings, locale, panels.recordingsCommands, panels.onRefresh)}
         ${auditPanel(locale, panels.auditCommands)}
       `;
+    case 'shortcuts':
+      // The keys the remote-screen window keeps for itself (ADR 0174).
+      return shortcutSettings(locale, notify);
     case 'about':
       // Which build this is, whether a newer one exists, and which plan it
       // runs on (ADR 0163).

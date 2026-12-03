@@ -2092,6 +2092,38 @@ label.setting-row {
   flex: none;
 }
 
+/* The Shortcuts tab (ADR 0174): each chord is a key that, pressed, waits for
+   the new one. The chord reads as a keycap legend, not as button text. */
+.shortcuts-lead {
+  margin: 0 0 4px;
+}
+
+.shortcuts-lead + .setting-row {
+  border-block-start: 0;
+  padding-block-start: 6px;
+}
+
+.setting-row > .shortcut-key {
+  min-width: 136px;
+}
+
+.shortcut-key kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.shortcut-key.is-capturing {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.shortcuts-reset {
+  justify-content: flex-end;
+}
+
 /* The theme picker: three options, one always chosen — real radio inputs, so
    the arrow keys and the screen reader get the behaviour for free, dressed as
    a segmented control. */
