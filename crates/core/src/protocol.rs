@@ -4031,4 +4031,90 @@ mod tests {
             Err(CoreError::Malformed)
         ));
     }
+
+    /// A small deterministic generator, so the properties below see the same
+    /// inputs on every run and a failure names the input that broke them.
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn bytes(&mut self, len: usize) -> Vec<u8> {
+            (0..len).map(|_| self.next().to_le_bytes()[0]).collect()
+        }
+    }
+
+    /// What `tests/fuzz/fuzz_targets/control_envelope.rs` asserts, held on
+    /// every run: CI only compiles the fuzz targets. Whatever `decode`
+    /// accepts re-encodes inside the frame limit and decodes back to itself;
+    /// whatever it refuses, it refuses without panicking.
+    fn holds_the_envelope_properties(bytes: &[u8]) {
+        if let Ok(envelope) = MessageEnvelope::decode(bytes) {
+            let encoded = envelope
+                .encode()
+                .unwrap_or_else(|e| panic!("{bytes:02x?} decoded but does not re-encode: {e:?}"));
+            assert!(encoded.len() <= MAX_CONTROL_FRAME_BYTES, "{bytes:02x?}");
+            assert_eq!(
+                MessageEnvelope::decode(&encoded).unwrap(),
+                envelope,
+                "{bytes:02x?} does not survive a round trip"
+            );
+        }
+    }
+
+    #[test]
+    fn every_truncation_and_byte_mutation_of_valid_envelopes_is_refused_or_round_trips() {
+        let mut with_body = envelope(MessageKind::ConsentRevoke);
+        with_body.body = b"a body".to_vec();
+        with_body.seq = u64::MAX;
+        let valid = [
+            envelope(MessageKind::ConsentGrant(Role::FullControl)),
+            envelope(MessageKind::ConsentRevoke),
+            envelope(MessageKind::UnattendedChallenge {
+                code_required: true,
+            }),
+            envelope(MessageKind::RecordAck(true)),
+            with_body,
+        ];
+        for message in valid {
+            let bytes = message.encode().unwrap();
+            assert_eq!(MessageEnvelope::decode(&bytes).unwrap(), message);
+            for end in 0..bytes.len() {
+                holds_the_envelope_properties(&bytes[..end]);
+            }
+            for at in 0..bytes.len() {
+                for value in [0x00, 0x01, 0x7f, 0x80, 0xff, bytes[at] ^ 0x01] {
+                    let mut mutated = bytes.clone();
+                    mutated[at] = value;
+                    holds_the_envelope_properties(&mutated);
+                }
+            }
+            let mut trailing = bytes.clone();
+            trailing.push(0);
+            assert!(
+                MessageEnvelope::decode(&trailing).is_err(),
+                "a trailing byte was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn random_frames_are_refused_or_round_trip() {
+        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..20_000 {
+            let len = usize::try_from(rng.next() % 96).unwrap();
+            holds_the_envelope_properties(&rng.bytes(len));
+        }
+        // One past the frame limit is refused before postcard sees it.
+        let oversized = vec![0u8; MAX_CONTROL_FRAME_BYTES + 1];
+        assert!(matches!(
+            MessageEnvelope::decode(&oversized),
+            Err(CoreError::FrameSize { .. })
+        ));
+    }
 }
