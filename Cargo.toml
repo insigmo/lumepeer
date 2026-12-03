@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.178"
+version = "0.0.179"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -32,12 +32,9 @@ lumepeer-net = { path = "crates/net" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
 lumepeer-runtime = { path = "crates/runtime" }
-lumepeer-host = { path = "crates/host" }
 lumepeer-service = { path = "crates/service" }
 lumepeer-terminal = { path = "crates/terminal" }
-lumepeer-terminal-worker = { path = "crates/terminal-worker" }
 lumepeer-guestkeys = { path = "crates/guestkeys" }
-lumepeer-decoder-worker = { path = "crates/decoder-worker" }
 
 # Design doc §5 — exact pins, updates go through a dedicated compatibility PR.
 iroh = "=1.3.0"
@@ -69,17 +66,17 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 axum = "0.8"
+# `macros` and `migrate` are the broker's alone (`migrate!`, `FromRow`); the
+# desktop's audit store uses plain queries, so its build compiles neither
+# sqlx-macros nor the migrator.
 sqlx = { version = "0.9", default-features = false, features = [
     "sqlite",
     "runtime-tokio",
-    "macros",
-    "migrate",
 ] }
 toml = "1.1"
 # Per-user autostart on Windows: the HKCU Run key (ADR 0042). Not named in
 # §5; already in the tree as a transitive build dependency of tauri-winres.
 winreg = "0.56.0"
-config = "0.15.27"
 # Deviations from §5 are recorded in docs/adr/0002-dependency-version-deviations.md
 # Not named in §5; see docs/adr/0004-phase-1-transport-dependencies.md.
 rand = "0.10"           # CSPRNG for session ids and invite ids (§7, §9.1)

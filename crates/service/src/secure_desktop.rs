@@ -115,10 +115,7 @@ fn fit_within_capacity(width: i32, height: i32) -> (i32, i32) {
 /// request worth constructing by hand from the individual `WINSTA_*` bits.
 const WINSTA_ALL_ACCESS: u32 = 0x37F;
 
-/// A null-terminated UTF-16 copy of `text`.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use lumepeer_service::wide;
 
 /// Captures one frame of `Winsta0\Winlogon`.
 ///

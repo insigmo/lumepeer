@@ -1036,6 +1036,30 @@ impl ViewSlot {
     }
 }
 
+/// What one poll serializes: the slot's status and, unless the caller already
+/// has it, a borrow of its picture.
+///
+/// A borrow rather than an owned [`ViewSlot`] so the picture is copied once,
+/// straight into the response, instead of first into a cloned slot and then
+/// again into the response — at 1080p that clone was a second ~8 MB
+/// allocation and copy on every poll that carried a picture.
+#[derive(Debug, Clone, Copy)]
+pub struct PolledSlot<'a> {
+    /// Current pipeline health.
+    pub status: ViewStatus,
+    /// The picture to send, or `None` when there is none or the caller has it.
+    pub frame: Option<&'a DecodedFrame>,
+}
+
+impl<'a> From<&'a ViewSlot> for PolledSlot<'a> {
+    fn from(slot: &'a ViewSlot) -> Self {
+        Self {
+            status: slot.status,
+            frame: slot.frame.as_ref(),
+        }
+    }
+}
+
 /// Builds the slot `view_next_frame` should actually serialize for one poll.
 ///
 /// `since_us` is the timestamp of the picture the caller already has, or 0
@@ -1048,18 +1072,18 @@ impl ViewSlot {
 /// slower, cadence) would otherwise pay a multi-megabyte re-serialization
 /// for nothing on most polls.
 #[must_use]
-pub fn slot_for_poll(current: &ViewSlot, since_us: u64) -> ViewSlot {
+pub fn slot_for_poll(current: &ViewSlot, since_us: u64) -> PolledSlot<'_> {
     let unchanged = since_us != 0
         && current
             .frame
             .as_ref()
             .is_some_and(|f| f.timestamp_us == since_us);
-    ViewSlot {
+    PolledSlot {
         status: current.status,
         frame: if unchanged {
             None
         } else {
-            current.frame.clone()
+            current.frame.as_ref()
         },
     }
 }
@@ -1090,8 +1114,14 @@ pub const VIEW_FLAG_AUDIO: u8 = 0b0000_1000;
 /// window was told once and might now be wrong about. `audio` rides along
 /// so the window learns the host's sound arrived without asking (ADR 0171).
 #[must_use]
-pub fn encode_view_response(slot: &ViewSlot, input: bool, recording: bool, audio: bool) -> Vec<u8> {
-    let frame = slot.frame.as_ref();
+pub fn encode_view_response<'a>(
+    slot: impl Into<PolledSlot<'a>>,
+    input: bool,
+    recording: bool,
+    audio: bool,
+) -> Vec<u8> {
+    let slot = slot.into();
+    let frame = slot.frame;
     let pixels = frame.map_or(&[][..], |f| f.data.as_slice());
     let mut out = Vec::with_capacity(VIEW_RESPONSE_HEADER_BYTES + pixels.len());
     out.push(slot.status.code());
@@ -4535,8 +4565,8 @@ mod tests {
     #[test]
     fn polling_with_a_stale_or_missing_timestamp_still_carries_the_picture() {
         let current = slot_with_frame(7);
-        assert_eq!(slot_for_poll(&current, 6).frame, current.frame);
-        assert_eq!(slot_for_poll(&current, 0).frame, current.frame);
+        assert_eq!(slot_for_poll(&current, 6).frame, current.frame.as_ref());
+        assert_eq!(slot_for_poll(&current, 0).frame, current.frame.as_ref());
     }
 
     #[test]
@@ -4958,7 +4988,7 @@ mod tests {
         current.status = ViewStatus::Reconnecting;
         let polled = slot_for_poll(&current, 7);
         assert_eq!(polled.status, ViewStatus::Reconnecting);
-        let bytes = encode_view_response(&polled, true, true, false);
+        let bytes = encode_view_response(polled, true, true, false);
         assert_eq!(bytes[0], ViewStatus::Reconnecting.code());
         assert_eq!(bytes[1], VIEW_FLAG_INPUT | VIEW_FLAG_RECORDING);
         assert_eq!(

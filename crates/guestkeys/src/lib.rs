@@ -123,6 +123,62 @@ impl Held {
     }
 }
 
+impl Held {
+    /// Whether `self` and `other` hold the same modifiers; `==` that can run
+    /// in a `const fn`.
+    #[must_use]
+    pub const fn same(self, other: Self) -> bool {
+        self.shift == other.shift
+            && self.ctrl == other.ctrl
+            && self.alt == other.alt
+            && self.meta == other.meta
+    }
+}
+
+/// One of the view window's own chords: a key, and exactly the modifiers held
+/// with it (ADR 0174).
+///
+/// The operator picks these in the settings, so the grab cannot know them in
+/// advance; the view window hands them over with [`set_local_chords`] whenever
+/// it opens or they change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalChord {
+    /// Windows virtual-key code of the key.
+    pub virtual_key: u16,
+    /// The modifiers held with it, no more and no fewer.
+    pub held: Held,
+}
+
+/// The chords a grab leaves to the view window, as it last listed them.
+///
+/// One list for the process rather than one per window: every view window
+/// reads the same settings, so they all hand over the same chords.
+static LOCAL_CHORDS: std::sync::Mutex<Vec<LocalChord>> = std::sync::Mutex::new(Vec::new());
+
+/// Replaces the chords a grab leaves to the view window (ADR 0174).
+pub fn set_local_chords(chords: Vec<LocalChord>) {
+    match LOCAL_CHORDS.lock() {
+        Ok(mut slot) => *slot = chords,
+        Err(poisoned) => *poisoned.into_inner() = chords,
+    }
+}
+
+/// Runs `with` over the chords a grab leaves to the view window.
+#[allow(
+    dead_code,
+    reason = "read by the Windows hook; no other platform has a grab to ask"
+)]
+///
+/// A poisoned lock still holds the last list that was written whole, so it is
+/// read rather than treated as empty: an empty list would send the chord that
+/// releases the grab to the remote machine.
+pub(crate) fn with_local_chords<R>(with: impl FnOnce(&[LocalChord]) -> R) -> R {
+    match LOCAL_CHORDS.lock() {
+        Ok(slot) => with(&slot),
+        Err(poisoned) => with(&poisoned.into_inner()),
+    }
+}
+
 /// evdev code of the left `Shift`.
 const EVDEV_LEFT_SHIFT: u32 = 42;
 /// evdev code of the right `Shift`.
@@ -349,7 +405,7 @@ pub enum Route {
     There,
     /// Sent to the remote machine *and* let through here: `Ctrl`, `Alt` and
     /// `Shift` themselves. This machine has to go on seeing them, or the view
-    /// window could not recognise its own `Ctrl+Alt+Shift` chords, and a
+    /// window could not recognise its own chords, and a
     /// `Ctrl` that one side believes held and the other does not is how keys
     /// get stuck. The view window must therefore not forward them a second
     /// time; see [`shared_with_this_machine`].
@@ -386,8 +442,9 @@ pub enum Route {
 ///
 /// Also left here:
 ///
-/// - **The view window's own chords**, everything under exactly
-///   `Ctrl+Alt+Shift`: they include the one that releases this grab.
+/// - **The view window's own chords**, exactly as it listed them in `local`
+///   ([`set_local_chords`], ADR 0174): they include the one that releases
+///   this grab.
 /// - **`Ctrl+Alt+Del`.** The Secure Attention Sequence is not hookable by
 ///   design, which is what makes it secure; this machine acts on it whatever a
 ///   hook answers, and the view window sends the host its own as a request
@@ -400,7 +457,13 @@ pub enum Route {
 /// whatever was let go of in between, so a press and its release always
 /// travel the same way.
 #[must_use]
-pub const fn route(virtual_key: u16, pressed: bool, sent: bool, held: Held) -> Route {
+pub const fn route(
+    virtual_key: u16,
+    pressed: bool,
+    sent: bool,
+    held: Held,
+    local: &[LocalChord],
+) -> Route {
     if matches!(
         virtual_key,
         vk::LSHIFT | vk::RSHIFT | vk::LCONTROL | vk::RCONTROL | vk::LMENU | vk::RMENU
@@ -419,8 +482,12 @@ pub const fn route(virtual_key: u16, pressed: bool, sent: bool, held: Held) -> R
     if matches!(virtual_key, vk::LWIN | vk::RWIN) {
         return Route::There;
     }
-    if held.ctrl && held.alt && held.shift && !held.meta {
-        return Route::Here;
+    let mut at = 0;
+    while at < local.len() {
+        if local[at].virtual_key == virtual_key && local[at].held.same(held) {
+            return Route::Here;
+        }
+        at += 1;
     }
     if held.ctrl && held.alt && matches!(virtual_key, vk::DELETE | vk::DECIMAL) {
         return Route::Here;
@@ -733,6 +800,12 @@ mod tests {
     /// `VK_F4`, named once for the `Alt+F4` cases.
     const F4: u16 = vk::F1 + 3;
 
+    /// [`super::route`] with no chords of the view window's listed, which is
+    /// what every case here but the one about those chords is about.
+    const fn route(virtual_key: u16, pressed: bool, sent: bool, held: Held) -> Route {
+        super::route(virtual_key, pressed, sent, held, &[])
+    }
+
     /// Where a fresh press goes: nothing about it sent yet.
     const fn press(virtual_key: u16, held: Held) -> Route {
         route(virtual_key, true, false, held)
@@ -777,7 +850,7 @@ mod tests {
 
     /// `Ctrl`, `Alt` and `Shift` go to the remote machine and stay visible
     /// here, pressed or released, whatever else is held — including the
-    /// half of `Ctrl+Alt+Shift` the window's own chords start with.
+    /// half of a chord the window keeps for itself.
     #[test]
     fn ctrl_alt_and_shift_are_sent_and_still_seen_here() {
         let everything = Held {
@@ -850,36 +923,80 @@ mod tests {
         }
     }
 
-    /// The view window's own chords all start `Ctrl+Alt+Shift`, and a grab
-    /// must not take any of them: they are how the operator releases it
-    /// without a mouse.
+    /// A grab must not take any of the view window's own chords, whatever
+    /// the operator set them to: they include the one that releases it
+    /// without a mouse (ADR 0174).
     #[test]
     fn a_grab_never_takes_the_view_windows_own_chords() {
-        let prefix = Held {
-            shift: true,
-            ctrl: true,
-            alt: true,
-            meta: false,
-        };
-        // KeyF, KeyM, Digit0, KeyC, KeyD, KeyT, KeyK.
-        for key in [0x46, 0x4D, 0x30, 0x43, 0x44, 0x54, 0x4B] {
+        let ctrl_alt = Held { alt: true, ..CTRL };
+        // The defaults: Enter, M, 0, C, End, H, K, S under `Ctrl+Alt`.
+        let defaults: Vec<LocalChord> = [0x0D, 0x4D, 0x30, 0x43, 0x23, 0x48, 0x4B, 0x53]
+            .into_iter()
+            .map(|virtual_key| LocalChord {
+                virtual_key,
+                held: ctrl_alt,
+            })
+            .collect();
+        for chord in &defaults {
             assert_eq!(
-                press(key, prefix),
+                super::route(chord.virtual_key, true, false, ctrl_alt, &defaults),
                 Route::Here,
-                "the grab took one of the window's own chords: {key:#04x}"
+                "the grab took one of the window's own chords: {:#04x}",
+                chord.virtual_key
             );
         }
-        // With `Win` held too it is not the window's chord, and it goes over.
+        // Exact match only: one more modifier and it is the host's chord.
+        let with_shift = Held {
+            shift: true,
+            ..ctrl_alt
+        };
         assert_eq!(
-            press(
-                0x4B,
-                Held {
-                    meta: true,
-                    ..prefix
-                }
-            ),
+            super::route(0x4B, true, false, with_shift, &defaults),
             Route::There
         );
+        // A key the window did not list goes over, `Ctrl+Alt` or not.
+        assert_eq!(
+            super::route(vk::LETTER_T, true, false, ctrl_alt, &defaults),
+            Route::There
+        );
+        // A rebound chord is left here, and its old keys go over.
+        let rebound = [LocalChord {
+            virtual_key: vk::LETTER_J,
+            held: Held {
+                shift: true,
+                ..CTRL
+            },
+        }];
+        assert_eq!(
+            super::route(
+                vk::LETTER_J,
+                true,
+                false,
+                Held {
+                    shift: true,
+                    ..CTRL
+                },
+                &rebound
+            ),
+            Route::Here
+        );
+        assert_eq!(
+            super::route(0x4B, true, false, ctrl_alt, &rebound),
+            Route::There
+        );
+    }
+
+    /// The list a view window hands over is the one a grab reads.
+    #[test]
+    fn the_listed_chords_are_the_ones_read() {
+        let chord = LocalChord {
+            virtual_key: vk::LETTER_K,
+            held: Held { alt: true, ..CTRL },
+        };
+        set_local_chords(vec![chord]);
+        assert_eq!(with_local_chords(<[LocalChord]>::to_vec), vec![chord]);
+        set_local_chords(Vec::new());
+        assert!(with_local_chords(<[LocalChord]>::is_empty));
     }
 
     /// What this machine acts on whatever a hook answers is not sent: the

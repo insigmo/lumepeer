@@ -11,7 +11,7 @@
 // that a guest wrote something (ADR 0120), which are not settings and must
 // not be one click out of sight.
 
-import { html, type TemplateResult } from 'lit-html';
+import { html, svg, type TemplateResult } from 'lit-html';
 
 import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
@@ -24,6 +24,7 @@ import { askFirst } from './ask-first';
 import { fileTransferPanel, tauriFileCommands } from './file-transfers';
 import { freeLimitNote, type FreeLimitWarning } from './free-plan';
 import { peerDisplayName, peerName } from './peer-name';
+import { DOT, P, lucide } from './icons';
 
 export type SessionState = 'pending' | 'active';
 
@@ -628,11 +629,7 @@ function peerThumbnail(host: string, locale: Locale): TemplateResult {
     <span class="peer-thumb" data-testid="peer-thumb">
       ${image === null
         ? html`
-            <svg width="34" height="34" viewBox="0 0 24 24" aria-hidden="true" class="peer-thumb-glyph">
-              <rect x="2.5" y="4" width="19" height="13" rx="1.6" stroke="currentColor" stroke-width="1.4" fill="none" />
-              <line x1="8" y1="20" x2="16" y2="20" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-              <line x1="12" y1="17" x2="12" y2="20" stroke="currentColor" stroke-width="1.4" />
-            </svg>
+            ${lucide(P.monitor, 'peer-thumb-glyph', 32)}
           `
         : html`<img class="peer-thumb-image" src=${image} alt=${t(locale, 'connections.preview')} />`}
     </span>
@@ -685,11 +682,7 @@ function peerMenu(label: string, locale: Locale, items: (TemplateResult | '')[])
         aria-label=${`${t(locale, 'connections.actions')}: ${label}`}
         title=${t(locale, 'connections.actions')}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="3.2" r="1.5" fill="currentColor" />
-          <circle cx="8" cy="8" r="1.5" fill="currentColor" />
-          <circle cx="8" cy="12.8" r="1.5" fill="currentColor" />
-        </svg>
+        ${lucide(P.ellipsisVertical, undefined, 16)}
       </summary>
       <div class="peer-menu-list" role="menu">${items}</div>
     </details>
@@ -765,35 +758,12 @@ export function sessionStatus(
   return html`
     <div class="connections-header">
       <h2>${t(locale, 'connections.header')}</h2>
-      <button type="button" class="refresh-btn" aria-label=${t(locale, 'connections.refresh')} @click=${onRefresh}>
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M13.5 8a5.5 5.5 0 1 1-1.6-3.89"
-            stroke="currentColor"
-            stroke-width="1.4"
-            fill="none"
-            stroke-linecap="round"
-          />
-          <path
-            d="M13.5 2.5v3.5h-3.5"
-            stroke="currentColor"
-            stroke-width="1.4"
-            fill="none"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
     </div>
     ${empty
       ? html`
           <div class="empty-state" aria-live="polite">
             <div class="empty-icon-circle" aria-hidden="true">
-              <svg width="26" height="26" viewBox="0 0 24 24">
-                <rect x="3" y="4" width="18" height="12" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none" />
-                <line x1="8" y1="20" x2="16" y2="20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                <line x1="12" y1="16" x2="12" y2="20" stroke="currentColor" stroke-width="1.5" />
-              </svg>
+              ${lucide(P.monitor, undefined, 24)}
             </div>
             <p class="empty-title">${t(locale, 'connections.emptyTitle')}</p>
             <p class="empty-subtext">${t(locale, 'connections.emptySubtext')}</p>
@@ -848,16 +818,7 @@ export function sessionStatus(
                           title=${t(locale, 'toolbar.chat.unread')}
                           @click=${() => onOpenChat(peer)}
                         >
-                          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-                            <path
-                              d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 3v-3H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="1.5"
-                              stroke-linejoin="round"
-                            />
-                            <circle class="chat-unread-dot" cx="13" cy="3" r="3" />
-                          </svg>
+                          ${lucide(svg`${P.messageSquare}${DOT}`, undefined, 16)}
                         </button>`
                       : ''}
                     ${peerMenu(name, locale, [

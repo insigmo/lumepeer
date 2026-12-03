@@ -8,7 +8,7 @@
 // Pure render function plus module state (`open`, `onChange`), the same
 // shape as `invite-view.ts` and `unattended-settings.ts`.
 
-import { html, nothing, svg, type TemplateResult } from 'lit-html';
+import { html, nothing, type TemplateResult } from 'lit-html';
 
 import type { AddressBookEntry } from './address-book';
 import { addressBook } from './address-book';
@@ -25,9 +25,11 @@ import type { SystemCommands } from './system-settings';
 import { systemSettings, updateSettings } from './system-settings';
 import type { UnattendedStatus } from './unattended-settings';
 import { unattendedSettings } from './unattended-settings';
+import { P, lucide } from './icons';
+import { shortcutSettings } from './shortcut-settings';
 
-/** The four sections the panels are grouped into. */
-export type SettingsTab = 'system' | 'access' | 'recordings' | 'about';
+/** The sections the panels are grouped into. */
+export type SettingsTab = 'system' | 'access' | 'recordings' | 'shortcuts' | 'about';
 
 /**
  * The tabs, in order, with the label key each one carries.
@@ -43,35 +45,27 @@ export type SettingsTab = 'system' | 'access' | 'recordings' | 'about';
  * the unattended password are one subject read twice — which devices are
  * trusted, and what a trusted device must still prove — and splitting them
  * only decided which half an operator had to click past first.
+ *
+ * `shortcuts` is the remote-screen window's hotkeys, listed and changed here
+ * rather than in that window's toolbar, where eight rows of chords crowded a
+ * popover meant for a few switches (ADR 0174).
  */
 const TABS: readonly { readonly id: SettingsTab; readonly label: TranslationKey }[] = [
   { id: 'system', label: 'settings.tab.system' },
   { id: 'access', label: 'settings.tab.access' },
   { id: 'recordings', label: 'settings.tab.recordings' },
+  { id: 'shortcuts', label: 'settings.tab.shortcuts' },
   { id: 'about', label: 'settings.tab.about' },
 ];
 
 /** One drawn glyph per section, in the stroke the rest of the chrome uses. */
 const TAB_ICONS: Record<SettingsTab, TemplateResult> = {
-  system: tabIcon(svg`<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" />`),
-  access: tabIcon(svg`<path d="M8 1.75 2.75 3.9v3.6c0 3.1 2.2 5.6 5.25 6.75 3.05-1.15 5.25-3.65 5.25-6.75V3.9Z" /><path d="m5.9 8 1.5 1.5L10.3 6.6" />`),
-  recordings: tabIcon(svg`<rect x="1.75" y="3.5" width="9" height="9" rx="2" /><path d="m10.75 7 3.5-2v6l-3.5-2" />`),
-  about: tabIcon(svg`<circle cx="8" cy="8" r="6.25" /><path d="M8 7.25v4M8 4.9v.1" />`),
+  system: lucide(P.slidersHorizontal, undefined, 16),
+  access: lucide(P.shieldCheck, undefined, 16),
+  recordings: lucide(P.video, undefined, 16),
+  shortcuts: lucide(P.keyboard, undefined, 16),
+  about: lucide(P.info, undefined, 16),
 };
-
-function tabIcon(body: ReturnType<typeof svg>): TemplateResult {
-  return html`<svg
-    viewBox="0 0 16 16"
-    width="16"
-    height="16"
-    aria-hidden="true"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.4"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >${body}</svg>`;
-}
 
 let open = false;
 /** Which section is showing. Reset on close, so opening starts predictably. */
@@ -90,10 +84,6 @@ export function onSettingsStateChange(callback: () => void): void {
 
 function notify(): void {
   onChange?.();
-}
-
-export function isSettingsOpen(): boolean {
-  return open;
 }
 
 /**
@@ -131,11 +121,6 @@ export function selectTab(next: SettingsTab): void {
   }
   tab = next;
   notify();
-}
-
-/** Which section is showing; exported for the tests. */
-export function activeTab(): SettingsTab {
-  return tab;
 }
 
 /**
@@ -211,6 +196,9 @@ function section(panels: SettingsPanels): TemplateResult {
         ${recordingsPanel(panels.recordings, locale, panels.recordingsCommands, panels.onRefresh)}
         ${auditPanel(locale, panels.auditCommands)}
       `;
+    case 'shortcuts':
+      // The keys the remote-screen window keeps for itself (ADR 0174).
+      return shortcutSettings(locale, notify);
     case 'about':
       // Which build this is, whether a newer one exists, and which plan it
       // runs on (ADR 0163).
@@ -256,9 +244,7 @@ export function settingsView(panels: SettingsPanels): TemplateResult | typeof no
             aria-label=${t(locale, 'settings.close')}
             @click=${() => closeSettings()}
           >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
+            ${lucide(P.x, undefined, 16)}
           </button>
         </div>
         <div

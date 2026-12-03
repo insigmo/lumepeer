@@ -37,7 +37,7 @@ import {
   type ViewChunk,
   type WireCodec,
 } from './view-decoder';
-import { installHotkeys } from './view-hotkeys';
+import { installHotkeys, loadBindings, localChords, onBindingsChange } from './view-hotkeys';
 import { DecodeMeter, statsOverlay, statsRows, type MediaStats } from './view-stats';
 import {
   clampPan,
@@ -196,7 +196,7 @@ let fullscreen = false;
 // Whether this machine's own system chords (`Win+D`, `Alt+Tab`, `Ctrl+Esc`,
 // `Alt+F4`, `PrintScreen`) are going to the host rather than to this desktop
 // (ADR 0090). The Rust side owns the truth — it is what holds the hook — and
-// this mirrors it only so `Ctrl+Alt+Shift+K` knows which way to flip. It
+// this mirrors it only so its hotkey knows which way to flip. It
 // starts at the Rust side's own default, and the first flip reads back what
 // actually happened, so a mirror that ever drifts corrects itself.
 let keyboardGrab = true;
@@ -693,7 +693,7 @@ async function refreshStats(): Promise<void> {
   );
 }
 
-/** Shows or hides the statistics overlay (Ctrl+Alt+Shift+S). */
+/** Shows or hides the statistics overlay (its hotkey, `Ctrl+Alt+S` by default). */
 function toggleStats(): void {
   if (!statsElement) {
     return;
@@ -1113,6 +1113,26 @@ async function main(): Promise<void> {
   setInterval(() => {
     void pollFreePlan();
   }, FREE_PLAN_POLL_MS);
+  // The operator's chords, as set in the main window's settings (ADR 0174).
+  // The keyboard grab is told them too: it sends every other chord to the
+  // host, and one it took would never reach this window — including the
+  // chord that gives the system keys back.
+  let bindings = loadBindings();
+  const tellGrabTheChords = (): void => {
+    void invoker()
+      .then((invoke) =>
+        invoke('view_keyboard_grab', { args: { peer, local_chords: localChords(bindings) } }),
+      )
+      .catch(() => {
+        // The session ended, or this window is no longer the one it claims
+        // to be. Either way the grab is not this window's to change.
+      });
+  };
+  tellGrabTheChords();
+  onBindingsChange((next) => {
+    bindings = next;
+    tellGrabTheChords();
+  });
   // Installed before the input forwarder attaches, and in the capture phase,
   // so a matched chord is marked before it can be sent to the host (§11).
   installHotkeys(document, {
@@ -1155,7 +1175,7 @@ async function main(): Promise<void> {
         // to be. Either way the grab is not this window's to change.
       });
     },
-  });
+  }, () => bindings);
   // The grab takes every chord (ADR 0107), so while one of this window's own
   // fields — the chat box, the terminal — has the focus it has to step aside,
   // or `Ctrl+V` into the chat box would paste on the host instead. Read once

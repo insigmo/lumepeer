@@ -286,7 +286,7 @@ export function licenseSettings(
               spellcheck="false"
               placeholder=${t(locale, 'license.key.placeholder')}
             />
-            <button type="submit" class="btn btn-primary" data-testid="license-activate" ?disabled=${state.busy}>
+            <button type="submit" class="btn" data-testid="license-activate" ?disabled=${state.busy}>
               ${t(locale, state.busy ? 'license.activating' : 'license.activate')}
             </button>
           </form>`

@@ -243,12 +243,8 @@ fn claim(event: &KBDLLHOOKSTRUCT) -> bool {
         return false;
     };
     let sent = grabbing.held.contains(&scancode);
-    let route = route(
-        virtual_key,
-        pressed,
-        sent,
-        Held::of_positions(&grabbing.held),
-    );
+    let held = Held::of_positions(&grabbing.held);
+    let route = crate::with_local_chords(|local| route(virtual_key, pressed, sent, held, local));
     if route == Route::Here {
         return false;
     }
