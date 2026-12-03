@@ -13,7 +13,8 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-use crate::db::{self, EntitlementChange};
+use crate::db::{self, EntitlementChange, WebhookOutcome};
+use lumepeer_core::license::Plan;
 
 /// Accepted clock skew for webhook timestamps (§12.2).
 pub const WEBHOOK_TIMESTAMP_WINDOW_SECS: u64 = 5 * 60;
@@ -98,6 +99,12 @@ async fn payment(
             else {
                 return refuse(StatusCode::BAD_REQUEST, "incomplete_event");
             };
+            // A byte the broker does not know would be stored and read back
+            // as the trial (`Plan::from_wire_or_trial`): a paid customer would
+            // get a plan nobody sold them, and nothing would say so.
+            if Plan::from_wire_or_trial(plan).to_wire() != plan {
+                return refuse(StatusCode::BAD_REQUEST, "unknown_plan");
+            }
             EntitlementChange::Grant {
                 license_id,
                 plan,
@@ -121,8 +128,13 @@ async fn payment(
     .await
     {
         // The event id was already recorded: replay, entitlement untouched.
-        Ok(false) => refuse(StatusCode::CONFLICT, "replay"),
-        Ok(true) => (StatusCode::OK, Json(WebhookResponse { status: "applied" })),
+        Ok(WebhookOutcome::Replay) => refuse(StatusCode::CONFLICT, "replay"),
+        Ok(WebhookOutcome::LicenseOfAnotherAccount) => {
+            refuse(StatusCode::CONFLICT, "license_of_another_account")
+        }
+        Ok(WebhookOutcome::Applied) => {
+            (StatusCode::OK, Json(WebhookResponse { status: "applied" }))
+        }
         Err(error) => {
             tracing::error!(%error, "webhook transaction failed");
             (
