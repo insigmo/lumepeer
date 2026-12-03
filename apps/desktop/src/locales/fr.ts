@@ -46,7 +46,7 @@ export const fr: Dictionary = {
   'invite.versionMismatch': "L'autre appareil utilise une version incompatible de Lumepeer.",
   'status.inputOn': 'saisie activée',
   'status.inputOff': 'saisie désactivée',
-  'status.revoke': 'Révoquer',
+  'status.revoke': 'Déconnecter',
   'status.secureDesktop.active': "Affichage de l'invite administrateur ou de l'écran de verrouillage",
   'status.recording.start': 'Enregistrer la session',
   'status.recording.stop': "Arrêter l'enregistrement",

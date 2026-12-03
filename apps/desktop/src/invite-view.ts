@@ -12,6 +12,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
 import type { ConnectSurface } from './session-status';
+import { P, lucide } from './icons';
 
 const COPIED_FEEDBACK_MS = 1500;
 const CONNECTING_DOT_INTERVAL_MS = 400;
@@ -660,10 +661,7 @@ export function inviteCodePanel(locale: Locale): TemplateResult {
     <p class="field-label">${t(locale, 'sidebar.inviteLabel')}</p>
     <p class="code-box" title=${lastCode}>${lastCode}</p>
     <button type="button" class="copy-btn" @click=${() => void copyCode()}>
-      <svg width="13" height="13" viewBox="0 0 20 20" aria-hidden="true">
-        <rect x="3" y="3" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.4" fill="none" />
-        <rect x="6.5" y="6.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.4" fill="#fff" />
-      </svg>
+      ${lucide(P.copy, undefined, 14)}
       ${copied ? t(locale, 'sidebar.copied') : t(locale, 'sidebar.copyCode')}
     </button>
   `;

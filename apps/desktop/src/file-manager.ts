@@ -20,6 +20,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { baseName, TransferQueue, type Job, type QueueItem } from './file-queue';
 import { formatSize, type FileCommands, type FileTransfers, type TransferRow } from './file-transfers';
 import { t, type Locale, type TranslationKey } from './i18n';
+import { P, lucide } from './icons';
 
 /** One entry of either pane, exactly as `DirEntryDto` carries it. */
 export interface FileEntry {
@@ -1330,22 +1331,24 @@ export class FileManager {
 // ---------------------------------------------------------------------------
 
 const ICON = {
-  folder: html`<svg class="fm-glyph is-folder" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h3.1l1.4 1.6H13a1.25 1.25 0 0 1 1.25 1.25v6.4A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25Z" fill="currentColor"/></svg>`,
-  file: html`<svg class="fm-glyph is-file" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.75h5.2L12.75 5.3v8.2c0 .4-.3.75-.75.75H4a.75.75 0 0 1-.75-.75V2.5c0-.4.35-.75.75-.75Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 1.9v3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
-  up: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  back: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7.5 3.5 3 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  refresh: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13.5 2.5V6H10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  newFolder: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h3.1l1.4 1.6H13a1.25 1.25 0 0 1 1.25 1.25v6.4A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 7v4.2M5.9 9.1h4.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
-  rename: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5 13.5 5.5 6 13H3v-3Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
-  trash: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 8.5c.05.6.5 1 1.1 1h4.4c.6 0 1.05-.4 1.1-1l.7-8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  toRemote: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h10M9 4.5 12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  toLocal: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8h-10M7 4.5 3.5 8 7 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  computer: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
-  remote: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M6.2 5.2c1-.9 2.6-.9 3.6 0M7.1 6.6c.5-.4 1.3-.4 1.8 0" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="8" cy="8.2" r=".7" fill="currentColor"/></svg>`,
-  lock: html`<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`,
-  close: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-  arrowUp: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M4 7.5 8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  arrowDown: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v9.5M4 8.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  folder: lucide(P.folder, 'fm-glyph is-folder'),
+  file: lucide(P.file, 'fm-glyph is-file'),
+  up: lucide(P.arrowUp),
+  back: lucide(P.arrowLeft),
+  refresh: lucide(P.refreshCw),
+  newFolder: lucide(P.folderPlus),
+  rename: lucide(P.pencil),
+  trash: lucide(P.trash2),
+  toRemote: lucide(P.arrowRight),
+  toLocal: lucide(P.arrowLeft),
+  computer: lucide(P.monitor),
+  // The far side is reached over the network: a globe, beside this
+  // machine's plain monitor.
+  remote: lucide(P.globe),
+  lock: lucide(P.lock),
+  close: lucide(P.x),
+  arrowUp: lucide(P.arrowUp),
+  arrowDown: lucide(P.arrowDown),
 };
 
 /** Everything the window draws, from the controller's state. */
@@ -1403,9 +1406,7 @@ function renderPane(fm: FileManager, side: Side, locale: Locale): TemplateResult
         ${t(locale, label)}
         <span class="fm-sort-mark" aria-hidden="true"
           >${pane.sort === key
-            ? html`<svg viewBox="0 0 10 10" width="9" height="9" class=${pane.ascending ? '' : 'is-descending'}>
-                <path d="M2 6.5 5 3.5 8 6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>`
+            ? html`${lucide(P.chevronUp, pane.ascending ? undefined : 'is-descending', 10)}`
             : ''}</span
         >
       </button>
