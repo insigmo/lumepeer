@@ -322,13 +322,21 @@ jobs:
       # every update "Lumepeer" stayed switched on in System Settings while
       # macOS refused the new binary and asked again (ADR 0128). Every release
       # is signed by the same self-signed certificate from the repository
-      # secrets instead; see ci/import-macos-signing-cert.sh.
+      # secrets instead; see ci/import-macos-signing-cert.sh. Once the owner
+      # holds an Apple Developer ID (docs/release-readiness/OWNER-TODO.md) its
+      # secrets take over, and with an App Store Connect key the bundle is
+      # notarized too (ADR 0176).
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS'
         shell: bash
         env:
           P12: ${{ secrets.MACOS_SIGNING_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: bash ci/import-macos-signing-cert.sh
       # The legal texts (ADR 0175). `tauri build` renders them again in its
       # beforeBuildCommand, notices included; this earlier pass is only so the
@@ -336,6 +344,26 @@ jobs:
       - name: Render the legal texts
         shell: bash
         run: node ci/render-legal.mjs --no-notices
+      # Authenticode (ADR 0176): with the secrets of one provider set, this
+      # adds a signCommand to the config above and Tauri signs the app, every
+      # sidecar and both installers; without them the row builds unsigned, as
+      # it always has. Which secrets, and where they come from:
+      # docs/release-readiness/OWNER-TODO.md.
+      - name: Set up Windows code signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+        run: ./ci/setup-windows-signing.ps1
       # `retryAttempts` below is what keeps a flaky release API from throwing
       # away a 15-minute build: without it tauri-action uploads every asset
       # exactly once, so a single 5xx (the upload endpoint answers either with
@@ -349,6 +377,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The signCommand reads its credentials from the environment Tauri
+          # runs it in.
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
         with:
           projectPath: apps/desktop
           tagName: ${{ needs.version.outputs.tag }}
@@ -479,6 +516,23 @@ jobs:
           DIRS=("${BUILD}/opusic-sys-*/out/build" "${BUILD}/lumepeer-aom-sys-*/out/build")
           PYTHON="$(command -v python3 || command -v python)"
           "${PYTHON}" ci/check-cmake-optimised.py "${DIRS[@]}"
+      # The Authenticode counterpart: every executable and installer of a
+      # signing row must verify under the default policy Windows applies.
+      - name: Check the Windows signatures
+        if: runner.os == 'Windows' && env.LUMEPEER_WINDOWS_SIGNING != '' && !cancelled()
+        shell: pwsh
+        run: |
+          $bundle = "target/${{ matrix.target }}/release/bundle"
+          $installers = @(Get-ChildItem "$bundle/nsis/*-setup.exe", "$bundle/msi/*.msi")
+          # What ships, not what the build left lying around: unpack the MSI
+          # (an administrative install only extracts) and check every program
+          # in it, the app and each sidecar.
+          $msi = $installers | Where-Object Extension -eq '.msi' | Select-Object -First 1
+          $unpacked = Join-Path $env:RUNNER_TEMP 'msi-contents'
+          Start-Process msiexec -Wait -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpacked`""
+          $programs = @(Get-ChildItem -Path $unpacked -Recurse -Filter *.exe)
+          if ($programs.Count -lt 4) { throw "the MSI holds $($programs.Count) programs; expected the app and three sidecars" }
+          ./ci/sign-windows.ps1 -Verify @($installers.FullName + $programs.FullName)
       # The build signs silently or not at all, so the row says which it was:
       # a bundle whose requirement names no certificate would lose every
       # grant again on the next update (ADR 0128).

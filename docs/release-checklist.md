@@ -126,6 +126,27 @@ steps, and what "checked" means for each.
       mistake. The private key lives only in the secret store — never in the
       repository, never in a config file.
 
+### Code signing of the bundles (ADR 0176)
+
+Separate from the updater key above: these are what Windows SmartScreen and
+macOS Gatekeeper look at. Both switch on by themselves once their secrets
+exist; `docs/release-readiness/OWNER-TODO.md` says how to get them.
+
+- [ ] Windows: the `build (windows-*)` rows log "Authenticode via …" in
+      "Set up Windows code signing", and "Check the Windows signatures" is
+      green — it unpacks the MSI and verifies the app, each sidecar and both
+      installers with `signtool verify /pa`. A row that logs the
+      "No Windows code signing secrets" notice shipped unsigned.
+- [ ] Windows: download the `-setup.exe` from the release page on a machine
+      that never ran Lumepeer. The file's Properties → Digital Signatures tab
+      names the holder; SmartScreen may still warn for a new certificate
+      until it has built a reputation.
+- [ ] macOS: the "Check the macOS signature" step prints
+      `authority=Developer ID Application: …` and, with the notary key set,
+      `stapler validate` and `spctl` pass. The first update from a
+      self-signed build asks for Screen Recording and Accessibility once more;
+      later updates keep the grant.
+
 ### Every release
 
 - [ ] The release carries `latest.json` alongside the bundles, and its
