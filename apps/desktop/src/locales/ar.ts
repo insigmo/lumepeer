@@ -44,7 +44,7 @@ export const ar: Dictionary = {
   'invite.versionMismatch': 'يعمل الجهاز الآخر بإصدار غير متوافق من Lumepeer.',
   'status.inputOn': 'الإدخال مفعّل',
   'status.inputOff': 'الإدخال معطّل',
-  'status.revoke': 'إلغاء',
+  'status.revoke': 'قطع الاتصال',
   'status.secureDesktop.active': 'تجري الآن مشاهدة طلب المسؤول أو شاشة القفل',
   'status.recording.start': 'تسجيل الجلسة',
   'status.recording.stop': 'إيقاف التسجيل',

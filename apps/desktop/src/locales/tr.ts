@@ -45,7 +45,7 @@ export const tr: Dictionary = {
   'invite.versionMismatch': 'Diğer cihaz Lumepeer\'in uyumsuz bir sürümünü çalıştırıyor.',
   'status.inputOn': 'giriş açık',
   'status.inputOff': 'giriş kapalı',
-  'status.revoke': 'İptal et',
+  'status.revoke': 'Bağlantıyı kes',
   'status.secureDesktop.active': 'Yönetici istemi veya kilit ekranı görüntüleniyor',
   'status.recording.start': 'Oturumu kaydet',
   'status.recording.stop': 'Kaydı durdur',

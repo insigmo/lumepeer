@@ -45,7 +45,7 @@ export const ru: Dictionary = {
   'invite.versionMismatch': 'На другом устройстве работает несовместимая версия Lumepeer.',
   'status.inputOn': 'ввод включён',
   'status.inputOff': 'ввод выключен',
-  'status.revoke': 'Отозвать',
+  'status.revoke': 'Отключить',
   'status.secureDesktop.active': 'Просмотр запроса администратора или экрана блокировки',
   'status.recording.start': 'Записать сессию',
   'status.recording.stop': 'Остановить запись',

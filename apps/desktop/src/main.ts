@@ -15,7 +15,7 @@ import { ChatState, startChatPolling, tauriChatCommands } from './chat';
 import { consentDialog } from './consent-dialog';
 import { dirOf, resolveLocale, type Locale } from './i18n';
 import { t } from './i18n';
-import { SETTINGS_ICON } from './icons';
+import { P, SETTINGS_ICON, lucide } from './icons';
 import {
   connectPanel,
   credentialsPanel,
@@ -235,7 +235,7 @@ function openChat(peer: string): void {
     close.className = 'host-chat-close';
     close.setAttribute('aria-label', t(locale, 'chat.close'));
     close.innerHTML =
-      '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>';
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     close.addEventListener('click', closeChat);
     head.append(close);
     chatPanel.append(head, body);
@@ -291,10 +291,7 @@ function updateNotice(): TemplateResult | typeof nothing {
     data-testid="update-chip"
     @click=${() => openSettings('about')}
   >
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor"
-      stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M3 13.5h10" />
-    </svg>
+    ${lucide(P.download, undefined, 14)}
     <span>${t(locale, 'sidebar.updateAvailable', update.version)}</span>
   </button>`;
 }

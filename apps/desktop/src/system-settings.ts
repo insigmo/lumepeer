@@ -12,7 +12,8 @@
 // consent exactly as it does when a person launches it; permanent admission is
 // the unattended-access panel, and it is turned on separately.
 
-import { html, svg, type SVGTemplateResult, type TemplateResult } from "lit-html";
+import { html, type TemplateResult } from "lit-html";
+import { P, lucide } from "./icons";
 
 import type { Locale, TranslationKey } from "./i18n";
 import { getStoredLocaleChoice, LOCALE_NAMES, resolveLocale, setStoredLocaleChoice, SUPPORTED_LOCALES, t } from "./i18n";
@@ -251,24 +252,10 @@ const THEME_LABELS: Record<ThemeChoice, TranslationKey> = {
   dark: "system.theme.dark",
 };
 
-const ICON = (body: SVGTemplateResult): TemplateResult => html`<svg
-  viewBox="0 0 16 16"
-  width="14"
-  height="14"
-  aria-hidden="true"
-  fill="none"
-  stroke="currentColor"
-  stroke-width="1.4"
-  stroke-linecap="round"
-  stroke-linejoin="round"
->${body}</svg>`;
-
 const THEME_ICONS: Record<ThemeChoice, TemplateResult> = {
-  system: ICON(svg`<rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5" /><path d="M5.5 13.5h5M8 11v2.5" />`),
-  light: ICON(
-    svg`<circle cx="8" cy="8" r="2.75" /><path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />`,
-  ),
-  dark: ICON(svg`<path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />`),
+  system: lucide(P.monitor, undefined, 14),
+  light: lucide(P.sun, undefined, 14),
+  dark: lucide(P.moon, undefined, 14),
 };
 
 /**
