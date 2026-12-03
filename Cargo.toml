@@ -23,6 +23,9 @@ edition = "2024"
 rust-version = "1.97"
 publish = false
 repository = "https://github.com/insigmo/lumepeer"
+# Proprietary: all rights reserved, used under the EULA in legal/ (LICENSE,
+# ADR 0175). The vendored libaom keeps its own license (crates/aom-sys).
+license = "LicenseRef-Lumepeer-Proprietary"
 
 [workspace.dependencies]
 # Local crates. Directory layout follows design doc §6; package names are

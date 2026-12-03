@@ -330,6 +330,12 @@ jobs:
           P12: ${{ secrets.MACOS_SIGNING_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: bash ci/import-macos-signing-cert.sh
+      # The legal texts (ADR 0175). `tauri build` renders them again in its
+      # beforeBuildCommand, notices included; this earlier pass is only so the
+      # copyright file `--config` names below exists before the CLI starts.
+      - name: Render the legal texts
+        shell: bash
+        run: node ci/render-legal.mjs --no-notices
       # `retryAttempts` below is what keeps a flaky release API from throwing
       # away a 15-minute build: without it tauri-action uploads every asset
       # exactly once, so a single 5xx (the upload endpoint answers either with
@@ -365,7 +371,7 @@ jobs:
           includeUpdaterJson: false
           # Retries the build and, one at a time, each asset upload.
           retryAttempts: 3
-          args: --target ${{ matrix.target }} --features ${{ matrix.features }}
+          args: --target ${{ matrix.target }} --features ${{ matrix.features }} --config src-tauri/legal/tauri.legal.json
       # Those retries fire back-to-back with no delay, so an upload endpoint
       # that is degraded rather than momentarily unlucky outlives all of them:
       # v0.0.76 lost both amd64 rows that way. This re-uploads with a widening

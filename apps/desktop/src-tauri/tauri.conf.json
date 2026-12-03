@@ -44,6 +44,8 @@
       "icons/icon.ico"
     ],
     "createUpdaterArtifacts": true,
+    "license": "Proprietary",
+    "licenseFile": "legal/EULA.rtf",
     "macOS": {
       "entitlements": "Entitlements.plist"
     },

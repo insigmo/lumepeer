@@ -63,3 +63,7 @@ installers/
 .cross/
 .impeccable/
 tools/codec-bench/target*
+# Legal texts rendered from legal/ with legal/legal.json filled in, before
+# every build (ci/render-legal.mjs, ADR 0175)
+apps/desktop/public/legal/
+apps/desktop/src-tauri/legal/
