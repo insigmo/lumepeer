@@ -5,7 +5,7 @@ export const pl: Dictionary = {
   'consent.none.body': 'Nikt obecnie nie prosi o połączenie.',
   'consent.request.title': (peer) => `${peer} chce się połączyć`,
   'consent.request.body':
-    'Przy samym podglądzie ta osoba widzi ten ekran, także monity administratora (UAC). Pełna kontrola pozwala dodatkowo:',
+    'Przy samym podglądzie ta osoba widzi ten ekran, także monity administratora. Pełna kontrola pozwala dodatkowo:',
   'consent.full.input': 'używać myszy i klawiatury, także w oknach administratora',
   'consent.full.terminal': 'otworzyć wiersz poleceń',
   'consent.full.reboot':
@@ -23,9 +23,9 @@ export const pl: Dictionary = {
   'invite.create': 'Utwórz zaproszenie',
   'invite.refresh': 'Unieważnij bieżący kod i wydaj nowy',
   'invite.refresh.note': 'Stary kod przestanie działać.',
-  'invite.connectLabel': 'Wpisz kod zaproszenia:',
+  'invite.connectLabel': 'Kod zaproszenia',
   'invite.connect': 'Połącz',
-  'invite.connectPlaceholder': 'Wklej tutaj kod zaproszenia',
+  'invite.connectPlaceholder': 'Wklej kod zaproszenia',
   'invite.connecting.dialing': 'Łączenie',
   'invite.connecting.awaitingConsent': 'Oczekiwanie na odpowiedź drugiego urządzenia',
   'invite.connecting.awaitingCredentials': 'Urządzenie prosi o hasło',
@@ -55,8 +55,8 @@ export const pl: Dictionary = {
   'status.recording.allow': 'Rozpocznij nagrywanie',
   'status.recording.decline': 'Nie teraz',
   'status.recording.banner': 'Na tym urządzeniu trwa nagrywanie sesji.',
-  'recordings.heading': 'Nagrania na tym urządzeniu',
-  'recordings.empty': 'Na tym urządzeniu nic jeszcze nie nagrano.',
+  'recordings.heading': 'Nagrania',
+  'recordings.empty': 'Brak nagrań.',
   'recordings.export': 'Eksportuj',
   'recordings.exportAgain': 'Eksportuj ponownie',
   'recordings.exporting': 'Eksportowanie…',
@@ -66,7 +66,7 @@ export const pl: Dictionary = {
   'recordings.megabytes': (size) => `${size} MB`,
   'recordings.kilobytes': (size) => `${size} kB`,
   'audit.heading': 'Dziennik audytu',
-  'audit.empty': 'W żądanym okresie nic nie zarejestrowano.',
+  'audit.empty': 'Brak zdarzeń w tym okresie.',
   'audit.disabled': 'Ten host działa bez dziennika audytu. Nic nie jest rejestrowane.',
   'audit.filterFrom': 'Od',
   'audit.filterTo': 'Do',
@@ -103,8 +103,7 @@ export const pl: Dictionary = {
   'audit.kind.session_resumed': 'Sesja wznowiona po zerwaniu połączenia',
   'system.heading': 'To urządzenie',
   'system.autostart': 'Uruchamiaj Lumepeer przy logowaniu',
-  'system.autostartNote':
-    'Uruchamianie razem z sesją samo w sobie niczego nie zezwala: Lumepeer się uruchamia i czeka na akceptację każdego połączenia. Wyłączenie tej opcji usuwa wpis autostartu.',
+  'system.autostartNote': 'Samo uruchomienie niczego nie zezwala: każde połączenie nadal czeka na Twoją odpowiedź.',
   'system.autostartFailed': 'To urządzenie nie mogło zmienić ustawienia autostartu.',
   'system.checkUpdates': 'Sprawdź aktualizacje',
   'system.checking': 'Sprawdzanie…',
@@ -135,7 +134,7 @@ export const pl: Dictionary = {
   'license.expiring': (d) => `Licencja wygasa ${d}. Odnów ją, aby zachować plan płatny.`,
   'license.expiring.dismiss': 'Ukryj',
   'license.unavailable': 'Aktywacja licencji nie jest dostępna w tej wersji.',
-  'license.key.label': 'Klucz licencji:',
+  'license.key.label': 'Klucz licencji',
   'license.key.placeholder': 'Wklej klucz licencji',
   'license.activate': 'Aktywuj',
   'license.activating': 'Aktywowanie…',
@@ -147,8 +146,7 @@ export const pl: Dictionary = {
   'license.error.failed': 'Nie udało się aktywować licencji.',
   'system.updates': 'Aktualizacje',
   'system.autoCheck': 'Sprawdzaj aktualizacje przy uruchomieniu',
-  'system.autoCheckNote':
-    'Tylko pyta, czy istnieje nowsze wydanie. Nic nie jest pobierane ani instalowane, dopóki nie naciśniesz Zainstaluj.',
+  'system.autoCheckNote': 'Nic nie jest pobierane, dopóki nie klikniesz „Zainstaluj”.',
   'system.installNote': 'Instalacja może zamknąć Lumepeer i zakończyć trwające sesje.',
   'system.updateOff': 'Ta kompilacja nie ma skonfigurowanego kanału aktualizacji.',
   // The Lumepeer service installs updates (ADR 0169 §8).
@@ -167,7 +165,7 @@ export const pl: Dictionary = {
     'To urządzenie loguje się do tego hosta automatycznie. Zapomnij zapisane hasło, aby było pytane ponownie.',
   'history.forgetPassword.confirm': (name) => `Zapomnieć hasło zapisane dla ${name}?`,
   'history.check': 'Sprawdź połączenie',
-  'history.check.hint': 'Dociera do hosta aż do uzgodnienia połączenia i mierzy czas w obie strony. Host o nic nie jest pytany, na jego ekranie nic się nie pojawia.',
+  'history.check.hint': 'Mierzy połączenie z hostem. Na jego ekranie nic się nie pojawia.',
   'history.check.running': 'Sprawdzanie połączenia…',
   'history.check.dialing': 'Właśnie trwa łączenie z nim',
   'history.check.failed': 'Nie udało się sprawdzić połączenia',
@@ -211,9 +209,7 @@ export const pl: Dictionary = {
   'settings.tab.about': 'Informacje',
   'settings.tabs.label': 'Sekcje ustawień',
   'panel.heading': 'Połącz z urządzeniem',
-  'panel.subtext': 'Wklej kod zaproszenia, aby połączyć się ze zdalnym urządzeniem.',
   'connections.header': 'Połączenia',
-  'connections.refresh': 'Odśwież',
   'connections.actions': 'Akcje',
   'connections.preview': 'Podgląd zdalnego pulpitu',
   'connections.live': 'Połączono',
@@ -417,8 +413,7 @@ export const pl: Dictionary = {
   'stats.unit.kbps': 'kbit/s',
   'toolbar.hotkey.toggle-stats': 'Pokaż lub ukryj statystyki wideo',
   'unattended.heading': 'Dostęp bez nadzoru',
-  'unattended.explain':
-    'Gdy ta opcja jest włączona, urządzenie oznaczone jako zaufane może rozpocząć sesję, wpisując hasło tego urządzenia — nikt nie musi tu siedzieć, aby to zatwierdzić. Ten baner pozostaje widoczny, dopóki funkcja jest włączona.',
+  'unattended.explain': 'Zaufane urządzenie może rozpocząć sesję hasłem urządzenia, bez zatwierdzenia przez kogokolwiek tutaj.',
   'unattended.indicator': 'Dostęp bez nadzoru jest włączony',
   'unattended.indicator.title':
     'Dostęp bez nadzoru jest włączony: zaufane urządzenia mogą łączyć się za pomocą hasła urządzenia.',
@@ -443,7 +438,7 @@ export const pl: Dictionary = {
   'unattended.role.label': 'Urządzenie logujące się w ten sposób otrzymuje',
   'unattended.role.controlLimitedCurrent': 'ograniczona kontrola (obecna)',
   'unattended.needsTrust': 'Najpierw ustaw hasło urządzenia.',
-  'unattended.logonScreen.label': 'Także na ekranie logowania Windows',
+  'unattended.logonScreen.label': 'Także na ekranie logowania',
   'unattended.logonScreen.note':
     'Po ponownym uruchomieniu lub wylogowaniu gość znający hasło urządzenia widzi ekran logowania i może się zalogować. Na tym ekranie nic nie wskazuje, że ktoś jest połączony.',
   'unattended.managedByService':
@@ -465,9 +460,8 @@ export const pl: Dictionary = {
   'access.explain':
     'To okno działa z uprawnieniami administratora. Zmiany wprowadzone tutaj od razu obowiązują usługę Lumepeer obsługującą to urządzenie.',
   'book.heading': 'Zapisane urządzenia',
-  'book.explain':
-    'Uznanie urządzenia za zaufane samo w sobie go nie wpuszcza. Decyduje jedynie o tym, kto w ogóle może próbować hasła urządzenia.',
-  'book.empty': 'Brak zapisanych urządzeń. Zapisz urządzenie z połączenia, aby pojawiło się tutaj.',
+  'book.explain': 'Tylko zaufane urządzenia mogą próbować hasła urządzenia.',
+  'book.empty': 'Brak zapisanych urządzeń. Zapisz urządzenie z jego karty połączenia.',
   'book.remove': 'Zapomnij',
   'book.remove.confirm': (name) => `Zapomnieć ${name}? Wszelkie zaufanie do niego również zostanie usunięte.`,
   'book.trusted': 'Zaufane',
@@ -535,7 +529,7 @@ export const pl: Dictionary = {
   'resume.waiting.body': 'Przywracanie tej sesji. Zachowuje swoje uprawnienia; nikt nie jest ponownie pytany.',
   'resume.waiting.cancel': 'Przestań łączyć ponownie',
   'history.autoReconnect': 'Logować bez pytania, gdy wróci',
-  'history.autoReconnect.hint': 'Gdy to urządzenie zniknie, i tak nastąpi ponowna próba połączenia. To tylko pozwala zapisanemu tu hasłu odpowiedzieć na jego prośbę o hasło bez pytania. Uprawnienia ostatniej sesji nie wracają.',
+  'history.autoReconnect.hint': 'Zapisane tu hasło odpowiada na jego prośbę o hasło bez pytania. Uprawnienia ostatniej sesji nie wracają.',
   'agent.indicator': 'Dostęp zdalny jest aktywny na tym komputerze',
   // The free plan's day (ADR 0172).
   'freePlan.hours': (n) => `${n} godz.`,

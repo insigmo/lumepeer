@@ -531,8 +531,9 @@ select option {
   font: inherit;
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
-  padding: 3px 6px;
-  border-radius: 6px;
+  min-height: 24px;
+  padding: 4px 8px;
+  border-radius: var(--radius-key);
   cursor: pointer;
 }
 
@@ -542,9 +543,7 @@ select option {
 }
 
 .settings-btn {
-  /* Pushed to the far edge of the footer row rather than sitting against the
-     "Serverless" label: the two are unrelated, and a gear touching a word
-     reads as a control belonging to it. */
+  /* Pushed to the far edge of the footer row, away from the version. */
   margin-inline-start: auto;
   appearance: none;
   border: 0;
@@ -590,6 +589,12 @@ select option {
   font-weight: 700;
   margin: 0 0 6px;
   letter-spacing: -0.015em;
+}
+
+/* The connect form needs no sentence under its heading: the field says what
+   goes in it. */
+.panel-heading + .connect-row {
+  margin-top: 16px;
 }
 
 .panel-subtext {
@@ -698,24 +703,6 @@ select option {
   margin: 0;
 }
 
-.refresh-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-3);
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-key);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.refresh-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
 
 .empty-state {
   display: flex;
@@ -2258,10 +2245,10 @@ input[type='checkbox'].switch:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text);
   font-size: var(--fs-micro);
@@ -2277,14 +2264,27 @@ input[type='checkbox'].switch:disabled {
   color: var(--text-2);
 }
 
+/* A machine that cannot produce a picture (no capture, no encoder): a
+   warning, so amber, in the same plate as the other notices above the form. */
+.media-warning {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--amber-dot);
+  border-radius: var(--radius);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+}
+
 .recording-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--red);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--red-soft);
   color: var(--red);
   font-size: var(--fs-micro);
@@ -2296,10 +2296,10 @@ input[type='checkbox'].switch:disabled {
    nothing on this screen has gone wrong. */
 .free-plan-banner,
 .free-limit-note {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: var(--fs-micro);
@@ -2319,8 +2319,8 @@ input[type='checkbox'].switch:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 10px;
-  padding: 10px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
   border: 1px solid var(--danger-solid);
   border-radius: 10px;
   background: var(--danger-solid);
@@ -2494,10 +2494,33 @@ input[type='checkbox'].switch:disabled {
   line-height: 1.5;
 }
 
+/* On/off as a lamp, not a stray word: unlit ring when off, green when on. */
 .unattended-state {
-  margin: 0 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  color: var(--text-2);
   font-size: var(--fs-micro);
   font-weight: 600;
+}
+
+.unattended-state::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.unattended-state.on {
+  color: var(--green-text);
+}
+
+.unattended-state.on::before {
+  border-color: var(--green);
+  background: var(--green);
 }
 
 .unattended-password,
@@ -2734,7 +2757,8 @@ input[type='checkbox'].switch:disabled {
 /* Recordings on this device and their export (§9.2; ADR 0035). Same card as
    the address book (see "Settings cards"): it is one more thing this machine
    holds, not a session control. */
-.recordings-empty {
+.recordings-empty,
+.address-book-empty {
   margin: 0;
   color: var(--text-3);
   font-size: var(--fs-micro);

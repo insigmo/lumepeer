@@ -748,7 +748,6 @@ export function connectPanel(locale: Locale): TemplateResult {
   }
   return html`
     <h1 class="panel-heading">${t(locale, 'panel.heading')}</h1>
-    <p class="panel-subtext">${t(locale, 'panel.subtext')}</p>
     <form
       class="connect-row"
       @submit=${(event: SubmitEvent) => {
