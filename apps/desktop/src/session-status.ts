@@ -765,25 +765,6 @@ export function sessionStatus(
   return html`
     <div class="connections-header">
       <h2>${t(locale, 'connections.header')}</h2>
-      <button type="button" class="refresh-btn" aria-label=${t(locale, 'connections.refresh')} @click=${onRefresh}>
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M13.5 8a5.5 5.5 0 1 1-1.6-3.89"
-            stroke="currentColor"
-            stroke-width="1.4"
-            fill="none"
-            stroke-linecap="round"
-          />
-          <path
-            d="M13.5 2.5v3.5h-3.5"
-            stroke="currentColor"
-            stroke-width="1.4"
-            fill="none"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
     </div>
     ${empty
       ? html`

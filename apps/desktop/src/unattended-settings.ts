@@ -200,7 +200,7 @@ export function unattendedSettings(
     <section class="unattended-panel" aria-labelledby="unattended-heading">
       <h3 id="unattended-heading">${t(locale, 'unattended.heading')}</h3>
       <p class="unattended-explain">${t(locale, 'unattended.explain')}</p>
-      <p class="unattended-state">
+      <p class=${status.enabled ? 'unattended-state on' : 'unattended-state'}>
         ${t(locale, status.enabled ? 'unattended.state.on' : 'unattended.state.off')}
       </p>
 
@@ -357,7 +357,7 @@ function managedByService(
     <section class="unattended-panel" aria-labelledby="unattended-heading" data-testid="unattended-managed">
       <h3 id="unattended-heading">${t(locale, 'unattended.heading')}</h3>
       <p class="unattended-explain">${t(locale, 'unattended.managedByService')}</p>
-      <p class="unattended-state">
+      <p class=${status.enabled ? 'unattended-state on' : 'unattended-state'}>
         ${t(locale, status.enabled ? 'unattended.state.on' : 'unattended.state.off')}
       </p>
       ${status.enabled

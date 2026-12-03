@@ -5,7 +5,7 @@ export const uk: Dictionary = {
   'consent.none.body': 'Наразі ніхто не запитує підключення.',
   'consent.request.title': (peer) => `${peer} хоче підключитися`,
   'consent.request.body':
-    'Під час перегляду гість бачить цей екран, зокрема запити адміністратора (UAC). Повний доступ дозволяє ще:',
+    'Під час перегляду гість бачить цей екран, зокрема запити адміністратора. Повний доступ дозволяє ще:',
   'consent.full.input': 'Керувати мишею та клавіатурою, зокрема у вікнах адміністратора',
   'consent.full.terminal': 'Відкрити командний рядок',
   'consent.full.reboot':
@@ -23,9 +23,9 @@ export const uk: Dictionary = {
   'invite.create': 'Створити запрошення',
   'invite.refresh': 'Відкликати поточний код і видати новий',
   'invite.refresh.note': 'Старий код перестане працювати.',
-  'invite.connectLabel': 'Введіть код запрошення:',
+  'invite.connectLabel': 'Код запрошення',
   'invite.connect': 'Підключитися',
-  'invite.connectPlaceholder': 'Вставте сюди код запрошення',
+  'invite.connectPlaceholder': 'Вставте код запрошення',
   'invite.connecting.dialing': 'Підключення',
   'invite.connecting.awaitingConsent': 'Очікування відповіді іншого пристрою',
   'invite.connecting.awaitingCredentials': 'Пристрій запитує пароль',
@@ -55,8 +55,8 @@ export const uk: Dictionary = {
   'status.recording.allow': 'Почати запис',
   'status.recording.decline': 'Не зараз',
   'status.recording.banner': 'На цьому пристрої триває запис сеансу.',
-  'recordings.heading': 'Записи на цьому пристрої',
-  'recordings.empty': 'На цьому пристрої поки нічого не записано.',
+  'recordings.heading': 'Записи',
+  'recordings.empty': 'Записів поки немає.',
   'recordings.export': 'Експорт',
   'recordings.exportAgain': 'Експортувати знову',
   'recordings.exporting': 'Експортування…',
@@ -66,7 +66,7 @@ export const uk: Dictionary = {
   'recordings.megabytes': (size) => `${size} МБ`,
   'recordings.kilobytes': (size) => `${size} КБ`,
   'audit.heading': 'Журнал аудиту',
-  'audit.empty': 'За запитаний період записів немає.',
+  'audit.empty': 'За цей період подій немає.',
   'audit.disabled': 'Цей хост працює без журналу аудиту. Нічого не записується.',
   'audit.filterFrom': 'Від',
   'audit.filterTo': 'До',
@@ -103,8 +103,7 @@ export const uk: Dictionary = {
   'audit.kind.session_resumed': "Сеанс відновлено після обриву зв'язку",
   'system.heading': 'Цей пристрій',
   'system.autostart': 'Запускати Lumepeer під час входу в систему',
-  'system.autostartNote':
-    'Запуск разом із сеансом сам собою нічого не дозволяє: Lumepeer запускається й очікує вашої згоди на кожне підключення. Вимкнення цього параметра прибирає запис автозапуску.',
+  'system.autostartNote': 'Запуск сам по собі нічого не дозволяє: кожне підключення й далі чекає на вашу відповідь.',
   'system.autostartFailed': 'Цьому пристрою не вдалося змінити налаштування автозапуску.',
   'system.checkUpdates': 'Перевірити оновлення',
   'system.checking': 'Перевірка…',
@@ -135,7 +134,7 @@ export const uk: Dictionary = {
   'license.expiring': (d) => `Ліцензія закінчується ${d}. Продовжте її, щоб зберегти платний план.`,
   'license.expiring.dismiss': 'Сховати',
   'license.unavailable': 'У цій збірці активація ліцензії недоступна.',
-  'license.key.label': 'Ключ ліцензії:',
+  'license.key.label': 'Ключ ліцензії',
   'license.key.placeholder': 'Вставте ключ ліцензії',
   'license.activate': 'Активувати',
   'license.activating': 'Активація…',
@@ -147,8 +146,7 @@ export const uk: Dictionary = {
   'license.error.failed': 'Не вдалося активувати ліцензію.',
   'system.updates': 'Оновлення',
   'system.autoCheck': 'Перевіряти оновлення під час запуску',
-  'system.autoCheckNote':
-    'Лише запитує, чи є новіший випуск. Нічого не завантажується й не встановлюється, доки ви не натиснете «Встановити».',
+  'system.autoCheckNote': 'Нічого не завантажується, доки ви не натиснете «Встановити».',
   'system.installNote': 'Встановлення може закрити Lumepeer і завершити поточні сесії.',
   'system.updateOff': 'У цій збірці не налаштовано канал оновлень.',
   // The Lumepeer service installs updates (ADR 0169 §8).
@@ -167,7 +165,7 @@ export const uk: Dictionary = {
     'Цей пристрій входить на той хост автоматично. Забудьте збережений пароль, щоб його запитували знову.',
   'history.forgetPassword.confirm': (name) => `Забути пароль, збережений для ${name}?`,
   'history.check': 'Перевірити з’єднання',
-  'history.check.hint': 'Доходить до комп’ютера до рукостискання й вимірює час туди-назад. Комп’ютер ні про що не питають, на його екрані нічого не з’являється.',
+  'history.check.hint': 'Вимірює зв’язок із комп’ютером. На його екрані нічого не з’являється.',
   'history.check.running': 'Перевірка з’єднання…',
   'history.check.dialing': 'Саме зараз іде підключення до нього',
   'history.check.failed': 'Не вдалося перевірити з’єднання',
@@ -211,9 +209,7 @@ export const uk: Dictionary = {
   'settings.tab.about': 'Про програму',
   'settings.tabs.label': 'Розділи налаштувань',
   'panel.heading': "Підключитися до пристрою",
-  'panel.subtext': "Вставте код запрошення, щоб підключитися до віддаленого пристрою.",
   'connections.header': 'Підключення',
-  'connections.refresh': 'Оновити',
   'connections.actions': 'Дії',
   'connections.preview': 'Знімок віддаленого робочого столу',
   'connections.live': 'Підключено',
@@ -417,8 +413,7 @@ export const uk: Dictionary = {
   'stats.unit.kbps': 'кбіт/с',
   'toolbar.hotkey.toggle-stats': 'Показати або сховати статистику відео',
   'unattended.heading': 'Доступ без присутності',
-  'unattended.explain':
-    'Коли це увімкнено, пристрій, який ви позначили як довірений, може почати сеанс, ввівши пароль цього пристрою — нікому не потрібно бути тут, щоб це схвалити. Цей банер лишається, доки функцію ввімкнено.',
+  'unattended.explain': 'Довірений пристрій може почати сеанс за паролем пристрою — без чийогось схвалення тут.',
   'unattended.indicator': 'Доступ без присутності увімкнено',
   'unattended.indicator.title':
     "Доступ без присутності увімкнено: довірені пристрої можуть підключатися за допомогою пароля пристрою.",
@@ -443,7 +438,7 @@ export const uk: Dictionary = {
   'unattended.role.label': 'Пристрій, що входить у такий спосіб, отримує',
   'unattended.role.controlLimitedCurrent': 'обмежене керування (поточне)',
   'unattended.needsTrust': 'Спочатку задайте пароль пристрою.',
-  'unattended.logonScreen.label': 'Також на екрані входу до Windows',
+  'unattended.logonScreen.label': 'Також на екрані входу',
   'unattended.logonScreen.note':
     'Після перезавантаження або виходу із системи гість із паролем пристрою бачить екран входу й може увійти. На самому екрані входу не видно, що хтось підключений.',
   'unattended.managedByService':
@@ -465,9 +460,8 @@ export const uk: Dictionary = {
   'access.explain':
     'Це вікно працює з правами адміністратора. Зміни одразу застосовуються до служби Lumepeer, яка обслуговує цей пристрій.',
   'book.heading': 'Збережені пристрої',
-  'book.explain':
-    'Довіра до пристрою сама собою не впускає його. Вона визначає, кому взагалі дозволено пробувати пароль пристрою.',
-  'book.empty': "Поки немає збережених пристроїв. Збережіть пристрій із підключення, щоб він з'явився тут.",
+  'book.explain': 'Пробувати пароль пристрою можуть лише довірені пристрої.',
+  'book.empty': 'Збережених пристроїв поки немає. Збережіть пристрій із його картки підключення.',
   'book.remove': 'Забути',
   'book.remove.confirm': (name) => `Забути ${name}? Будь-яку довіру до нього також буде видалено.`,
   'book.trusted': 'Довірений',
@@ -534,7 +528,7 @@ export const uk: Dictionary = {
   'resume.waiting.body': 'Повертаємо цей сеанс. Права зберігаються, повторно нікого не питаємо.',
   'resume.waiting.cancel': 'Припинити перепідключення',
   'history.autoReconnect': 'Входити без запиту, коли повернеться',
-  'history.autoReconnect.hint': 'Якщо пристрій зникне, до нього й так спробують підключитися знову. Цей пункт лише відповідає на запит пароля збереженим тут паролем, не питаючи вас. Права минулої сесії не повертаються.',
+  'history.autoReconnect.hint': 'Збережений тут пароль відповідає на запит пароля, не питаючи вас. Права минулої сесії не повертаються.',
   'agent.indicator': 'На цьому комп’ютері увімкнено віддалений доступ',
   // The free plan's day (ADR 0172).
   'freePlan.hours': (n) => `${n} год`,
