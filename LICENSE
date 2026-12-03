@@ -1,0 +1,25 @@
+Lumepeer — proprietary software
+
+Copyright (c) 2026 the Lumepeer rights holder named in legal/legal.json
+(field "holder"). All rights reserved.
+
+This repository and the software built from it are proprietary and
+confidential. No license, express or implied, is granted to copy, modify,
+distribute, sublicense, publish or otherwise use any part of it, except:
+
+  - by the rights holder and the people the rights holder has authorised in
+    writing to work on it; and
+  - in the form of the released Lumepeer application, which end users may
+    install and use only under the Lumepeer End User License Agreement
+    (legal/eula.en.md, legal/eula.ru.md), shipped with every installer and
+    shown in the application's About screen.
+
+Third-party components keep their own licenses. The vendored AV1 library
+libaom (crates/aom-sys/libaom) is distributed under the BSD 2-Clause License
+and the Alliance for Open Media Patent License 1.0 found next to it; every
+other component, and the notices its license requires, is listed in the
+third-party notices generated for each build (ci/render-legal.mjs) and shown
+in the application's About screen.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, TO THE
+EXTENT PERMITTED BY APPLICABLE LAW; SEE THE END USER LICENSE AGREEMENT.

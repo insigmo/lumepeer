@@ -2092,6 +2092,59 @@ label.setting-row {
   flex: none;
 }
 
+/* The legal texts in About (ADR 0175): a bounded, scrollable reader inside
+   the group, so a 20-page agreement never pushes the rest of About away. */
+.legal-reader-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 6px 10px;
+}
+
+.legal-reader {
+  max-height: 46vh;
+  overflow: auto;
+  padding: 4px 14px 12px 2px;
+  border-block-start: 1px solid var(--border);
+  font-size: var(--fs-micro);
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.legal-reader h4,
+.legal-reader h5,
+.legal-reader h6 {
+  margin: 14px 0 6px;
+  color: var(--text);
+}
+
+.legal-reader h4 {
+  font-size: var(--fs-body);
+}
+
+.legal-reader h5,
+.legal-reader h6 {
+  font-size: var(--fs-micro);
+  font-weight: 650;
+}
+
+.legal-reader p,
+.legal-reader ul {
+  margin: 0 0 8px;
+  max-width: 72ch;
+}
+
+.legal-reader ul {
+  padding-inline-start: 18px;
+}
+
+.legal-plain {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+}
+
 /* The Shortcuts tab (ADR 0174): each chord is a key that, pressed, waits for
    the new one. The chord reads as a keycap legend, not as button text. */
 .shortcuts-lead {

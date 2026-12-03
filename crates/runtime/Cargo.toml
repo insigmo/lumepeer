@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 description = "Lumepeer session runtime: the actor that owns the endpoint, the session and the media pipeline, with no window of its own"
 
 [lints]
