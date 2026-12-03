@@ -129,7 +129,7 @@ describe('panels moved to settings (task 3)', () => {
     expect(app().querySelector('main.main-panel [data-testid="system-settings"]')).toBeNull();
 
     app().querySelector<HTMLButtonElement>('.settings-btn')?.click();
-    // The panels live under four tabs now, so each one is checked on the tab
+    // The panels live under tabs now, so each one is checked on the tab
     // that owns it — the point of the test is still "in settings and nowhere
     // else", not "all on one screen".
     const body = () => app().querySelector('.settings-body');
@@ -147,7 +147,7 @@ describe('panels moved to settings (task 3)', () => {
     expect(body()?.querySelector('[data-testid="update-settings"]')).not.toBeNull();
   });
 
-  it('groups the panels under four tabs and shows one section at a time', async () => {
+  it('groups the panels under five tabs and shows one section at a time', async () => {
     await boot();
     app().querySelector<HTMLButtonElement>('.settings-btn')?.click();
 
@@ -156,6 +156,7 @@ describe('panels moved to settings (task 3)', () => {
       'settings-tab-system',
       'settings-tab-access',
       'settings-tab-recordings',
+      'settings-tab-shortcuts',
       'settings-tab-about',
     ]);
     // General is where an open starts, and nothing from another section is

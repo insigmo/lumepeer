@@ -20,7 +20,7 @@ import {
   type ToolbarControls,
   type ToolbarHooks,
 } from './toolbar';
-import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
+
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -329,14 +329,10 @@ describe('the floating session toolbar', () => {
     ).toBe(t('en', 'toolbar.settings.cursorEmbedded'));
   });
 
-  it('lists the client hotkeys, because an invisible one is a bug', () => {
+  it('leaves the hotkey list to the settings window (ADR 0174)', () => {
     const state = stateWith({ openPopover: 'settings' });
     draw(state);
-    const list = container.querySelector('[data-testid="toolbar-hotkeys"]');
-    expect(list).not.toBeNull();
-    for (const entry of HOTKEYS) {
-      expect(list?.textContent).toContain(hotkeyLabel(entry.code));
-    }
+    expect(container.querySelector('[data-testid="toolbar-hotkeys"]')).toBeNull();
   });
 
   it('hands the window controls it can drive the toolbar with', () => {
@@ -405,7 +401,7 @@ describe('the floating session toolbar', () => {
     const button = (): HTMLButtonElement | null =>
       container.querySelector<HTMLButtonElement>('[data-testid="toolbar-chat"]');
     expect(button()?.getAttribute('aria-label')).toBe(t('en', 'toolbar.chat.unread'));
-    expect(button()?.querySelector('circle')?.getAttribute('fill')).toBe('#f2b441');
+    expect(button()?.querySelector('circle.icon-dot')).not.toBeNull();
 
     // Opened from the collapsed pill: still there, so it can be closed again.
     visible = true;
@@ -434,7 +430,7 @@ describe('the floating session toolbar', () => {
     pending = true;
     draw(stateWith(), fakeCommands(), hooks);
     expect(button()?.getAttribute('aria-label')).toBe(t('en', 'toolbar.files.pending'));
-    expect(button()?.querySelector('circle')?.getAttribute('fill')).toBe('#f2b441');
+    expect(button()?.querySelector('circle.icon-dot')).not.toBeNull();
 
     // Collapsed, an offer waiting is not folded away either; without one the
     // pill is the way out and nothing else.
@@ -674,7 +670,7 @@ describe('the floating session toolbar', () => {
     // The sentence is unconditional, not something that appears only after
     // the button is pressed: by then the message has gone.
     const warning = container.querySelector('[data-testid="toolbar-shutdown-warning"]');
-    expect(warning?.textContent).toContain('switches it on in person');
+    expect(warning?.textContent).toContain('stays off until someone turns it on');
   });
 
   it('neither ask is reachable while the toolbar is collapsed', () => {
@@ -707,7 +703,7 @@ describe('the floating session toolbar', () => {
     const state = stateWith({ openPopover: 'settings' });
     draw(state);
     const warning = container.querySelector('[data-testid="toolbar-host-resolution-warning"]');
-    expect(warning?.textContent).toContain('host computer itself');
+    expect(warning?.textContent).toContain('host’s own screen');
   });
 
   it('an empty host-display-modes list shows the reason rather than a blank select (docs/bugs/16-host-display-mode.md #4)', () => {

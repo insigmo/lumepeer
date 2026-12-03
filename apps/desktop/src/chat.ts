@@ -6,7 +6,7 @@
 // validates every message against §9.2, keeps the authoritative transcript
 // and refuses sends without a live session.
 
-import { html, render, type TemplateResult } from 'lit-html';
+import { html, render } from 'lit-html';
 
 import type { Locale } from './i18n';
 import { t } from './i18n';
@@ -107,11 +107,6 @@ export function renderChat(
     </form>
   `;
   render(html`${list}${form}`, container);
-}
-
-/** Template used by the entry point to place the panel inside its drawer. */
-export function chatDrawer(): TemplateResult {
-  return html`<aside id="chat-panel" class="chat-panel" hidden></aside>`;
 }
 
 /**

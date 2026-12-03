@@ -1,4 +1,5 @@
-// Video statistics overlay of one view window (Ctrl+Alt+Shift+S, ⌃⌥⌘S on a Mac).
+// Video statistics overlay of one view window (`Ctrl+Alt+S` by default, `⌃⌥S`
+// on a Mac; the operator can rebind it, ADR 0174).
 //
 // For a person working out why a session is slow or soft. Everything shown
 // was measured, on this machine or on the media connection, and a figure

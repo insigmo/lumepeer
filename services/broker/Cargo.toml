@@ -18,14 +18,12 @@ workspace = true
 lumepeer-core.workspace = true
 axum.workspace = true
 tokio.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["macros", "migrate"] }
 serde.workspace = true
 serde_json.workspace = true
 data-encoding.workspace = true
 ed25519-dalek.workspace = true
 blake3.workspace = true
 anyhow.workspace = true
-config.workspace = true
-toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -135,7 +135,7 @@
         text-align: center;
         pointer-events: none;
       }
-      /* Video statistics (Ctrl+Alt+Shift+S). Bottom corner, clear of the
+      /* Video statistics (Ctrl+Alt+S by default). Bottom corner, clear of the
          toolbar at the top, and transparent to the pointer: it sits over the
          remote screen, and a click on it belongs to the host. */
       /* A readout window, dark in both themes like every live value. */
@@ -237,6 +237,12 @@
          window and comes later in the document, so without this it would
          cover the banner; and at the bottom rather than the top, where it
          would cover the panel's own Close button. */
+      /* With the terminal open the bottom half is the shell, so a banner
+         stays centred in the half of the picture that is still showing
+         rather than half-hidden behind the panel's header. */
+      #view:not(.is-terminal-only):has(> #terminal-panel:not([hidden])) .view-banner {
+        inset-block-start: 25%;
+      }
       #view.is-terminal-only .view-banner {
         z-index: 1;
         inset-block-start: auto;
@@ -356,29 +362,7 @@
           transition: none;
         }
       }
-      .toolbar-pop-heading {
-        margin: 0.7rem 0 0.3rem;
-        color: var(--text-3);
-        font-size: 12px;
-        font-weight: 500;
-        text-transform: lowercase;
-      }
-      .toolbar-hotkeys {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0.15rem 0.6rem;
-        margin: 0;
-        font-size: 0.75rem;
-      }
-      .toolbar-hotkeys dt {
-        color: var(--accent-text);
-        white-space: nowrap;
-        font-family: var(--font-mono);
-      }
-      .toolbar-hotkeys dd {
-        margin: 0;
-        color: var(--text-2);
-      }
+
       .toolbar {
         display: inline-flex;
         align-items: center;
@@ -465,6 +449,46 @@
         align-items: center;
         justify-content: space-between;
         gap: 0.5rem;
+        min-height: 28px;
+      }
+      .toolbar-pop-row + .toolbar-pop-row {
+        margin-block-start: 8px;
+      }
+      /* The main window's select, drawn the same here: a round key with a
+         chevron in the palette, not the platform's square box. */
+      .toolbar-pop select {
+        appearance: none;
+        min-height: 28px;
+        padding: 4px 28px 4px 12px;
+        color: var(--text);
+        background-color: var(--control-bg);
+        background-image:
+          linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+          linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+        background-position:
+          calc(100% - 15px) 50%,
+          calc(100% - 10px) 50%;
+        background-size: 5px 5px;
+        background-repeat: no-repeat;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-key);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      [dir='rtl'] .toolbar-pop select {
+        padding: 4px 12px 4px 28px;
+        background-position:
+          10px 50%,
+          15px 50%;
+      }
+      .toolbar-pop select:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+      .toolbar-pop select option {
+        background: var(--raised);
+        color: var(--text);
       }
       /* Asking the host to go down (ADR 0084). Side by side and equally
          weighted: a restart and a shutdown are different decisions, and
@@ -524,9 +548,13 @@
         font-variant-numeric: tabular-nums;
       }
       .toolbar-pop-note {
-        margin: 0.5rem 0 0;
+        margin: 4px 0 0;
         color: var(--text-3);
         font-size: 12px;
+      }
+      /* A note belongs to the row above it; the next row starts a new group. */
+      .toolbar-pop-note + .toolbar-pop-row {
+        margin-block-start: 12px;
       }
       .toolbar-monitor-list {
         margin: 0;
@@ -573,7 +601,7 @@
       <div id="recording-indicator"></div>
       <!-- The free plan's warning before it ends this session (ADR 0172). -->
       <div id="free-limit"></div>
-      <!-- Video statistics (Ctrl+Alt+Shift+S): hidden until asked for. -->
+      <!-- Video statistics (Ctrl+Alt+S by default): hidden until asked for. -->
       <div id="stats-overlay" hidden></div>
       <aside id="chat-panel" class="chat-panel" hidden></aside>
       <!-- The terminal (ADR 0079). Two elements rather than one: `xterm.js`

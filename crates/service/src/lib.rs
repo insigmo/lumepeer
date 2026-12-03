@@ -59,6 +59,16 @@ pub mod session_change;
 #[cfg(target_os = "windows")]
 pub mod stay_awake;
 
+/// A NUL-terminated UTF-16 copy of `text`, for the Win32 `W` entry points.
+///
+/// One copy for the library, the service binary and the session-0 host, which
+/// each carried their own.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 /// Name the service is registered under with the service control manager.
 ///
 /// Shared so the installer, the status query and the service itself cannot
