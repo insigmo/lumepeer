@@ -26,6 +26,11 @@ protocol, licence or UI decision, it is out of scope and goes into the report.
    - `apps/desktop/src/**/*.ts` (including `*.test.ts`), `e2e/`, `tests/`,
      `tools/`, `ci/`, `.github/workflows/`, `Taskfile.yml`, `install.*`,
      `deploy/`, `docs/` (an ADR may name the item as deliberately kept);
+   - `.claude/skills/*/SKILL.md` and other sessions' fresh commits: a
+     dependency or helper nothing imports *yet* may be what a sibling skill
+     tells new code to use (the QA skill prescribes `@testing-library/dom`
+     for role/label queries). Prescribed counts as referenced; re-check
+     after every merge of `origin/master`;
    - serialised names: a field or enum variant that crosses the wire
      (`postcard`, `serde_json`) or is persisted on disk is **protocol**, even
      if nothing reads it now. Removing or reordering it breaks peers on
@@ -142,4 +147,22 @@ no measurable gain).
 - Every build dirties `Cargo.lock`; never `cargo update` broadly to "clean
   up" — it re-resolves unrelated edges.
 - Scripts in this repo are CRLF; a search-and-replace with LF anchors silently
-  matches nothing.
+  matches nothing. Detect the line ending per file before editing.
+- `cargo machete` reports by name only; it was right about every hit here,
+  but feature-only and `cfg`-gated uses still need the grep of rule 2.
+  Narrowing a workspace dependency's features to the one member that needs
+  them (`sqlx` `macros`/`migrate` to the broker) shrinks the per-package
+  build (`cargo tree -p <pkg>`), not a `--workspace` build, where features
+  unify.
+- The frame-poll path (`slot_for_poll` → `encode_view_response`) is the
+  pattern to look for: a clone into an intermediate struct followed by a
+  copy into the output buffer. Return a borrow and copy once.
+- `network::tests` actor tests bind real local endpoints and can fail under
+  a parallel full-workspace load; re-run the single test before blaming a
+  change.
+- A measurement is a throwaway `#[ignore]` integration test with
+  `Instant`, several runs, median, before and after on the same profile;
+  delete it before committing and put the numbers in the commit message.
+- `wsl -d Debian` can hang with `WSAETIMEDOUT` while another session uses
+  it; never `wsl --shutdown` (it kills their builds). Fall back to the CI
+  Linux jobs and say so.
