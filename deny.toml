@@ -38,6 +38,16 @@ ignore = [
     # Unmaintained only, no CVE and no successor that wmi accepts; drop it
     # once wmi moves off chrono.
     "RUSTSEC-2026-0543", # chrono, unmaintained
+    # RUSTSEC-2026-0620: curve25519-dalek's AVX-512 backend multiplies
+    # scalars wrongly. The 5.x copy is at the patched 5.1.0. What is left is
+    # 4.1.3, which only spake2 0.4 (ADR 0123's device-password proof) pulls
+    # in; spake2 has no stable release on dalek 5, and moving it would change
+    # that proof. In 4.1.3 the AVX-512 backend is compiled only under
+    # `cfg(nightly)`, which its build script sets for a nightly rustc alone;
+    # every shipped build uses the pinned stable toolchain
+    # (rust-toolchain.toml), so the faulty code is in no release. Accepted by
+    # the owner 2026-12-03; drop this once spake2 moves to dalek 5.
+    "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3, AVX-512 backend nightly-only
 ]
 
 [licenses]
