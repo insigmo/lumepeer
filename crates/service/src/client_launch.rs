@@ -53,10 +53,7 @@ const SIGN_IN_SETTLE: Duration = Duration::from_secs(10);
 /// How often the token is asked for within [`SIGN_IN_SETTLE`].
 const SIGN_IN_POLL: Duration = Duration::from_millis(250);
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 /// The token of the user signed in at `session`, waited for up to
 /// [`SIGN_IN_SETTLE`].

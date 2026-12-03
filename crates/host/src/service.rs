@@ -218,7 +218,4 @@ fn report(
     }
 }
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use lumepeer_service::wide;

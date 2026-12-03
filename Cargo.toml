@@ -66,11 +66,12 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 axum = "0.8"
+# `macros` and `migrate` are the broker's alone (`migrate!`, `FromRow`); the
+# desktop's audit store uses plain queries, so its build compiles neither
+# sqlx-macros nor the migrator.
 sqlx = { version = "0.9", default-features = false, features = [
     "sqlite",
     "runtime-tokio",
-    "macros",
-    "migrate",
 ] }
 toml = "1.1"
 # Per-user autostart on Windows: the HKCU Run key (ADR 0042). Not named in
