@@ -19,8 +19,7 @@ export const fr: Dictionary = {
   'consent.action.allowView': 'Autoriser l\'affichage seul',
   'consent.action.allowFull': 'Autoriser le contrôle total',
   'consent.action.allowTerminal': 'Autoriser le terminal',
-  'consent.request.terminalBody':
-    'Seul un terminal est demandé : un shell sur cet ordinateur, sans voir l’écran et sans clavier ni souris. Il peut fonctionner à côté de la session qui a le contrôle.',
+  'consent.request.terminalBody': 'Seul un terminal est demandé : une ligne de commande sur cet ordinateur. Ni l’écran, ni la souris, ni le clavier.',
   'invite.create': 'Créer une invitation',
   'invite.refresh': 'Révoquer le code actuel et en émettre un nouveau',
   'invite.refresh.note': 'L’ancien code ne fonctionnera plus.',
@@ -276,7 +275,7 @@ export const fr: Dictionary = {
   'fileManager.download.badPath': 'L’hôte n’enverra pas de fichier depuis ce chemin.',
   'fileManager.download.unreadable': 'Ce fichier n’a pas pu être lu sur l’hôte.',
   'fileManager.download.tooMany': 'Trop de téléchargements à la fois — attendez la fin de l’un d’eux.',
-  'fm.hint': 'Faites glisser les fichiers d’un côté à l’autre, ou copiez-collez-les. Les fichiers du bureau peuvent être déposés côté distant.',
+  'fm.hint': 'Faites glisser les fichiers d’un côté à l’autre, ou copiez-collez-les.',
   'fm.disconnect': 'Se déconnecter',
   'fm.lost': 'La session est injoignable pour l’instant — en attente de son retour.',
   'fm.back': 'Retour',
@@ -435,7 +434,7 @@ export const fr: Dictionary = {
     "Ceci n'est affiché qu'une seule fois. Si vous le perdez, désactivez puis réactivez le code pour en obtenir un nouveau.",
   'unattended.totp.uriLabel': "Lien de configuration",
   'unattended.totp.done': 'Terminé',
-  'unattended.role.label': 'Un appareil se connectant ainsi obtient',
+  'unattended.role.label': 'Niveau d’accès',
   'unattended.role.controlLimitedCurrent': 'contrôle limité (actuel)',
   'unattended.needsTrust': "Définissez d'abord un mot de passe pour l'appareil.",
   'unattended.logonScreen.label': "Aussi sur l'écran de connexion",
@@ -457,8 +456,7 @@ export const fr: Dictionary = {
     'Accepter seulement si cette fenêtre est ouverte',
   'access.heading':
     'Paramètres d\'accès',
-  'access.explain':
-    'Cette fenêtre s\'exécute avec des droits d\'administrateur. Ce que vous modifiez ici s\'applique immédiatement au service Lumepeer qui sert cet appareil.',
+  'access.explain': 'Les modifications s’appliquent aussitôt au service Lumepeer de cet appareil.',
   'book.heading': 'Appareils enregistrés',
   'book.explain': "Seuls les appareils de confiance peuvent essayer le mot de passe de l'appareil.",
   'book.empty': 'Aucun appareil enregistré. Enregistrez-en un depuis sa carte de connexion.',

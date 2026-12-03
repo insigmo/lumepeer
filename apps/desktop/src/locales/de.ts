@@ -18,8 +18,7 @@ export const de: Dictionary = {
   'consent.action.allowView': 'Nur Ansicht erlauben',
   'consent.action.allowFull': 'Vollzugriff erlauben',
   'consent.action.allowTerminal': 'Terminal erlauben',
-  'consent.request.terminalBody':
-    'Angefragt wird nur ein Terminal: eine Shell auf diesem Computer, ohne Sicht auf den Bildschirm und ohne Tastatur oder Maus. Es kann neben der Sitzung laufen, die gerade steuert.',
+  'consent.request.terminalBody': 'Angefragt wird nur ein Terminal: eine Befehlszeile auf diesem Computer. Bildschirm, Maus und Tastatur bleiben außen vor.',
   'invite.create': 'Einladung erstellen',
   'invite.refresh': 'Aktuellen Code widerrufen und neuen ausstellen',
   'invite.refresh.note': 'Der alte Code funktioniert dann nicht mehr.',
@@ -275,7 +274,7 @@ export const de: Dictionary = {
   'fileManager.download.badPath': 'Der Host sendet keine Datei aus diesem Pfad.',
   'fileManager.download.unreadable': 'Diese Datei ließ sich auf dem Host nicht lesen.',
   'fileManager.download.tooMany': 'Zu viele Downloads gleichzeitig — warten Sie, bis einer fertig ist.',
-  'fm.hint': 'Ziehen Sie Dateien von einer Seite auf die andere oder kopieren und fügen Sie sie ein. Dateien vom Desktop können auf die entfernte Seite gezogen werden.',
+  'fm.hint': 'Ziehen Sie Dateien zwischen den Seiten hin und her oder kopieren und fügen Sie sie ein.',
   'fm.disconnect': 'Trennen',
   'fm.lost': 'Die Sitzung ist gerade nicht erreichbar — es wird gewartet, bis sie zurückkommt.',
   'fm.back': 'Zurück',
@@ -434,7 +433,7 @@ export const de: Dictionary = {
     'Dies wird nur einmal angezeigt. Falls Sie es verlieren, schalten Sie den Code aus und wieder ein, um einen neuen zu erhalten.',
   'unattended.totp.uriLabel': 'Einrichtungslink',
   'unattended.totp.done': 'Fertig',
-  'unattended.role.label': 'Ein Gerät, das sich so anmeldet, erhält',
+  'unattended.role.label': 'Zugriffsstufe',
   'unattended.role.controlLimitedCurrent': 'eingeschränkte Steuerung (aktuell)',
   'unattended.needsTrust': 'Legen Sie zuerst ein Gerätepasswort fest.',
   'unattended.logonScreen.label': 'Auch am Anmeldebildschirm',
@@ -456,8 +455,7 @@ export const de: Dictionary = {
     'Nur bei geöffnetem Fenster annehmen',
   'access.heading':
     'Zugriffseinstellungen',
-  'access.explain':
-    'Dieses Fenster läuft mit Administratorrechten. Änderungen gelten sofort für den Lumepeer-Dienst, der dieses Gerät bereitstellt.',
+  'access.explain': 'Änderungen gelten sofort für den Lumepeer-Dienst auf diesem Gerät.',
   'book.heading': 'Gespeicherte Geräte',
   'book.explain': 'Nur vertrauenswürdige Geräte dürfen das Gerätepasswort versuchen.',
   'book.empty': 'Noch keine gespeicherten Geräte. Speichern Sie eines über seine Verbindungskarte.',

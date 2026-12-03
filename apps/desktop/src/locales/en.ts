@@ -17,8 +17,7 @@ export const en: Dictionary = {
   'consent.action.allowView': 'Allow view only',
   'consent.action.allowFull': 'Allow full control',
   'consent.action.allowTerminal': 'Allow terminal',
-  'consent.request.terminalBody':
-    'They are asking for a terminal only: a shell on this computer, with no view of the screen and no keyboard or mouse. It can run beside the session that is in control.',
+  'consent.request.terminalBody': 'They are asking for a terminal only: a command line on this computer. They will not see the screen or use the mouse and keyboard.',
   'invite.create': 'Create invite',
   // Used by the settings window (docs/bugs/05); the sidebar no longer offers
   // it, because reissuing retires every code already handed out (ADR 0016).
@@ -288,7 +287,7 @@ export const en: Dictionary = {
   'fileManager.download.badPath': 'The host will not send a file from that path.',
   'fileManager.download.unreadable': 'That file could not be read on the host.',
   'fileManager.download.tooMany': 'Too many downloads at once — wait for one to finish.',
-  'fm.hint': 'Drag files from one side to the other, or copy and paste them. Files from your desktop can be dropped on the remote side.',
+  'fm.hint': 'Drag files between the two sides, or copy and paste them.',
   'fm.disconnect': 'Disconnect',
   'fm.lost': 'The session is not reachable right now — waiting for it to come back.',
   'fm.back': 'Back',
@@ -461,7 +460,7 @@ export const en: Dictionary = {
   'unattended.totp.secretBody': 'This is shown once. If you lose it, turn the code off and on again to get a new one.',
   'unattended.totp.uriLabel': 'Setup link',
   'unattended.totp.done': 'Done',
-  'unattended.role.label': 'A device that logs in this way gets',
+  'unattended.role.label': 'Access level',
   'unattended.role.controlLimitedCurrent': 'limited control (current)',
   'unattended.needsTrust': 'Set a device password first.',
   'unattended.logonScreen.label': 'Also at the sign-in screen',
@@ -483,8 +482,7 @@ export const en: Dictionary = {
     'Accept only while this window is open',
   'access.heading':
     'Access settings',
-  'access.explain':
-    'This window runs with administrator rights. What you change here applies at once to the Lumepeer service hosting this device.',
+  'access.explain': 'Changes here apply right away to the Lumepeer service on this device.',
   'book.heading': 'Saved devices',
   'book.explain': 'Only trusted devices may try the device password.',
   'book.empty': 'No saved devices yet. Save one from its connection card.',

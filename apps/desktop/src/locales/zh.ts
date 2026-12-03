@@ -17,8 +17,7 @@ export const zh: Dictionary = {
   'consent.action.allowView': '仅允许查看',
   'consent.action.allowFull': '允许完全控制',
   'consent.action.allowTerminal': '允许终端',
-  'consent.request.terminalBody':
-    '只请求终端：在这台电脑上运行一个 shell，看不到屏幕，也不能使用键盘或鼠标。可以与正在控制的会话同时运行。',
+  'consent.request.terminalBody': '只请求终端：这台电脑上的命令行。看不到屏幕，也不能使用鼠标和键盘。',
   'invite.create': '创建邀请',
   'invite.refresh': '撤销当前代码并生成新代码',
   'invite.refresh.note': '旧代码将失效。',
@@ -262,7 +261,7 @@ export const zh: Dictionary = {
   'fileManager.download.badPath': '主机不会发送该路径下的文件。',
   'fileManager.download.unreadable': '主机上无法读取该文件。',
   'fileManager.download.tooMany': '同时下载过多——请等待其中一个完成。',
-  'fm.hint': '在两侧之间拖动文件，或复制后粘贴。桌面上的文件可以拖放到远程一侧。',
+  'fm.hint': '在两侧之间拖动文件，或复制后粘贴。',
   'fm.disconnect': '断开连接',
   'fm.lost': '会话暂时无法访问——正在等待它恢复。',
   'fm.back': '返回',
@@ -418,7 +417,7 @@ export const zh: Dictionary = {
   'unattended.totp.secretBody': '此内容仅显示一次。如果丢失，请先关闭再重新开启验证码以获取新的内容。',
   'unattended.totp.uriLabel': '设置链接',
   'unattended.totp.done': '完成',
-  'unattended.role.label': '以此方式登录的设备将获得',
+  'unattended.role.label': '访问级别',
   'unattended.role.controlLimitedCurrent': '受限控制（当前）',
   'unattended.needsTrust': '请先设置设备密码。',
   'unattended.logonScreen.label': '在登录屏幕上也可访问',
@@ -440,8 +439,7 @@ export const zh: Dictionary = {
     '仅在此窗口打开时接受',
   'access.heading':
     '访问设置',
-  'access.explain':
-    '此窗口以管理员权限运行。在此所做的更改会立即应用于托管此设备的 Lumepeer 服务。',
+  'access.explain': '更改会立即应用于此设备上的 Lumepeer 服务。',
   'book.heading': '已保存的设备',
   'book.explain': '只有受信任的设备才能尝试设备密码。',
   'book.empty': '尚无已保存的设备。可从连接卡片中保存设备。',
