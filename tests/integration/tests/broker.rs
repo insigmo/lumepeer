@@ -41,14 +41,13 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// The broker binary of this tree. A missing or stale one fails the test:
+/// with the early return this used to make, no broker test had run since they
+/// were written — `cargo test --workspace` never builds another package's
+/// binary, and CI built only the three sidecars, so every test here "passed"
+/// in 0.00 s.
 fn broker_binary() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    path.pop();
-    // With the platform's suffix: without it every test here found no
-    // binary on Windows and returned early as if it had passed.
-    path.push(format!("lumepeer-broker{}", std::env::consts::EXE_SUFFIX));
-    path
+    lumepeer_integration_tests::built_binary("lumepeer-broker", "lumepeer-broker")
 }
 
 /// A broker process with its own database, killed when the test ends.
@@ -64,15 +63,22 @@ impl Drop for Broker {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.database);
+        for suffix in ["db-wal", "db-shm", "stderr.log"] {
+            let _ = std::fs::remove_file(self.database.with_extension(suffix));
+        }
     }
 }
 
 impl Broker {
-    fn start() -> Option<Self> {
+    fn start() -> Self {
+        Self::start_with_key_id("7")
+    }
+
+    /// A broker whose `LUMEPEER_BROKER_KEY_ID` is `key_id`. Panics when it
+    /// does not come up, with what it printed: a broker that cannot start is
+    /// a failure, never a skipped test.
+    fn start_with_key_id(key_id: &str) -> Self {
         let binary = broker_binary();
-        if !binary.exists() {
-            return None;
-        }
 
         // An ephemeral port picked by the OS, then released: the broker binds it
         // immediately afterwards. Good enough for a test, and it avoids a fixed
@@ -85,6 +91,8 @@ impl Broker {
         database.push(format!("lumepeer-broker-test-{port}.db"));
         let _ = std::fs::remove_file(&database);
 
+        let stderr_path = database.with_extension("stderr.log");
+        let stderr = std::fs::File::create(&stderr_path).unwrap();
         let child = Command::new(binary)
             .env(
                 "LUMEPEER_BROKER_DB",
@@ -93,11 +101,11 @@ impl Broker {
             .env("LUMEPEER_BROKER_BIND", format!("127.0.0.1:{port}"))
             .env("LUMEPEER_BROKER_SIGNING_KEY", SIGNING_KEY_HEX)
             .env("LUMEPEER_BROKER_WEBHOOK_SECRET", WEBHOOK_SECRET)
-            .env("LUMEPEER_BROKER_KEY_ID", "7")
+            .env("LUMEPEER_BROKER_KEY_ID", key_id)
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
-            .ok()?;
+            .expect("the broker binary did not start");
 
         let broker = Self {
             child,
@@ -112,8 +120,11 @@ impl Broker {
                     .build(),
             ),
         };
-        broker.wait_until_up()?;
-        Some(broker)
+        if broker.wait_until_up().is_none() {
+            let printed = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+            panic!("the broker did not come up within 20 s; it printed: {printed}");
+        }
+        broker
     }
 
     fn wait_until_up(&self) -> Option<()> {
@@ -277,9 +288,7 @@ fn decode_token(value: &serde_json::Value) -> LicenseToken {
 /// (ADR 0173).
 #[test]
 fn a_retried_issue_returns_the_same_token() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     broker.grant("acct-1", "lic-1", Plan::Pro, now_secs() + 86_400);
 
     let (first_status, first) = broker.issue("acct-1", &device(1), "key-1");
@@ -302,9 +311,7 @@ fn a_retried_issue_returns_the_same_token() {
 /// offline grace, and carries the license's own end.
 #[test]
 fn the_token_names_the_node_and_the_license_end() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     let end = now_secs() + 90 * 86_400;
     broker.grant("acct-n", "lic-n", Plan::Pro, end);
     let (status, body) = broker.issue("acct-n", &device(1), "key-n");
@@ -329,9 +336,7 @@ fn the_token_names_the_node_and_the_license_end() {
 /// seat back — the fifth gets in.
 #[test]
 fn four_devices_pass_and_the_fifth_waits_for_a_free_seat() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     assert_eq!(MAX_DEVICES_PER_LICENSE, 4);
     broker.grant("acct-2", "lic-2", Plan::Pro, now_secs() + 86_400);
 
@@ -392,9 +397,7 @@ fn four_devices_pass_and_the_fifth_waits_for_a_free_seat() {
 /// from there.
 #[test]
 fn a_request_not_signed_by_its_node_is_refused() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     broker.grant("acct-s", "lic-s", Plan::Pro, now_secs() + 86_400);
     let (status, _) = broker.issue("acct-s", &device(1), "key-s");
     assert_eq!(status, 201);
@@ -421,9 +424,7 @@ fn a_request_not_signed_by_its_node_is_refused() {
 /// §12.2, §18: an invalid provider signature answers 400 and changes nothing.
 #[test]
 fn a_webhook_with_an_invalid_signature_is_refused() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     let now = now_secs();
     let event = serde_json::json!({
         "event_id": "evt-bad",
@@ -447,9 +448,7 @@ fn a_webhook_with_an_invalid_signature_is_refused() {
 /// §12.2, §18: a replayed `event_id` answers 409 and changes nothing.
 #[test]
 fn a_replayed_webhook_is_refused_with_conflict() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     let now = now_secs();
     let event = serde_json::json!({
         "event_id": "evt-replay",
@@ -471,9 +470,7 @@ fn a_replayed_webhook_is_refused_with_conflict() {
 /// §12.2: a correctly signed event outside the 5 minute window is refused.
 #[test]
 fn a_webhook_outside_the_timestamp_window_is_refused() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     let stale = now_secs() - 3_600;
     let event = serde_json::json!({
         "event_id": "evt-stale",
@@ -493,9 +490,7 @@ fn a_webhook_outside_the_timestamp_window_is_refused() {
 /// keeps no trial ledger of its own any more (ADR 0172).
 #[test]
 fn the_trial_limit_holds_at_the_broker() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     broker.grant("acct-6", "lic-6", Plan::Trial, now_secs() + 86_400);
     let (status, _) = broker.issue("acct-6", &device(6), "key-6");
     assert_eq!(status, 201);
@@ -519,9 +514,7 @@ fn the_trial_limit_holds_at_the_broker() {
 /// license itself stays — other devices keep theirs.
 #[test]
 fn revoke_frees_the_seat_and_ends_the_refresh() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     broker.grant("acct-7", "lic-7", Plan::Team, now_secs() + 86_400);
     let (status, _) = broker.issue("acct-7", &device(7), "key-7");
     assert_eq!(status, 201);
@@ -549,9 +542,7 @@ fn revoke_frees_the_seat_and_ends_the_refresh() {
 /// `DEVICE_LIMIT`, and deactivating gives the seat back.
 #[test]
 fn the_app_license_client_round_trips_against_the_broker() {
-    let Some(broker) = Broker::start() else {
-        return;
-    };
+    let broker = Broker::start();
     let now = now_secs();
     broker.grant("acct-9", "lic-9", Plan::Pro, now + 30 * 86_400);
     let config = LicenseConfig {
@@ -601,4 +592,163 @@ fn the_app_license_client_round_trips_against_the_broker() {
     assert_eq!(status.plan, Plan::Free);
     assert!(!status.licensed);
     assert!(app(13).activate("acct-9", now).unwrap().licensed);
+}
+
+/// A cancellation event ends the account's license at once: the device's next
+/// refresh is refused and a heartbeat says why (§12.2, ADR 0173).
+#[test]
+fn a_cancelled_subscription_ends_refresh_and_heartbeat() {
+    let broker = Broker::start();
+    broker.grant("acct-c", "lic-c", Plan::Pro, now_secs() + 86_400);
+    let (status, _) = broker.issue("acct-c", &device(20), "key-c");
+    assert_eq!(status, 201);
+
+    let now = now_secs();
+    let (status, answer) = broker.webhook(
+        now,
+        &serde_json::json!({
+            "event_id": "evt-cancel-c",
+            "event_ts": now,
+            "account_id": "acct-c",
+            "kind": "subscription.cancelled",
+        }),
+    );
+    assert_eq!(status, 200, "{answer}");
+
+    let (status, body) = broker.as_device(REFRESH_PATH, &device(20));
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "NO_ACTIVE_LICENSE");
+
+    let mut heartbeat = signed(&device(20), "/v1/license/heartbeat", now_secs());
+    heartbeat["active_seconds"] = 0.into();
+    let (status, body) = broker.post("/v1/license/heartbeat", heartbeat);
+    assert_eq!(status, 200);
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["reason"], "the license was revoked");
+}
+
+/// A grant naming a license that belongs to another account changes nothing:
+/// it neither moves the license nor brings the other account's cancelled
+/// license back to life, and the provider hears that it was refused.
+#[test]
+fn a_grant_for_another_accounts_license_changes_nothing() {
+    let broker = Broker::start();
+    broker.grant("acct-owner", "lic-shared", Plan::Pro, now_secs() + 86_400);
+    let now = now_secs();
+    let (status, _) = broker.webhook(
+        now,
+        &serde_json::json!({
+            "event_id": "evt-cancel-owner",
+            "event_ts": now,
+            "account_id": "acct-owner",
+            "kind": "subscription.cancelled",
+        }),
+    );
+    assert_eq!(status, 200);
+
+    let (status, answer) = broker.webhook(
+        now,
+        &serde_json::json!({
+            "event_id": "evt-other-grant",
+            "event_ts": now,
+            "account_id": "acct-other",
+            "kind": "subscription.active",
+            "license_id": "lic-shared",
+            "plan": Plan::Pro.to_wire(),
+            "expires_at": now + 86_400,
+        }),
+    );
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["status"], "license_of_another_account");
+
+    let (status, body) = broker.issue("acct-owner", &device(21), "key-owner");
+    assert_eq!(status, 403, "the cancelled license came back: {body}");
+    let (status, body) = broker.issue("acct-other", &device(22), "key-other");
+    assert_eq!(status, 403, "the license moved accounts: {body}");
+}
+
+/// A grant with a plan byte the broker does not know is refused rather than
+/// stored and later read as the trial: a paying customer must not silently
+/// get a plan nobody sold them.
+#[test]
+fn a_grant_with_an_unknown_plan_is_refused() {
+    let broker = Broker::start();
+    let now = now_secs();
+    let (status, answer) = broker.webhook(
+        now,
+        &serde_json::json!({
+            "event_id": "evt-plan-99",
+            "event_ts": now,
+            "account_id": "acct-p",
+            "kind": "subscription.active",
+            "license_id": "lic-p",
+            "plan": 99,
+            "expires_at": now + 86_400,
+        }),
+    );
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["status"], "unknown_plan");
+
+    let (status, _) = broker.issue("acct-p", &device(23), "key-p");
+    assert_eq!(status, 403, "a license was granted anyway");
+}
+
+/// The key id is carried in every token so clients can tell keys apart after
+/// a rotation (§12.2). One that does not parse must stop the broker at start
+/// rather than quietly sign as key 1.
+#[test]
+fn an_unparsable_key_id_stops_the_broker_at_start() {
+    let mut database = std::env::temp_dir();
+    database.push(format!("lumepeer-broker-keyid-{}.db", std::process::id()));
+    let output = Command::new(broker_binary())
+        .env(
+            "LUMEPEER_BROKER_DB",
+            format!("sqlite://{}", database.display()),
+        )
+        .env("LUMEPEER_BROKER_BIND", "127.0.0.1:0")
+        .env("LUMEPEER_BROKER_SIGNING_KEY", SIGNING_KEY_HEX)
+        .env("LUMEPEER_BROKER_WEBHOOK_SECRET", WEBHOOK_SECRET)
+        .env("LUMEPEER_BROKER_KEY_ID", "seven")
+        .stdin(Stdio::null())
+        .output_with_deadline(Duration::from_secs(20));
+    for suffix in ["db", "db-wal", "db-shm"] {
+        let _ = std::fs::remove_file(database.with_extension(suffix));
+    }
+    let Some(output) = output else {
+        panic!("the broker kept running with LUMEPEER_BROKER_KEY_ID=seven");
+    };
+    assert!(!output.status.success());
+    let printed = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        printed.contains("LUMEPEER_BROKER_KEY_ID"),
+        "the error does not name the variable: {printed}"
+    );
+}
+
+/// `Command::output`, but `None` — with the child killed — when it is still
+/// running after `deadline`.
+trait OutputWithDeadline {
+    fn output_with_deadline(&mut self, deadline: Duration) -> Option<std::process::Output>;
+}
+
+impl OutputWithDeadline for Command {
+    fn output_with_deadline(&mut self, deadline: Duration) -> Option<std::process::Output> {
+        let mut child = self
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the broker binary did not start");
+        let until = Instant::now() + deadline;
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                return Some(child.wait_with_output().unwrap());
+            }
+            if Instant::now() > until {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
