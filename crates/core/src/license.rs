@@ -221,10 +221,15 @@ impl LicenseToken {
         })
     }
 
-    /// Whether `now` (Unix seconds) is inside `[not_before, expires_at]`.
+    /// Whether `now` (Unix seconds) is inside `[not_before, expires_at]`,
+    /// allowing [`LICENSE_REQUEST_MAX_SKEW_SECS`] before `not_before`: the
+    /// broker stamps it with its own clock, and a device a second behind it
+    /// would otherwise read a license it has just been issued as not yet
+    /// valid.
     #[must_use]
     pub const fn is_valid_at(&self, now: u64) -> bool {
-        now >= self.not_before && now <= self.expires_at
+        now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= self.not_before
+            && now <= self.expires_at
     }
 
     /// Seconds left before `expires_at`, saturating at zero.
@@ -363,9 +368,7 @@ pub fn honour_proof(
     let (token, delegation) = proof.split_at(TOKEN_LEN);
     let token = LicenseToken::parse_and_verify(token, key).ok()?;
     let fresh_until = token.issued_at.saturating_add(LICENSE_OFFLINE_GRACE_SECS);
-    let inside = now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= token.not_before
-        && now <= token.expires_at
-        && now <= fresh_until;
+    let inside = token.is_valid_at(now) && now <= fresh_until;
     if !token.plan.is_paid() || !inside {
         return None;
     }
@@ -692,6 +695,30 @@ mod tests {
         assert_eq!(issued.warning_crossed(700, 800), None);
         // Crossing 60 seconds left.
         assert_eq!(issued.warning_crossed(900, 950), Some(60));
+    }
+
+    #[test]
+    fn a_fresh_token_is_honoured_by_a_clock_a_little_behind_the_brokers() {
+        // The broker stamps `not_before` with its own clock; a device whose
+        // clock is a second behind it just activated, and must not read its
+        // new license as "outside its validity window" — the same allowance
+        // `honour_proof` gives the host.
+        let not_before = 10_000;
+        for behind in [1, LICENSE_REQUEST_MAX_SKEW_SECS] {
+            let now = not_before - behind;
+            let mut guard = LicenseGuard::new(Some(token(Plan::Pro, not_before, 20_000)), now);
+            assert_eq!(
+                guard.evaluate(now),
+                LicenseDecision::Allow {
+                    plan: Plan::Pro,
+                    seconds_left: Some(20_000 - now)
+                },
+                "{behind} s behind"
+            );
+        }
+        let now = not_before - LICENSE_REQUEST_MAX_SKEW_SECS - 1;
+        let mut guard = LicenseGuard::new(Some(token(Plan::Pro, not_before, 20_000)), now);
+        assert!(matches!(guard.evaluate(now), LicenseDecision::Deny { .. }));
     }
 
     #[test]
