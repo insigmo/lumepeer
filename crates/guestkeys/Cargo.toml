@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 description = "Lumepeer guest-side keyboard: the keys a webview never sees (ADR 0090)"
 
 [lints]
