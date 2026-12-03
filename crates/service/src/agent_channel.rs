@@ -179,10 +179,7 @@ mod windows_impl {
     /// client cannot hold the single-instance pipe forever.
     const PIPE_TIMEOUT_MS: u32 = 5_000;
 
-    /// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
+    use crate::wide;
 
     /// The access list for one agent, in SDDL.
     ///

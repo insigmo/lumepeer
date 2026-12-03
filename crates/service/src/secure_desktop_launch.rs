@@ -68,10 +68,7 @@ const SECURE_DESKTOP_WORKER_TIMEOUT_MS: u32 = 4_000;
 /// The exit code the worker returns for "a frame is in the mapping".
 const WORKER_OK: u32 = 0;
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use lumepeer_service::wide;
 
 /// The worker body: opens the mapping the service already created, captures
 /// the desktop this process was launched onto, and writes the frame.
