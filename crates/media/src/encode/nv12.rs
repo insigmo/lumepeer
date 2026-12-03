@@ -140,44 +140,67 @@ fn convert_rows(
         let src_top = &pixels[top * src_stride..][..width * 4];
         let src_bottom = &pixels[(top + 1) * src_stride..][..width * 4];
 
-        // Four zipped iterators over exactly `width / 2` blocks: the two
-        // source row halves in 8-byte (two-pixel) steps, the two luma row
-        // halves and the interleaved chroma row in 2-byte steps. Written this
-        // way so every access is a slice of statically known length and the
-        // bounds checks fall out.
-        let blocks = src_top
-            .chunks_exact(8)
-            .zip(src_bottom.chunks_exact(8))
-            .zip(y_top.chunks_exact_mut(2))
-            .zip(y_bottom.chunks_exact_mut(2))
-            .zip(uv_row.chunks_exact_mut(2));
+        // Whole vectors first, where the CPU has them (ADR 0178); the scalar
+        // loop finishes the row.
+        let done =
+            crate::pixel_simd::bgra_to_nv12_prefix(src_top, src_bottom, y_top, y_bottom, uv_row);
+        convert_blocks(
+            &src_top[done * 4..],
+            &src_bottom[done * 4..],
+            &mut y_top[done..],
+            &mut y_bottom[done..],
+            &mut uv_row[done..],
+        );
+    }
+}
 
-        for ((((top_px, bottom_px), y_top_px), y_bottom_px), uv) in blocks {
-            let pixel = |px: &[u8], at: usize| -> (i32, i32, i32) {
-                (
-                    i32::from(px[at + 2]),
-                    i32::from(px[at + 1]),
-                    i32::from(px[at]),
-                )
-            };
-            let (r0, g0, b0) = pixel(top_px, 0);
-            let (r1, g1, b1) = pixel(top_px, 4);
-            let (r2, g2, b2) = pixel(bottom_px, 0);
-            let (r3, g3, b3) = pixel(bottom_px, 4);
+/// The scalar conversion of one row of 2x2 blocks, from the two source rows
+/// to the two luma rows and the interleaved chroma row: what the vector code
+/// matches byte for byte.
+fn convert_blocks(
+    src_top: &[u8],
+    src_bottom: &[u8],
+    y_top: &mut [u8],
+    y_bottom: &mut [u8],
+    uv_row: &mut [u8],
+) {
+    // Four zipped iterators over exactly `width / 2` blocks: the two
+    // source row halves in 8-byte (two-pixel) steps, the two luma row
+    // halves and the interleaved chroma row in 2-byte steps. Written this
+    // way so every access is a slice of statically known length and the
+    // bounds checks fall out.
+    let blocks = src_top
+        .chunks_exact(8)
+        .zip(src_bottom.chunks_exact(8))
+        .zip(y_top.chunks_exact_mut(2))
+        .zip(y_bottom.chunks_exact_mut(2))
+        .zip(uv_row.chunks_exact_mut(2));
 
-            y_top_px[0] = bt601_y(r0, g0, b0);
-            y_top_px[1] = bt601_y(r1, g1, b1);
-            y_bottom_px[0] = bt601_y(r2, g2, b2);
-            y_bottom_px[1] = bt601_y(r3, g3, b3);
+    for ((((top_px, bottom_px), y_top_px), y_bottom_px), uv) in blocks {
+        let pixel = |px: &[u8], at: usize| -> (i32, i32, i32) {
+            (
+                i32::from(px[at + 2]),
+                i32::from(px[at + 1]),
+                i32::from(px[at]),
+            )
+        };
+        let (r0, g0, b0) = pixel(top_px, 0);
+        let (r1, g1, b1) = pixel(top_px, 4);
+        let (r2, g2, b2) = pixel(bottom_px, 0);
+        let (r3, g3, b3) = pixel(bottom_px, 4);
 
-            // Averaged before conversion and truncated per channel, exactly
-            // as the two-pass version did: the chroma samples must not move.
-            let r = (r0 + r1 + r2 + r3) / 4;
-            let g = (g0 + g1 + g2 + g3) / 4;
-            let b = (b0 + b1 + b2 + b3) / 4;
-            uv[0] = bt601_u(r, g, b);
-            uv[1] = bt601_v(r, g, b);
-        }
+        y_top_px[0] = bt601_y(r0, g0, b0);
+        y_top_px[1] = bt601_y(r1, g1, b1);
+        y_bottom_px[0] = bt601_y(r2, g2, b2);
+        y_bottom_px[1] = bt601_y(r3, g3, b3);
+
+        // Averaged before conversion and truncated per channel, exactly
+        // as the two-pass version did: the chroma samples must not move.
+        let r = (r0 + r1 + r2 + r3) / 4;
+        let g = (g0 + g1 + g2 + g3) / 4;
+        let b = (b0 + b1 + b2 + b3) / 4;
+        uv[0] = bt601_u(r, g, b);
+        uv[1] = bt601_v(r, g, b);
     }
 }
 
@@ -246,6 +269,53 @@ mod tests {
         let (y_plane, uv_plane) = whole.split_at_mut(w * h);
         convert_rows(&frame.data, width as usize * 4, w, 0, y_plane, uv_plane);
         assert!(split == whole, "the split conversion differs");
+    }
+
+    /// ADR 0178: the vector conversion makes the scalar loop's bytes at every
+    /// width a vector step leaves a different tail at, black and white
+    /// included.
+    #[test]
+    fn the_vector_conversion_matches_the_scalar_one() {
+        let mut seed = 0x2545_f491_u32;
+        let height = 4;
+        for width in (2..=98).step_by(2).chain([1282]) {
+            let mut data: Vec<u8> = (0..width * height * 4)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed.to_le_bytes()[0]
+                })
+                .collect();
+            for (at, pixel) in data.chunks_exact_mut(4).enumerate() {
+                if at % 7 == 0 {
+                    pixel.fill(0);
+                } else if at % 11 == 0 {
+                    pixel.fill(0xff);
+                }
+            }
+
+            let mut vector = vec![0u8; width * height * 3 / 2];
+            let (y_plane, uv_plane) = vector.split_at_mut(width * height);
+            convert_rows(&data, width * 4, width, 0, y_plane, uv_plane);
+
+            let mut scalar = vec![0u8; width * height * 3 / 2];
+            let (y_plane, uv_plane) = scalar.split_at_mut(width * height);
+            for (row, uv_row) in uv_plane.chunks_exact_mut(width).enumerate() {
+                let (y_top, y_bottom) = y_plane[row * 2 * width..][..width * 2].split_at_mut(width);
+                convert_blocks(
+                    &data[row * 2 * width * 4..][..width * 4],
+                    &data[(row * 2 + 1) * width * 4..][..width * 4],
+                    y_top,
+                    y_bottom,
+                    uv_row,
+                );
+            }
+            assert!(
+                vector == scalar,
+                "{width} pixels across convert differently"
+            );
+        }
     }
 
     #[test]
