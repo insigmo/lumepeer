@@ -58,7 +58,6 @@ pilot = ["dep:tauri-plugin-pilot", "lumepeer-guestkeys/e2e"]
 tauri-build.workspace = true
 
 [dependencies]
-arboard.workspace = true
 lumepeer-core.workspace = true
 lumepeer-net = { workspace = true, features = ["secret-service", "keyring"] }
 lumepeer-media = { workspace = true, features = ["audio-opus", "audio-capture"] }
@@ -85,7 +84,6 @@ ed25519-dalek.workspace = true
 # session host's updater on Windows.
 data-encoding.workspace = true
 iroh.workspace = true
-postcard.workspace = true
 rand.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
@@ -95,18 +93,6 @@ tauri-plugin-pilot = { version = "0.8.1", optional = true }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# The audit log's append-only store (§15; ADR 0041). Same workspace pin the
-# broker uses, so no new SQLite build enters the workspace — only this binary
-# links it.
-sqlx.workspace = true
-toml.workspace = true
-anyhow.workspace = true
-# Free space on a volume, for the check a transfer is accepted against
-# (ADR 0077). `statvfs` and `GetDiskFreeSpaceExW` are FFI and therefore
-# `unsafe`, which this crate forbids crate-wide; this carries that unsafe in
-# its own compiled crate, exactly as `keyring` does for the Windows keystore.
-fs4 = "1.1"
-thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
