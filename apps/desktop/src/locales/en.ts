@@ -368,16 +368,16 @@ export const en: Dictionary = {
   // Said as a fact about the other machine, not as a setting that is missing:
   // on this host the pointer is part of the picture and nothing here can
   // change that.
-  'toolbar.settings.cursorEmbedded': 'This device sends the pointer inside the picture.',
+  'toolbar.settings.cursorEmbedded': 'The host draws the pointer into the picture.',
   // D7, docs/bugs/13-stream-resolution.md: one preset naming a tradeoff,
   // where there used to be a "picture resolution" list sitting next to
   // 'toolbar.settings.hostResolution' saying a similar-sounding thing about
   // a different machine. It caps what the host sends to this window *and*
   // picks the refresh rate the host's own screen runs at.
   'toolbar.settings.quality': 'Quality',
-  'toolbar.quality.performance': 'Performance',
-  'toolbar.quality.balance': 'Balance',
-  'toolbar.quality.quality': 'Quality',
+  'toolbar.quality.performance': 'Smooth',
+  'toolbar.quality.balance': 'Balanced',
+  'toolbar.quality.quality': 'Sharp',
   // Only shown while the picture size is "Zoom": the one mode with a number
   // behind it, and this is how that number moves without a mouse wheel.
   'toolbar.settings.zoom': 'Zoom level',
@@ -406,8 +406,7 @@ export const en: Dictionary = {
   // listed here — the quality preset above picks one, so the same resolution
   // stops appearing five times over.
   'toolbar.settings.hostResolution': "Host's screen resolution",
-  'toolbar.settings.hostResolutionWarning':
-    'This changes the resolution of the host computer itself, not just what you see here.',
+  'toolbar.settings.hostResolutionWarning': 'Changes the host’s own screen, not only this view.',
   'toolbar.hostResolution.empty.notGranted': 'The host has not allowed changing its screen.',
   'toolbar.hostResolution.empty.platformUnsupported':
     "The host's system cannot change its screen resolution.",
@@ -548,7 +547,7 @@ export const en: Dictionary = {
   'reboot.banner.cancel': 'Keep this computer on',
   'reboot.ask.reboot': 'Restart host',
   'reboot.ask.shutdown': 'Shut down host',
-  'reboot.ask.shutdownWarning': 'The host stays off until somebody switches it on in person, and you will not be able to connect to it again.',
+  'reboot.ask.shutdownWarning': 'After a shutdown the host stays off until someone turns it on.',
   'reboot.waiting.title': 'The device is restarting',
   'reboot.waiting.body': 'Waiting for it to come back. Signing in again needs its device password, not the rights this session had.',
   'reboot.waiting.cancel': 'Stop waiting',

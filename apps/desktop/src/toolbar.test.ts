@@ -674,7 +674,7 @@ describe('the floating session toolbar', () => {
     // The sentence is unconditional, not something that appears only after
     // the button is pressed: by then the message has gone.
     const warning = container.querySelector('[data-testid="toolbar-shutdown-warning"]');
-    expect(warning?.textContent).toContain('switches it on in person');
+    expect(warning?.textContent).toContain('stays off until someone turns it on');
   });
 
   it('neither ask is reachable while the toolbar is collapsed', () => {
@@ -707,7 +707,7 @@ describe('the floating session toolbar', () => {
     const state = stateWith({ openPopover: 'settings' });
     draw(state);
     const warning = container.querySelector('[data-testid="toolbar-host-resolution-warning"]');
-    expect(warning?.textContent).toContain('host computer itself');
+    expect(warning?.textContent).toContain('host’s own screen');
   });
 
   it('an empty host-display-modes list shows the reason rather than a blank select (docs/bugs/16-host-display-mode.md #4)', () => {

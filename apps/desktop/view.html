@@ -237,6 +237,12 @@
          window and comes later in the document, so without this it would
          cover the banner; and at the bottom rather than the top, where it
          would cover the panel's own Close button. */
+      /* With the terminal open the bottom half is the shell, so a banner
+         stays centred in the half of the picture that is still showing
+         rather than half-hidden behind the panel's header. */
+      #view:not(.is-terminal-only):has(> #terminal-panel:not([hidden])) .view-banner {
+        inset-block-start: 25%;
+      }
       #view.is-terminal-only .view-banner {
         z-index: 1;
         inset-block-start: auto;
@@ -465,6 +471,46 @@
         align-items: center;
         justify-content: space-between;
         gap: 0.5rem;
+        min-height: 28px;
+      }
+      .toolbar-pop-row + .toolbar-pop-row {
+        margin-block-start: 8px;
+      }
+      /* The main window's select, drawn the same here: a round key with a
+         chevron in the palette, not the platform's square box. */
+      .toolbar-pop select {
+        appearance: none;
+        min-height: 28px;
+        padding: 4px 28px 4px 12px;
+        color: var(--text);
+        background-color: var(--control-bg);
+        background-image:
+          linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+          linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+        background-position:
+          calc(100% - 15px) 50%,
+          calc(100% - 10px) 50%;
+        background-size: 5px 5px;
+        background-repeat: no-repeat;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-key);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      [dir='rtl'] .toolbar-pop select {
+        padding: 4px 12px 4px 28px;
+        background-position:
+          10px 50%,
+          15px 50%;
+      }
+      .toolbar-pop select:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+      .toolbar-pop select option {
+        background: var(--raised);
+        color: var(--text);
       }
       /* Asking the host to go down (ADR 0084). Side by side and equally
          weighted: a restart and a shutdown are different decisions, and
@@ -524,9 +570,13 @@
         font-variant-numeric: tabular-nums;
       }
       .toolbar-pop-note {
-        margin: 0.5rem 0 0;
+        margin: 4px 0 0;
         color: var(--text-3);
         font-size: 12px;
+      }
+      /* A note belongs to the row above it; the next row starts a new group. */
+      .toolbar-pop-note + .toolbar-pop-row {
+        margin-block-start: 12px;
       }
       .toolbar-monitor-list {
         margin: 0;
