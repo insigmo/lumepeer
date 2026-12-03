@@ -17,6 +17,7 @@ import { logoMark } from './logo';
 import { peerDisplayName } from './peer-name';
 import type { SessionStatus } from './session-status';
 import { followTheme } from './theme';
+import { CHAT_DOT_ICON, P, lucide } from './icons';
 
 const root = document.querySelector<HTMLElement>('#hostbar');
 const locale: Locale = detectLocale(navigator);
@@ -43,20 +44,13 @@ const ROLE_KEY = {
 } as const;
 
 /** Chevron pointing at the inline end — collapse. */
-const CHEVRON_END = html`<svg viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-</svg>`;
+const CHEVRON_END = lucide(P.chevronRight);
 
 /** Chevron pointing at the inline start — expand. */
-const CHEVRON_START = html`<svg viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M10 3l-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-</svg>`;
+const CHEVRON_START = lucide(P.chevronLeft);
 
 /** Speech bubble with the unread dot — the same mark the guest's toolbar shows. */
-const CHAT_UNREAD = html`<svg viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M3 3h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 3v-3H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-  <circle cx="13" cy="3" r="3" fill="#f2b441" />
-</svg>`;
+const CHAT_UNREAD = CHAT_DOT_ICON;
 
 async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke: call } = await import('@tauri-apps/api/core');
@@ -160,10 +154,7 @@ function draw(): void {
                     data-testid="hostbar-terminal"
                     title=${t(locale, 'status.terminal.active')}
                     aria-label=${t(locale, 'status.terminal.active')}
-                    ><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                      <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
-                      <path d="M4.5 6l2 2-2 2M8.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg></span
+                    >${lucide(P.squareTerminal, undefined, 14)}</span
                   >`
                 : ''}
               <!-- The guest wrote and nobody here has read it. The chat itself
@@ -191,6 +182,7 @@ function draw(): void {
                 type="button"
                 class="bar-revoke"
                 aria-label=${`${t(locale, 'status.revoke')}: ${session.peer_label}`}
+                title=${t(locale, 'status.revoke')}
                 @click=${() => {
                   void invoke('session_revoke', { args: { peer: session.peer_label } }).then(
                     () => void refresh(),
@@ -200,7 +192,7 @@ function draw(): void {
                   );
                 }}
               >
-                ${t(locale, 'status.revoke')}
+                ${lucide(P.x)}
               </button>
             </li>
           `,

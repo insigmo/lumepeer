@@ -42,7 +42,7 @@ export const zh: Dictionary = {
   'invite.versionMismatch': '对方设备运行的 Lumepeer 版本不兼容。',
   'status.inputOn': '输入已开启',
   'status.inputOff': '输入已关闭',
-  'status.revoke': '撤销',
+  'status.revoke': '断开连接',
   'status.secureDesktop.active': '正在查看管理员提示或锁屏界面',
   'status.recording.start': '录制会话',
   'status.recording.stop': '停止录制',
