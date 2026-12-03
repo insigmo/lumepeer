@@ -97,6 +97,19 @@ fn decode_hex32(text: &str) -> Result<[u8; 32], ()> {
     Ok(out)
 }
 
+/// The signing key's id from `LUMEPEER_BROKER_KEY_ID`: 1 when it is unset.
+///
+/// A value that is set but does not parse stops the broker. Falling back to 1
+/// would sign every token under the wrong id after a rotation, and clients
+/// would reject them all with nothing in the broker's log to say why.
+fn parse_key_id(value: Option<&str>) -> anyhow::Result<u32> {
+    value.map_or(Ok(1), |text| {
+        text.trim().parse().map_err(|_| {
+            anyhow::anyhow!("{KEY_ID_ENV} must be a whole number from 0 to 4294967295")
+        })
+    })
+}
+
 /// Current wall clock in Unix seconds.
 #[must_use]
 pub fn now_secs() -> u64 {
@@ -135,10 +148,7 @@ async fn main() -> anyhow::Result<()> {
     let webhook_secret = std::env::var(WEBHOOK_SECRET_ENV)
         .map_err(|_| anyhow::anyhow!("{WEBHOOK_SECRET_ENV} is required"))?
         .into_bytes();
-    let key_id = std::env::var(KEY_ID_ENV)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(1);
+    let key_id = parse_key_id(std::env::var(KEY_ID_ENV).ok().as_deref())?;
 
     let state = AppState {
         pool,
@@ -153,4 +163,33 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(%bind, key_id, "broker listening");
     axum::serve(listener, app(state)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "a failed assumption must fail the test")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unset_key_id_is_one_and_a_bad_one_names_the_variable() {
+        assert_eq!(parse_key_id(None).unwrap(), 1);
+        assert_eq!(parse_key_id(Some("7")).unwrap(), 7);
+        assert_eq!(parse_key_id(Some(" 42 ")).unwrap(), 42);
+        for bad in ["", "seven", "-1", "4294967296", "1.5"] {
+            let error = parse_key_id(Some(bad)).unwrap_err().to_string();
+            assert!(error.contains(KEY_ID_ENV), "{bad:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn hex32_takes_exactly_64_hex_digits() {
+        let key = "0a".repeat(32);
+        assert_eq!(decode_hex32(&key).unwrap(), [0x0a; 32]);
+        assert_eq!(decode_hex32(&key.to_uppercase()).unwrap(), [0x0a; 32]);
+        assert!(decode_hex32(&key[..62]).is_err());
+        assert!(decode_hex32(&format!("{key}00")).is_err());
+        assert!(decode_hex32(&format!("{}zz", &key[..62])).is_err());
+        // 32 two-byte characters are 64 bytes, but not 64 hex digits.
+        assert!(decode_hex32(&"é".repeat(32)).is_err());
+    }
 }

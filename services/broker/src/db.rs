@@ -311,8 +311,11 @@ pub async fn devices_of_license(
 /// Inserts a webhook event and applies the entitlement change in the same
 /// transaction (§12.2).
 ///
-/// Returns `false` when the `event_id` was already recorded: that is a replay
-/// and the caller answers 409 without touching entitlement (§18).
+/// Nothing is written, and the event is not recorded, when the `event_id` was
+/// already recorded — a replay, which the caller answers with 409 without
+/// touching entitlement (§18) — or when a grant names a license that belongs
+/// to another account: an upsert keyed on the license id alone used to clear
+/// that account's revocation and leave the paying account with nothing.
 ///
 /// # Errors
 /// Propagates query failures other than the unique violation.
@@ -324,7 +327,7 @@ pub async fn apply_webhook(
     account_id: &str,
     change: EntitlementChange,
     now: u64,
-) -> sqlx::Result<bool> {
+) -> sqlx::Result<WebhookOutcome> {
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     let mut tx = pool.begin().await?;
 
@@ -340,7 +343,7 @@ pub async fn apply_webhook(
     .await?;
     if inserted.rows_affected() == 0 {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(WebhookOutcome::Replay);
     }
 
     sqlx::query("INSERT OR IGNORE INTO accounts (id, created_at) VALUES (?1, ?2)")
@@ -355,13 +358,14 @@ pub async fn apply_webhook(
             plan,
             expires_at,
         } => {
-            sqlx::query(
+            let granted = sqlx::query(
                 "INSERT INTO licenses (id, account_id, plan, expires_at, revoked_at, created_at)
                  VALUES (?1, ?2, ?3, ?4, NULL, ?5)
                  ON CONFLICT (id) DO UPDATE SET
                      plan = excluded.plan,
                      expires_at = excluded.expires_at,
-                     revoked_at = NULL",
+                     revoked_at = NULL
+                 WHERE licenses.account_id = excluded.account_id",
             )
             .bind(&license_id)
             .bind(account_id)
@@ -370,6 +374,10 @@ pub async fn apply_webhook(
             .bind(now)
             .execute(&mut *tx)
             .await?;
+            if granted.rows_affected() == 0 {
+                tx.rollback().await?;
+                return Ok(WebhookOutcome::LicenseOfAnotherAccount);
+            }
         }
         EntitlementChange::RevokeAll => {
             sqlx::query(
@@ -383,7 +391,18 @@ pub async fn apply_webhook(
     }
 
     tx.commit().await?;
-    Ok(true)
+    Ok(WebhookOutcome::Applied)
+}
+
+/// What [`apply_webhook`] did with an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebhookOutcome {
+    /// Recorded, and the entitlement changed.
+    Applied,
+    /// The event id was seen before: nothing changed.
+    Replay,
+    /// A grant named a license of another account: nothing changed.
+    LicenseOfAnotherAccount,
 }
 
 /// What a payment event does to an account's entitlement.
