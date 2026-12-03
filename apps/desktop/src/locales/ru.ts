@@ -5,7 +5,7 @@ export const ru: Dictionary = {
   'consent.none.body': 'Сейчас никто не запрашивает подключение.',
   'consent.request.title': (peer) => `${peer} хочет подключиться`,
   'consent.request.body':
-    'При просмотре гость видит этот экран, в том числе запросы администратора (UAC). Полный доступ позволяет ещё:',
+    'При просмотре гость видит этот экран, в том числе запросы администратора. Полный доступ позволяет ещё:',
   'consent.full.input': 'Управлять мышью и клавиатурой, в том числе в окнах администратора',
   'consent.full.terminal': 'Открыть командную строку',
   'consent.full.reboot':
@@ -23,9 +23,9 @@ export const ru: Dictionary = {
   'invite.create': 'Создать приглашение',
   'invite.refresh': 'Отозвать текущий код и выпустить новый',
   'invite.refresh.note': 'Старый код перестанет работать.',
-  'invite.connectLabel': 'Введите код приглашения:',
+  'invite.connectLabel': 'Код приглашения',
   'invite.connect': 'Подключиться',
-  'invite.connectPlaceholder': 'Вставьте сюда код приглашения',
+  'invite.connectPlaceholder': 'Вставьте код приглашения',
   'invite.connecting.dialing': 'Подключение',
   'invite.connecting.awaitingConsent': 'Ожидание ответа от другого устройства',
   'invite.connecting.awaitingCredentials': 'Устройство запрашивает пароль',
@@ -55,8 +55,8 @@ export const ru: Dictionary = {
   'status.recording.allow': 'Начать запись',
   'status.recording.decline': 'Не сейчас',
   'status.recording.banner': 'На этом устройстве идёт запись сессии.',
-  'recordings.heading': 'Записи на этом устройстве',
-  'recordings.empty': 'На этом устройстве пока ничего не записано.',
+  'recordings.heading': 'Записи',
+  'recordings.empty': 'Записей пока нет.',
   'recordings.export': 'Экспорт',
   'recordings.exportAgain': 'Экспортировать снова',
   'recordings.exporting': 'Экспорт…',
@@ -66,7 +66,7 @@ export const ru: Dictionary = {
   'recordings.megabytes': (size) => `${size} МБ`,
   'recordings.kilobytes': (size) => `${size} КБ`,
   'audit.heading': 'Журнал аудита',
-  'audit.empty': 'За запрошенный период записей нет.',
+  'audit.empty': 'За этот период событий нет.',
   'audit.disabled': 'Этот хост работает без журнала аудита. Ничего не записывается.',
   'audit.filterFrom': 'С',
   'audit.filterTo': 'По',
@@ -103,8 +103,7 @@ export const ru: Dictionary = {
   'audit.kind.session_resumed': 'Сессия возобновлена после обрыва связи',
   'system.heading': 'Это устройство',
   'system.autostart': 'Запускать Lumepeer при входе в систему',
-  'system.autostartNote':
-    'Запуск вместе с сеансом сам по себе ничего не разрешает: Lumepeer запускается и ждёт вашего согласия на каждое подключение. Отключение этой опции удаляет запись автозапуска.',
+  'system.autostartNote': 'Запуск сам по себе ничего не разрешает: каждое подключение по-прежнему ждёт вашего ответа.',
   'system.autostartFailed': 'Этому устройству не удалось изменить настройку автозапуска.',
   'system.checkUpdates': 'Проверить обновления',
   'system.checking': 'Проверка…',
@@ -135,7 +134,7 @@ export const ru: Dictionary = {
   'license.expiring': (d) => `Лицензия заканчивается ${d}. Продлите её, чтобы сохранить платный план.`,
   'license.expiring.dismiss': 'Скрыть',
   'license.unavailable': 'В этой сборке активация лицензии недоступна.',
-  'license.key.label': 'Ключ лицензии:',
+  'license.key.label': 'Ключ лицензии',
   'license.key.placeholder': 'Вставьте ключ лицензии',
   'license.activate': 'Активировать',
   'license.activating': 'Активация…',
@@ -147,8 +146,7 @@ export const ru: Dictionary = {
   'license.error.failed': 'Не удалось активировать лицензию.',
   'system.updates': 'Обновления',
   'system.autoCheck': 'Проверять обновления при запуске',
-  'system.autoCheckNote':
-    'Только спрашивает, есть ли новый выпуск. Ничего не скачивается и не устанавливается, пока вы не нажмёте «Установить».',
+  'system.autoCheckNote': 'Ничего не скачивается, пока вы не нажмёте «Установить».',
   'system.installNote': 'Установка может закрыть Lumepeer и завершить текущие сессии.',
   'system.updateOff': 'В этой сборке не настроен канал обновлений.',
   // The Lumepeer service installs updates (ADR 0169 §8).
@@ -167,7 +165,7 @@ export const ru: Dictionary = {
     'Это устройство входит на тот хост автоматически. Забудьте сохранённый пароль, чтобы он запрашивался заново.',
   'history.forgetPassword.confirm': (name) => `Забыть пароль, сохранённый для ${name}?`,
   'history.check': 'Проверить соединение',
-  'history.check.hint': 'Доходит до компьютера до рукопожатия и измеряет время туда-обратно. Компьютер ни о чём не спрашивают, на его экране ничего не появляется.',
+  'history.check.hint': 'Измеряет связь с компьютером. На его экране ничего не появляется.',
   'history.check.running': 'Проверка соединения…',
   'history.check.dialing': 'Сейчас идёт подключение к нему',
   'history.check.failed': 'Не удалось проверить соединение',
@@ -211,9 +209,7 @@ export const ru: Dictionary = {
   'settings.tab.about': 'О программе',
   'settings.tabs.label': 'Разделы настроек',
   'panel.heading': 'Подключиться к устройству',
-  'panel.subtext': 'Вставьте код приглашения, чтобы подключиться к удалённому устройству.',
   'connections.header': 'Подключения',
-  'connections.refresh': 'Обновить',
   'connections.actions': 'Действия',
   'connections.preview': 'Снимок удалённого рабочего стола',
   'connections.live': 'Подключено',
@@ -415,8 +411,7 @@ export const ru: Dictionary = {
   'stats.unit.kbps': 'кбит/с',
   'toolbar.hotkey.toggle-stats': 'Показать или скрыть статистику видео',
   'unattended.heading': 'Доступ без присутствия',
-  'unattended.explain':
-    'Когда это включено, устройство, которое вы пометили как доверенное, может начать сессию, введя пароль этого устройства — никому не нужно находиться здесь, чтобы одобрить это. Этот баннер остаётся, пока функция включена.',
+  'unattended.explain': 'Доверенное устройство может начать сессию по паролю устройства — без чьего-либо одобрения здесь.',
   'unattended.indicator': 'Доступ без присутствия включён',
   'unattended.indicator.title':
     'Доступ без присутствия включён: доверенные устройства могут подключаться с помощью пароля устройства.',
@@ -441,7 +436,7 @@ export const ru: Dictionary = {
   'unattended.role.label': 'Устройство, входящее таким способом, получает',
   'unattended.role.controlLimitedCurrent': 'ограниченное управление (текущее)',
   'unattended.needsTrust': 'Сначала задайте пароль устройства.',
-  'unattended.logonScreen.label': 'Также на экране входа в Windows',
+  'unattended.logonScreen.label': 'Также на экране входа',
   'unattended.logonScreen.note':
     'После перезагрузки или выхода из системы гость с паролем устройства видит экран входа и может войти. На самом экране входа не видно, что кто-то подключён.',
   'unattended.managedByService':
@@ -463,9 +458,8 @@ export const ru: Dictionary = {
   'access.explain':
     'Это окно работает с правами администратора. Изменения сразу применяются к службе Lumepeer, которая обслуживает это устройство.',
   'book.heading': 'Сохранённые устройства',
-  'book.explain':
-    'Доверие к устройству само по себе не пускает его. Оно определяет, кому вообще разрешено пробовать пароль устройства.',
-  'book.empty': 'Пока нет сохранённых устройств. Сохраните устройство из подключения, чтобы оно появилось здесь.',
+  'book.explain': 'Пробовать пароль устройства могут только доверенные устройства.',
+  'book.empty': 'Сохранённых устройств пока нет. Сохраните устройство из его карточки подключения.',
   'book.remove': 'Забыть',
   'book.remove.confirm': (name) => `Забыть ${name}? Любое доверие к нему также будет удалено.`,
   'book.trusted': 'Доверенное',
@@ -532,7 +526,7 @@ export const ru: Dictionary = {
   'resume.waiting.body': 'Возвращаем эту сессию. Права сохраняются, повторно никого не спрашиваем.',
   'resume.waiting.cancel': 'Прекратить переподключение',
   'history.autoReconnect': 'Входить без вопроса, когда вернётся',
-  'history.autoReconnect.hint': 'Если устройство пропадёт, к нему и так попробуют подключиться снова. Этот пункт лишь отвечает на запрос пароля сохранённым здесь паролем, не спрашивая вас. Права прошлой сессии не возвращаются.',
+  'history.autoReconnect.hint': 'Сохранённый здесь пароль отвечает на запрос пароля, не спрашивая вас. Права прошлой сессии не возвращаются.',
   'agent.indicator': 'На этом компьютере включён удалённый доступ',
   // The free plan's day (ADR 0172).
   'freePlan.hours': (n) => `${n} ч`,
