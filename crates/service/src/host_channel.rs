@@ -77,10 +77,7 @@ const PIPE_TIMEOUT_MS: u32 = 5_000;
 /// How long the host waits before trying again when every instance is taken.
 const ALL_INSTANCES_BUSY_RETRY: Duration = Duration::from_millis(500);
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 /// The channel's name for the user `user_sid`.
 #[must_use]

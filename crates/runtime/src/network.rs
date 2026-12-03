@@ -2457,12 +2457,18 @@ impl ActorHandle {
         // Calling this at all is the window saying it cannot decode for
         // itself, which is what starts the sandboxed worker (ADR 0058).
         feed.bitstream.choose(DecodePath::Worker);
-        let response = slot_for_poll(&feed.slot.borrow(), since_us);
+        let input = feed.input.load(Ordering::Relaxed);
+        let recording = feed.recording.load(Ordering::Relaxed);
+        let audio = feed.audio_heard();
+        // The picture is copied once, straight from the slot into the
+        // response, while the borrow is held — exactly as long as the clone
+        // it replaces held it.
+        let current = feed.slot.borrow();
         Ok(encode_view_response(
-            &response,
-            feed.input.load(Ordering::Relaxed),
-            feed.recording.load(Ordering::Relaxed),
-            feed.audio_heard(),
+            slot_for_poll(&current, since_us),
+            input,
+            recording,
+            audio,
         ))
     }
 

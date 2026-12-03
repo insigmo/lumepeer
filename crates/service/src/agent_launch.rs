@@ -90,10 +90,7 @@ const AGENT_EXE: &str = "lumepeer-desktop.exe";
 /// that cannot stop hosting.
 const AGENT_STOP_TIMEOUT_MS: u32 = 2_000;
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 /// The session attached to the physical console, or `None` when there is
 /// none.

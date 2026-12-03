@@ -110,10 +110,7 @@ pub const LOGON_SCREEN_CAPTURE_INTERVAL_MS: u64 = 200;
 /// a host that cannot stop hosting.
 const WORKER_STOP_TIMEOUT_MS: u32 = 500;
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 /// A running logon-screen worker.
 ///

@@ -175,10 +175,7 @@ const _: () = assert!(
     "the secure-desktop channel must be the size protocol.rs says it is"
 );
 
-/// A null-terminated UTF-16 copy of `text`, for the `W` entry points.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::wide;
 
 /// Builds the mapping's DACL. Shared by [`Writer::create`] and left unused
 /// by [`Reader::open`], which only ever opens a mapping that already exists
