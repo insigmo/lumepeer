@@ -197,24 +197,56 @@ struct Planes<'a> {
 
 /// BT.601 studio range to full-range RGBA — the inverse of the conversion
 /// every host encoder is given its picture in (`encode::nv12`).
+///
+/// Split by rows across the cores, as the host's own conversion is (ADR
+/// 0157): one core took 7 to 37 ms over a 1080p picture (ADR 0178).
 fn i420_to_rgba(planes: &Planes<'_>, width: usize, height: usize) -> Vec<u8> {
     let mut rgba = vec![0u8; width * height * 4];
-    for (row, out) in rgba.chunks_exact_mut(width * 4).enumerate() {
+    let per_part = height.div_ceil(crate::scale::workers(width * height));
+    std::thread::scope(|scope| {
+        let mut parts = rgba.chunks_mut(per_part * width * 4).enumerate();
+        // This thread takes a share itself rather than waiting idle.
+        let own = parts.next();
+        for (part, out) in parts {
+            scope.spawn(move || rgba_rows(planes, width, part * per_part, out));
+        }
+        if let Some((part, out)) = own {
+            rgba_rows(planes, width, part * per_part, out);
+        }
+    });
+    rgba
+}
+
+/// [`i420_to_rgba`] for the rows from `first_row` on, as many as `out` has.
+fn rgba_rows(planes: &Planes<'_>, width: usize, first_row: usize, out: &mut [u8]) {
+    for (row, out) in (first_row..).zip(out.chunks_exact_mut(width * 4)) {
         let luma = &planes.y[row * planes.y_stride..][..width];
         let chroma = (row / 2) * planes.uv_stride;
-        for (column, pixel) in out.chunks_exact_mut(4).enumerate() {
-            let c = 298 * (i32::from(luma[column]) - 16);
-            let d = i32::from(planes.u[chroma + column / 2]) - 128;
-            let e = i32::from(planes.v[chroma + column / 2]) - 128;
-            let channel =
-                |value: i32| u8::try_from(((value + 128) >> 8).clamp(0, 255)).unwrap_or(0);
-            pixel[0] = channel(c + 409 * e);
-            pixel[1] = channel(c - 100 * d - 208 * e);
-            pixel[2] = channel(c + 516 * d);
-            pixel[3] = 0xff;
-        }
+        let (u, v) = (&planes.u[chroma..], &planes.v[chroma..]);
+        // Whole vectors first, where the CPU has them (ADR 0178).
+        let done = crate::pixel_simd::i420_to_rgba_prefix(luma, u, v, out);
+        rgba_pixels(
+            &luma[done..],
+            &u[done / 2..],
+            &v[done / 2..],
+            &mut out[done * 4..],
+        );
     }
-    rgba
+}
+
+/// The scalar conversion of one row, from its luma and the chroma rows it
+/// shares with its neighbour: what the vector code matches byte for byte.
+fn rgba_pixels(luma: &[u8], u_row: &[u8], v_row: &[u8], out: &mut [u8]) {
+    for (column, pixel) in out.chunks_exact_mut(4).enumerate() {
+        let c = 298 * (i32::from(luma[column]) - 16);
+        let d = i32::from(u_row[column / 2]) - 128;
+        let e = i32::from(v_row[column / 2]) - 128;
+        let channel = |value: i32| u8::try_from(((value + 128) >> 8).clamp(0, 255)).unwrap_or(0);
+        pixel[0] = channel(c + 409 * e);
+        pixel[1] = channel(c - 100 * d - 208 * e);
+        pixel[2] = channel(c + 516 * d);
+        pixel[3] = 0xff;
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +295,49 @@ mod tests {
                 .decode(&[0xde, 0xad, 0xbe, 0xef, 0x00, 0x12])
                 .is_err()
         );
+    }
+
+    /// ADR 0178: the vector conversion, split across threads, makes the
+    /// scalar loop's bytes at every width a vector step leaves a different
+    /// tail at, odd widths and padded strides included. Random luma covers
+    /// both clamps.
+    #[test]
+    fn the_vector_conversion_matches_the_scalar_one() {
+        let mut seed = 0x2545_f491_u32;
+        let mut byte = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed.to_le_bytes()[0]
+        };
+        for (width, height) in (1..=70).map(|width| (width, 3)).chain([(1282, 723)]) {
+            let (width, height): (usize, usize) = (width, height);
+            let (y_stride, uv_stride) = (width + 5, width.div_ceil(2) + 3);
+            let chroma_rows = height.div_ceil(2);
+            let y: Vec<u8> = (0..y_stride * height).map(|_| byte()).collect();
+            let u: Vec<u8> = (0..uv_stride * chroma_rows).map(|_| byte()).collect();
+            let v: Vec<u8> = (0..uv_stride * chroma_rows).map(|_| byte()).collect();
+            let planes = Planes {
+                y: &y,
+                u: &u,
+                v: &v,
+                y_stride,
+                uv_stride,
+            };
+            let vector = i420_to_rgba(&planes, width, height);
+
+            let mut scalar = vec![0u8; width * height * 4];
+            for (row, out) in scalar.chunks_exact_mut(width * 4).enumerate() {
+                let chroma = row / 2 * uv_stride;
+                rgba_pixels(
+                    &y[row * y_stride..][..width],
+                    &u[chroma..],
+                    &v[chroma..],
+                    out,
+                );
+            }
+            assert!(vector == scalar, "{width}x{height} converts differently");
+        }
     }
 
     #[test]

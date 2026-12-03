@@ -87,6 +87,11 @@ pub fn confine() -> Result<()> {
     })?;
     let mut error: *mut c_char = std::ptr::null_mut();
 
+    // The core count the picture conversion splits across comes from a
+    // sysctl, which the profile denies: read it while it still answers, or
+    // every picture converts on one core (ADR 0178).
+    let _ = crate::scale::workers(usize::MAX);
+
     // SAFETY: `profile` is a live NUL-terminated string for the duration of
     // the call and is only read by it. `error` is a valid, writable
     // out-pointer; `sandbox_init` either leaves it null or stores a string it
