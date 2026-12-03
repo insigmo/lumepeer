@@ -522,6 +522,12 @@ mod tests {
     use lumepeer_core::audit::peer_hash;
     use lumepeer_net::keystore::MemoryKeystore;
 
+    /// Polls, 20 ms apart, for the writer task to reach the table: up to
+    /// ten seconds. A second was enough here and too little on a loaded
+    /// Windows CI runner (run 47052258101); a passing test still stops at
+    /// the first poll that sees its rows.
+    const DRAIN_POLLS: usize = 500;
+
     fn temp_db() -> PathBuf {
         let mut path = std::env::temp_dir();
         path.push(format!("lumepeer-audit-test-{}.db", rand::random::<u64>()));
@@ -552,7 +558,7 @@ mod tests {
         store.append(record(now_secs(), AuditEvent::ConsentRevoked));
 
         // The writer is a task; give it the chance to drain.
-        for _ in 0..50 {
+        for _ in 0..DRAIN_POLLS {
             if store.list(None, None, None).await.unwrap().len() == 2 {
                 break;
             }
@@ -584,7 +590,7 @@ mod tests {
             at_unix_secs: now_secs(),
             event: AuditEvent::ConsentRevoked,
         });
-        for _ in 0..50 {
+        for _ in 0..DRAIN_POLLS {
             if !store.list(None, None, None).await.unwrap().is_empty() {
                 break;
             }
@@ -610,7 +616,7 @@ mod tests {
         let old = now_secs().saturating_sub((AUDIT_RETENTION_DAYS + 1) * SECS_PER_DAY);
         store.append(record(old, AuditEvent::ProtocolViolation { code: "FRAME" }));
         store.append(record(now_secs(), AuditEvent::ConsentRevoked));
-        for _ in 0..50 {
+        for _ in 0..DRAIN_POLLS {
             if store.list(None, None, None).await.unwrap().len() == 2 {
                 break;
             }
@@ -631,7 +637,7 @@ mod tests {
         let keystore = MemoryKeystore::default();
         let mut store = AuditStore::open(path.clone(), &keystore).await.unwrap();
         store.append(record(now_secs(), AuditEvent::ConsentRevoked));
-        for _ in 0..50 {
+        for _ in 0..DRAIN_POLLS {
             if !store.list(None, None, None).await.unwrap().is_empty() {
                 break;
             }
@@ -655,7 +661,7 @@ mod tests {
             let keystore = MemoryKeystore::default();
             let mut store = AuditStore::open(path.clone(), &keystore).await.unwrap();
             store.append(record(now_secs(), AuditEvent::ConsentRevoked));
-            for _ in 0..50 {
+            for _ in 0..DRAIN_POLLS {
                 if !store.list(None, None, None).await.unwrap().is_empty() {
                     break;
                 }
@@ -683,7 +689,7 @@ mod tests {
             now_secs(),
             AuditEvent::InputToggled { enabled: true },
         ));
-        for _ in 0..50 {
+        for _ in 0..DRAIN_POLLS {
             if !store.list(None, None, None).await.unwrap().is_empty() {
                 break;
             }
