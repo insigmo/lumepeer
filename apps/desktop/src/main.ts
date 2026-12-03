@@ -169,7 +169,7 @@ function unreachableNotice(): TemplateResult {
     <p>${t(locale, 'status.unreachable')}</p>
     <button
       type="button"
-      class="host-unreachable-start"
+      class="btn host-unreachable-start"
       data-testid="service-start"
       ?disabled=${startingService}
       @click=${() => void startService()}
