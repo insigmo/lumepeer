@@ -38,7 +38,7 @@ import {
   monitorNumberIcon,
 } from './icons';
 import { CLIPBOARD_NOTE_MS } from './session-status';
-import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
+
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
 /** One host monitor as the IPC `monitors_list` returns it. */
@@ -748,17 +748,9 @@ export function renderToolbar(
             <p class="toolbar-pop-note" data-testid="toolbar-shutdown-warning">
               ${t(locale, 'reboot.ask.shutdownWarning')}
             </p>
-            <!-- A hotkey nobody can see is indistinguishable from a bug, so
-                 the chords this window keeps for itself are listed here (§11). -->
-            <h3 class="toolbar-pop-heading">${t(locale, 'toolbar.hotkeys')}</h3>
-            <dl class="toolbar-hotkeys" data-testid="toolbar-hotkeys">
-              ${HOTKEYS.map(
-                (entry) => html`
-                  <dt>${hotkeyLabel(entry.code)}</dt>
-                  <dd>${t(locale, `toolbar.hotkey.${entry.action}` as TranslationKeyAlias)}</dd>
-                `,
-              )}
-            </dl>
+            <!-- The hotkeys are listed, and changed, in the main window's
+                 settings (ADR 0174): eight rows of chords made this popover
+                 a reference card instead of a few switches. -->
           </div>
         `
       : html``;

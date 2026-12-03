@@ -60,7 +60,8 @@ from harness import (CURSOR_LAYER_JS, CURSOR_WATCH_JS, CURSOR_WATCH_READ_JS, GRA
 TEXT = "Hello, lumepeer 42"
 # Chords every host OS delivers to a focused webview and none of them acts
 # on: no Win/Cmd (the shell and the menu bar take those first), nothing the
-# guest keeps for itself (Ctrl+Alt+Shift+*), nothing that switches desktops
+# guest keeps for itself (its hotkeys: Ctrl+Alt with Enter, M, 0, C, End, H,
+# K or S unless rebound, ADR 0174), nothing that switches desktops
 # or opens devtools.
 CHORDS = ["Control+a", "Control+c", "Control+v", "Control+z", "Control+Shift+z", "Alt+x", "Control+Alt+j",
           "Shift+Left", "Control+Home", "Control+Enter"]

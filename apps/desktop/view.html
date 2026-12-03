@@ -135,7 +135,7 @@
         text-align: center;
         pointer-events: none;
       }
-      /* Video statistics (Ctrl+Alt+Shift+S). Bottom corner, clear of the
+      /* Video statistics (Ctrl+Alt+S by default). Bottom corner, clear of the
          toolbar at the top, and transparent to the pointer: it sits over the
          remote screen, and a click on it belongs to the host. */
       /* A readout window, dark in both themes like every live value. */
@@ -362,29 +362,7 @@
           transition: none;
         }
       }
-      .toolbar-pop-heading {
-        margin: 0.7rem 0 0.3rem;
-        color: var(--text-3);
-        font-size: 12px;
-        font-weight: 500;
-        text-transform: lowercase;
-      }
-      .toolbar-hotkeys {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0.15rem 0.6rem;
-        margin: 0;
-        font-size: 0.75rem;
-      }
-      .toolbar-hotkeys dt {
-        color: var(--accent-text);
-        white-space: nowrap;
-        font-family: var(--font-mono);
-      }
-      .toolbar-hotkeys dd {
-        margin: 0;
-        color: var(--text-2);
-      }
+
       .toolbar {
         display: inline-flex;
         align-items: center;
@@ -623,7 +601,7 @@
       <div id="recording-indicator"></div>
       <!-- The free plan's warning before it ends this session (ADR 0172). -->
       <div id="free-limit"></div>
-      <!-- Video statistics (Ctrl+Alt+Shift+S): hidden until asked for. -->
+      <!-- Video statistics (Ctrl+Alt+S by default): hidden until asked for. -->
       <div id="stats-overlay" hidden></div>
       <aside id="chat-panel" class="chat-panel" hidden></aside>
       <!-- The terminal (ADR 0079). Two elements rather than one: `xterm.js`

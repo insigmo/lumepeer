@@ -20,7 +20,7 @@ import {
   type ToolbarControls,
   type ToolbarHooks,
 } from './toolbar';
-import { HOTKEYS, hotkeyLabel } from './view-hotkeys';
+
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -329,14 +329,10 @@ describe('the floating session toolbar', () => {
     ).toBe(t('en', 'toolbar.settings.cursorEmbedded'));
   });
 
-  it('lists the client hotkeys, because an invisible one is a bug', () => {
+  it('leaves the hotkey list to the settings window (ADR 0174)', () => {
     const state = stateWith({ openPopover: 'settings' });
     draw(state);
-    const list = container.querySelector('[data-testid="toolbar-hotkeys"]');
-    expect(list).not.toBeNull();
-    for (const entry of HOTKEYS) {
-      expect(list?.textContent).toContain(hotkeyLabel(entry.code));
-    }
+    expect(container.querySelector('[data-testid="toolbar-hotkeys"]')).toBeNull();
   });
 
   it('hands the window controls it can drive the toolbar with', () => {

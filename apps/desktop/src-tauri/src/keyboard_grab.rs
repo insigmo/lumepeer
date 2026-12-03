@@ -21,8 +21,9 @@
 //!   `Ctrl+V` into the chat box, or `Ctrl+C` into the terminal, would
 //!   otherwise go to the host rather than into the field it was typed in.
 //! - **Has not released it**, because claiming `Alt+Tab` means the operator
-//!   cannot `Alt+Tab` away from the window. `Ctrl+Alt+Shift+K` gives the
-//!   chords back, and the toolbar's hotkey list says so — a grab nobody can
+//!   cannot `Alt+Tab` away from the window. The window's own hotkey
+//!   (`Ctrl+Alt+K` unless the operator changed it, ADR 0174) gives the
+//!   chords back, and the settings' Shortcuts tab says so — a grab nobody can
 //!   see or reverse would be worse than the bug it fixes.
 //!
 //! The grab is on by default, because the reason it exists is that a remote
@@ -39,7 +40,7 @@ use tauri::Manager as _;
 ///
 /// On: a remote machine that cannot be sent `Win+R` is the report this whole
 /// path exists to answer. The operator releases it per session with
-/// `Ctrl+Alt+Shift+K`, and that choice lasts as long as the process — it is a
+/// the window's hotkey, and that choice lasts as long as the process — it is a
 /// preference about this operator's keyboard, not about any one host.
 const GRABBED_BY_DEFAULT: bool = true;
 
@@ -129,7 +130,7 @@ impl KeyboardGrab {
     /// Turns the grab on or off, and answers with what it now is.
     ///
     /// Takes effect immediately in both directions: turning it off releases a
-    /// live grab on the spot, which is what makes `Ctrl+Alt+Shift+K` a way out
+    /// live grab on the spot, which is what makes the window's hotkey a way out
     /// rather than a preference for next time.
     pub fn set_wanted(&self, wanted: bool) -> bool {
         let Ok(mut state) = self.state.lock() else {

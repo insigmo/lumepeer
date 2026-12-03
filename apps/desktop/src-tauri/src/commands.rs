@@ -4298,6 +4298,30 @@ pub struct KeyboardGrabArgs {
     /// terminal — took the keyboard focus, `false` when none has it any more.
     /// The grab steps aside meanwhile (ADR 0107). `None` leaves it as it is.
     pub local_field: Option<bool>,
+    /// The window's own hotkeys, which a grab must leave to it rather than
+    /// send to the host (ADR 0174). `None` leaves the list as it is.
+    pub local_chords: Option<Vec<LocalChordDto>>,
+}
+
+/// One of the view window's hotkeys, as [`KeyboardGrabArgs::local_chords`]
+/// carries it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a keyboard has exactly these four modifiers, and the webview \
+              names them one by one"
+)]
+pub struct LocalChordDto {
+    /// Windows virtual-key code of the key.
+    pub virtual_key: u16,
+    /// Whether `Ctrl` is held with it.
+    pub ctrl: bool,
+    /// Whether `Alt` is held with it.
+    pub alt: bool,
+    /// Whether `Shift` is held with it.
+    pub shift: bool,
+    /// Whether `Win` (`Command` on a Mac) is held with it.
+    pub meta: bool,
 }
 
 /// Guest side: whether this machine's own system chords go to the host
@@ -4308,7 +4332,8 @@ pub struct KeyboardGrabArgs {
 /// a remote session cannot be sent them without a keyboard hook, and a hook
 /// that is on means the operator's own `Alt+Tab` stops switching *their*
 /// windows while the view is focused. That is the trade this switch exists
-/// for. It is on by default and `Ctrl+Alt+Shift+K` flips it.
+/// for. It is on by default and the window's own hotkey (`Ctrl+Alt+K` unless
+/// the operator changed it) flips it.
 ///
 /// Nothing about a session changes here. The grab decides which keystrokes
 /// this machine notices; whether any of them may be injected is the host's
@@ -4323,6 +4348,22 @@ pub fn view_keyboard_grab(
     args: KeyboardGrabArgs,
 ) -> Result<bool, IpcError> {
     check_view_window(&window, &args.peer)?;
+    if let Some(chords) = args.local_chords {
+        lumepeer_guestkeys::set_local_chords(
+            chords
+                .into_iter()
+                .map(|chord| lumepeer_guestkeys::LocalChord {
+                    virtual_key: chord.virtual_key,
+                    held: lumepeer_guestkeys::Held {
+                        shift: chord.shift,
+                        ctrl: chord.ctrl,
+                        alt: chord.alt,
+                        meta: chord.meta,
+                    },
+                })
+                .collect(),
+        );
+    }
     if let Some(typing) = args.local_field {
         grab.typing_here(&args.peer, typing);
     }
