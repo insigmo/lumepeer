@@ -17,8 +17,7 @@ export const ja: Dictionary = {
   'consent.action.allowView': '閲覧のみ許可',
   'consent.action.allowFull': 'フルコントロールを許可',
   'consent.action.allowTerminal': 'ターミナルを許可',
-  'consent.request.terminalBody':
-    'ターミナルのみを求めています。このコンピューター上のシェルで、画面は見えず、キーボードやマウスも使えません。操作中のセッションと並行して使えます。',
+  'consent.request.terminalBody': 'ターミナルのみを求めています。このコンピューターのコマンドラインです。画面は見えず、マウスやキーボードも使えません。',
   'invite.create': '招待を作成',
   'invite.refresh': '現在のコードを無効化して新しく発行する',
   'invite.refresh.note': '古いコードは使えなくなります。',
@@ -272,7 +271,7 @@ export const ja: Dictionary = {
   'fileManager.download.badPath': 'ホストはそのパスのファイルを送信しません。',
   'fileManager.download.unreadable': 'ホスト上でそのファイルを読み取れませんでした。',
   'fileManager.download.tooMany': '同時のダウンロードが多すぎます。1つ終わるまでお待ちください。',
-  'fm.hint': 'ファイルを片側からもう片側へドラッグするか、コピーして貼り付けます。デスクトップのファイルはリモート側にドロップできます。',
+  'fm.hint': 'ファイルを左右の間でドラッグするか、コピーして貼り付けます。',
   'fm.disconnect': '切断',
   'fm.lost': '現在セッションに接続できません。復帰を待っています。',
   'fm.back': '戻る',
@@ -428,7 +427,7 @@ export const ja: Dictionary = {
   'unattended.totp.secretBody': 'これは一度しか表示されません。紛失した場合はコードを一度オフにして再度オンにすると新しいものが発行されます。',
   'unattended.totp.uriLabel': '設定用リンク',
   'unattended.totp.done': '完了',
-  'unattended.role.label': 'この方法でサインインしたデバイスが得る権限',
+  'unattended.role.label': 'アクセスレベル',
   'unattended.role.controlLimitedCurrent': '限定的な操作（現在の設定）',
   'unattended.needsTrust': '先にデバイスパスワードを設定してください。',
   'unattended.logonScreen.label': 'サインイン画面でも',
@@ -450,8 +449,7 @@ export const ja: Dictionary = {
     'このウィンドウが開いている間だけ受け付ける',
   'access.heading':
     'アクセス設定',
-  'access.explain':
-    'このウィンドウは管理者権限で実行されています。ここでの変更は、このデバイスをホストする Lumepeer サービスに直ちに反映されます。',
+  'access.explain': '変更はこのデバイスの Lumepeer サービスにすぐ反映されます。',
   'book.heading': '保存済みのデバイス',
   'book.explain': 'デバイスパスワードを試せるのは信頼済みのデバイスだけです。',
   'book.empty': '保存済みのデバイスはまだありません。接続カードから保存できます。',

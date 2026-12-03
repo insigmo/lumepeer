@@ -18,8 +18,7 @@ export const pl: Dictionary = {
   'consent.action.allowView': 'Zezwól tylko na podgląd',
   'consent.action.allowFull': 'Zezwól na pełną kontrolę',
   'consent.action.allowTerminal': 'Zezwól na terminal',
-  'consent.request.terminalBody':
-    'Prosi tylko o terminal: powłokę na tym komputerze, bez podglądu ekranu i bez klawiatury czy myszy. Może działać obok sesji, która ma kontrolę.',
+  'consent.request.terminalBody': 'Prosi tylko o terminal: wiersz poleceń na tym komputerze. Nie zobaczy ekranu ani nie użyje myszy i klawiatury.',
   'invite.create': 'Utwórz zaproszenie',
   'invite.refresh': 'Unieważnij bieżący kod i wydaj nowy',
   'invite.refresh.note': 'Stary kod przestanie działać.',
@@ -275,7 +274,7 @@ export const pl: Dictionary = {
   'fileManager.download.badPath': 'Host nie wyśle pliku z tej ścieżki.',
   'fileManager.download.unreadable': 'Nie udało się odczytać tego pliku na hoście.',
   'fileManager.download.tooMany': 'Zbyt wiele pobrań naraz — poczekaj, aż jedno się zakończy.',
-  'fm.hint': 'Przeciągaj pliki z jednej strony na drugą albo kopiuj je i wklejaj. Pliki z pulpitu można upuścić po stronie zdalnej.',
+  'fm.hint': 'Przeciągaj pliki między stronami albo kopiuj je i wklejaj.',
   'fm.disconnect': 'Rozłącz',
   'fm.lost': 'Sesja jest teraz nieosiągalna — czekamy, aż wróci.',
   'fm.back': 'Wstecz',
@@ -434,7 +433,7 @@ export const pl: Dictionary = {
     'To jest wyświetlane tylko raz. Jeśli to zgubisz, wyłącz i włącz ponownie kod, aby otrzymać nowy.',
   'unattended.totp.uriLabel': 'Link konfiguracyjny',
   'unattended.totp.done': 'Gotowe',
-  'unattended.role.label': 'Urządzenie logujące się w ten sposób otrzymuje',
+  'unattended.role.label': 'Poziom dostępu',
   'unattended.role.controlLimitedCurrent': 'ograniczona kontrola (obecna)',
   'unattended.needsTrust': 'Najpierw ustaw hasło urządzenia.',
   'unattended.logonScreen.label': 'Także na ekranie logowania',
@@ -456,8 +455,7 @@ export const pl: Dictionary = {
     'Przyjmuj tylko przy otwartym oknie',
   'access.heading':
     'Ustawienia dostępu',
-  'access.explain':
-    'To okno działa z uprawnieniami administratora. Zmiany wprowadzone tutaj od razu obowiązują usługę Lumepeer obsługującą to urządzenie.',
+  'access.explain': 'Zmiany od razu obowiązują usługę Lumepeer na tym urządzeniu.',
   'book.heading': 'Zapisane urządzenia',
   'book.explain': 'Tylko zaufane urządzenia mogą próbować hasła urządzenia.',
   'book.empty': 'Brak zapisanych urządzeń. Zapisz urządzenie z jego karty połączenia.',

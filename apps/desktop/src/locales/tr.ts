@@ -18,8 +18,7 @@ export const tr: Dictionary = {
   'consent.action.allowView': 'Yalnızca görüntülemeye izin ver',
   'consent.action.allowFull': 'Tam kontrole izin ver',
   'consent.action.allowTerminal': 'Terminale izin ver',
-  'consent.request.terminalBody':
-    'Yalnızca terminal istiyor: bu bilgisayarda bir kabuk; ekranı göremez, klavye ve fare kullanamaz. Kontrolü elinde tutan oturumun yanında çalışabilir.',
+  'consent.request.terminalBody': 'Yalnızca terminal istiyor: bu bilgisayarda bir komut satırı. Ekranı göremez, fare ve klavyeyi kullanamaz.',
   'invite.create': 'Davet oluştur',
   'invite.refresh': 'Geçerli kodu iptal et ve yenisini oluştur',
   'invite.refresh.note': 'Eski kod çalışmayı bırakır.',
@@ -275,7 +274,7 @@ export const tr: Dictionary = {
   'fileManager.download.badPath': 'Ana makine bu yoldan dosya göndermeyecek.',
   'fileManager.download.unreadable': 'O dosya ana makinede okunamadı.',
   'fileManager.download.tooMany': 'Aynı anda çok fazla indirme — birinin bitmesini bekleyin.',
-  'fm.hint': 'Dosyaları bir taraftan diğerine sürükleyin ya da kopyalayıp yapıştırın. Masaüstündeki dosyalar uzak tarafa bırakılabilir.',
+  'fm.hint': 'Dosyaları iki taraf arasında sürükleyin ya da kopyalayıp yapıştırın.',
   'fm.disconnect': 'Bağlantıyı kes',
   'fm.lost': 'Oturuma şu anda ulaşılamıyor — geri gelmesi bekleniyor.',
   'fm.back': 'Geri',
@@ -434,7 +433,7 @@ export const tr: Dictionary = {
     'Bu yalnızca bir kez gösterilir. Kaybederseniz, yenisini almak için kodu kapatıp yeniden açın.',
   'unattended.totp.uriLabel': 'Kurulum bağlantısı',
   'unattended.totp.done': 'Tamam',
-  'unattended.role.label': 'Bu şekilde oturum açan bir cihaz şunu alır:',
+  'unattended.role.label': 'Erişim düzeyi',
   'unattended.role.controlLimitedCurrent': 'sınırlı kontrol (mevcut)',
   'unattended.needsTrust': 'Önce bir cihaz parolası belirleyin.',
   'unattended.logonScreen.label': 'Oturum açma ekranında da',
@@ -456,8 +455,7 @@ export const tr: Dictionary = {
     'Yalnızca bu pencere açıkken kabul et',
   'access.heading':
     'Erişim ayarları',
-  'access.explain':
-    'Bu pencere yönetici haklarıyla çalışır. Burada değiştirdikleriniz bu cihaza hizmet veren Lumepeer hizmetine hemen uygulanır.',
+  'access.explain': 'Değişiklikler bu cihazdaki Lumepeer hizmetine hemen uygulanır.',
   'book.heading': 'Kayıtlı cihazlar',
   'book.explain': 'Cihaz parolasını yalnızca güvenilen cihazlar deneyebilir.',
   'book.empty': 'Henüz kayıtlı cihaz yok. Bağlantı kartından bir cihaz kaydedin.',

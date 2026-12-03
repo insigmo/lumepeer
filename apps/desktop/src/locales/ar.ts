@@ -17,8 +17,7 @@ export const ar: Dictionary = {
   'consent.action.allowView': 'السماح بالمشاهدة فقط',
   'consent.action.allowFull': 'السماح بالتحكم الكامل',
   'consent.action.allowTerminal': 'السماح بالطرفية',
-  'consent.request.terminalBody':
-    'يطلب طرفية فقط: صدفة على هذا الحاسوب، دون رؤية الشاشة ودون لوحة المفاتيح أو الفأرة. يمكن أن تعمل بجانب الجلسة التي تتحكم بالجهاز.',
+  'consent.request.terminalBody': 'يطلب طرفية فقط: سطر أوامر على هذا الحاسوب. لن يرى الشاشة ولن يستخدم الفأرة ولوحة المفاتيح.',
   'invite.create': 'إنشاء دعوة',
   'invite.refresh': 'إبطال الرمز الحالي وإصدار رمز جديد',
   'invite.refresh.note': 'سيتوقف الرمز القديم عن العمل.',
@@ -273,7 +272,7 @@ export const ar: Dictionary = {
   'fileManager.download.badPath': 'لن يرسل المضيف ملفًا من هذا المسار.',
   'fileManager.download.unreadable': 'تعذّرت قراءة هذا الملف على المضيف.',
   'fileManager.download.tooMany': 'تنزيلات كثيرة في آن واحد — انتظر انتهاء أحدها.',
-  'fm.hint': 'اسحب الملفات من جانب إلى آخر، أو انسخها والصقها. يمكن إفلات الملفات من سطح المكتب على الجانب البعيد.',
+  'fm.hint': 'اسحب الملفات بين الجانبين، أو انسخها والصقها.',
   'fm.disconnect': 'قطع الاتصال',
   'fm.lost': 'لا يمكن الوصول إلى الجلسة الآن — بانتظار عودتها.',
   'fm.back': 'رجوع',
@@ -429,7 +428,7 @@ export const ar: Dictionary = {
   'unattended.totp.secretBody': 'يُعرض مرة واحدة فقط. إن فقدته فأوقف الرمز ثم فعّله من جديد للحصول على غيره.',
   'unattended.totp.uriLabel': 'رابط الإعداد',
   'unattended.totp.done': 'تم',
-  'unattended.role.label': 'الجهاز الذي يدخل بهذه الطريقة يحصل على',
+  'unattended.role.label': 'مستوى الوصول',
   'unattended.role.controlLimitedCurrent': 'تحكم محدود (الحالي)',
   'unattended.needsTrust': 'عيّن كلمة مرور الجهاز أولًا.',
   'unattended.logonScreen.label': 'وأيضًا على شاشة تسجيل الدخول',
@@ -451,8 +450,7 @@ export const ar: Dictionary = {
     'القبول فقط عندما تكون هذه النافذة مفتوحة',
   'access.heading':
     'إعدادات الوصول',
-  'access.explain':
-    'تعمل هذه النافذة بصلاحيات المسؤول. ما تغيّره هنا يُطبَّق فورًا على خدمة Lumepeer التي تستضيف هذا الجهاز.',
+  'access.explain': 'تُطبَّق التغييرات فورًا على خدمة Lumepeer في هذا الجهاز.',
   'book.heading': 'الأجهزة المحفوظة',
   'book.explain': 'الأجهزة الموثوقة وحدها يمكنها تجربة كلمة مرور الجهاز.',
   'book.empty': 'لا توجد أجهزة محفوظة بعد. احفظ جهازًا من بطاقة اتصاله.',

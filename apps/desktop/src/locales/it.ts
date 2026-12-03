@@ -17,8 +17,7 @@ export const it: Dictionary = {
   'consent.action.allowView': 'Consenti solo visualizzazione',
   'consent.action.allowFull': 'Consenti controllo completo',
   'consent.action.allowTerminal': 'Consenti terminale',
-  'consent.request.terminalBody':
-    'Chiede solo un terminale: una shell su questo computer, senza vedere lo schermo e senza tastiera né mouse. Può funzionare accanto alla sessione che ha il controllo.',
+  'consent.request.terminalBody': 'Chiede solo un terminale: una riga di comando su questo computer. Non vedrà lo schermo né userà mouse e tastiera.',
   'invite.create': 'Crea invito',
   'invite.refresh': 'Revoca il codice attuale e emettine uno nuovo',
   'invite.refresh.note': 'Il vecchio codice smette di funzionare.',
@@ -274,7 +273,7 @@ export const it: Dictionary = {
   'fileManager.download.badPath': 'L’host non invierà un file da quel percorso.',
   'fileManager.download.unreadable': 'Non è stato possibile leggere quel file sull’host.',
   'fileManager.download.tooMany': 'Troppi download insieme — attendi che uno finisca.',
-  'fm.hint': 'Trascina i file da un lato all’altro, oppure copiali e incollali. I file del desktop si possono rilasciare sul lato remoto.',
+  'fm.hint': 'Trascina i file tra i due lati, oppure copiali e incollali.',
   'fm.disconnect': 'Disconnetti',
   'fm.lost': 'La sessione ora non è raggiungibile — in attesa che torni.',
   'fm.back': 'Indietro',
@@ -433,7 +432,7 @@ export const it: Dictionary = {
     'Questo viene mostrato una sola volta. Se lo perdi, disattiva e riattiva il codice per ottenerne uno nuovo.',
   'unattended.totp.uriLabel': 'Link di configurazione',
   'unattended.totp.done': 'Fatto',
-  'unattended.role.label': 'Un dispositivo che accede in questo modo ottiene',
+  'unattended.role.label': 'Livello di accesso',
   'unattended.role.controlLimitedCurrent': 'controllo limitato (attuale)',
   'unattended.needsTrust': 'Imposta prima una password del dispositivo.',
   'unattended.logonScreen.label': 'Anche nella schermata di accesso',
@@ -455,8 +454,7 @@ export const it: Dictionary = {
     'Accetta solo con questa finestra aperta',
   'access.heading':
     'Impostazioni di accesso',
-  'access.explain':
-    'Questa finestra viene eseguita con diritti di amministratore. Ciò che modifichi qui vale subito per il servizio Lumepeer che serve questo dispositivo.',
+  'access.explain': 'Le modifiche valgono subito per il servizio Lumepeer di questo dispositivo.',
   'book.heading': 'Dispositivi salvati',
   'book.explain': 'Solo i dispositivi attendibili possono provare la password del dispositivo.',
   'book.empty': 'Ancora nessun dispositivo salvato. Salvane uno dalla sua scheda di connessione.',

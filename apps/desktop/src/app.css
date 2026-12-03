@@ -1597,6 +1597,18 @@ button.peer-card-face:disabled {
   margin-bottom: 20px;
 }
 
+/* "No pending requests" is for screen readers only. Laid out, it sat under
+   the full-height layout, out of sight until anything scrolled the window
+   (opening a settings tab did) and then showed as a bare page heading. */
+#app > .consent {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* While the Lumepeer service hosts this machine, a guest's request is
    answered in the service's own system dialog (ADR 0169 §5): this window only
    says so, in a line that covers nothing. */
