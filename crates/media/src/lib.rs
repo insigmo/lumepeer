@@ -21,7 +21,8 @@
 // (ADR 0007), `decode::macos_sandbox` (ADR 0019), `encode::windows` (ADR 0011),
 // `capture::windows` (ADR 0012) and `capture::macos` (ADR 0013). Every block in
 // all six carries a SAFETY note and is covered by tests, as §21 requires.
-// Nothing else in the crate may opt in.
+// Nothing else in the crate may opt in. `pixel_simd` does too, for the vector
+// loads and stores of the per-frame colour conversions (ADR 0178).
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -35,6 +36,11 @@ pub mod encode;
 pub mod error;
 pub mod export;
 pub mod jitter;
+#[allow(
+    unsafe_code,
+    reason = "SIMD loads and stores; each block carries its SAFETY note (ADR 0178)"
+)]
+mod pixel_simd;
 pub mod playout;
 pub mod record;
 pub mod sas;
