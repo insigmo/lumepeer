@@ -138,6 +138,10 @@ jobs:
         working-directory: apps/desktop
       - run: npm run ipc-contract
         working-directory: apps/desktop
+      # The legal texts every build ships (ADR 0175): every placeholder in
+      # legal/*.md is one legal.json defines, and the installer's RTF comes
+      # out pure ASCII. Placeholders still in legal.json only warn.
+      - run: node ci/render-legal.mjs --check
 
   media:
     name: media backends (linux)

@@ -49,4 +49,11 @@ Ninja-build.Ninja`); without it libopus would be compiled unoptimised
 
 ## License
 
-See the repository for license information.
+Proprietary, all rights reserved: see [LICENSE](LICENSE). The application is
+used under the End User License Agreement and described by the Privacy Policy
+in [`legal/`](legal/), in English and Russian; both ship with every installer
+and in the app's About screen, with the party details of
+[`legal/legal.json`](legal/legal.json) filled in at build time
+(`ci/render-legal.mjs`, [ADR 0175](docs/adr/0175-the-legal-texts-ship-with-every-build.md)).
+Third-party components keep their own licenses; the notices are generated for
+each build and shown in About.

@@ -1,0 +1,12 @@
+{
+  "_readme": "The ONE place the legal texts take their party details from (ADR 0175). Every value in square brackets is a placeholder the owner replaces; ci/render-legal.mjs substitutes them into legal/*.md at build time and warns while any placeholder is left. Nothing else needs editing: the installer, the About screen and the published texts all follow from here.",
+  "holder": "[RIGHTS HOLDER: full legal name of the person or company]",
+  "address": "[POSTAL ADDRESS of the rights holder]",
+  "email": "[CONTACT E-MAIL for legal and privacy requests]",
+  "country_en": "[COUNTRY whose law governs, in English, e.g. the Republic of Poland]",
+  "country_ru": "[СТРАНА, чьё право применяется, по-русски, например Республика Польша]",
+  "servers_en": "[COUNTRY where the relay and licence servers are hosted, in English]",
+  "servers_ru": "[СТРАНА размещения серверов ретрансляции и лицензий, по-русски]",
+  "effective_date": "2026-12-03",
+  "first_year": "2026"
+}

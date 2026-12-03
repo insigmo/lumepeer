@@ -1,11 +1,12 @@
 {
   "name": "lumepeer-desktop-ui",
   "private": true,
+  "license": "UNLICENSED",
   "version": "0.0.179",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "node ../../ci/render-legal.mjs --no-notices && vite",
+    "build": "node ../../ci/render-legal.mjs && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "tauri": "tauri",
