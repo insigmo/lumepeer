@@ -42,3 +42,16 @@ for BIN in "${APP}"/Contents/MacOS/*; do
   fi
   AUTHORITY="${THIS}"
 done
+
+# A Developer ID build (ADR 0176) must also pass Gatekeeper, and a notarized
+# one must carry its stapled ticket, or a Mac without network asks Apple first.
+if [[ "${LUMEPEER_MACOS_SIGNING:-}" == developer-id ]]; then
+  if [[ "${AUTHORITY}" != "Developer ID Application:"* ]]; then
+    echo "::error::the Developer ID row is signed by ${AUTHORITY}" >&2
+    exit 1
+  fi
+  if [[ "${LUMEPEER_MACOS_NOTARIZED:-}" == 1 ]]; then
+    xcrun stapler validate "${APP}"
+    spctl --assess --type execute --verbose=2 "${APP}"
+  fi
+fi
