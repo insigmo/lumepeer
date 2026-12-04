@@ -518,7 +518,7 @@ export const it: Dictionary = {
   'quality.fallback.noAnswer': (transport) => `${transport}: nessuna risposta`,
   'quality.fallback.lost': (transport) => `${transport}: connessione interrotta`,
   'quality.fallback.failed': (transport) => `${transport}: connessione non riuscita`,
-  'quality.rttLabel': 'Round trip',
+  'quality.rttLabel': 'Andata e ritorno',
   'quality.lossLabel': 'Fotogrammi persi',
   'quality.goodputLabel': 'Ricevuto',
   'quality.bitrateLabel': 'Invio a',
