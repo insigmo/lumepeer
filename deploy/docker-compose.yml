@@ -1,36 +1,76 @@
-# Self-hosted Iroh relay for Lumepeer (docs/relay-deployment.md).
+# Lumepeer's own servers on one machine (docs/relay-deployment.md, ADR 0177):
+# the iroh relay and the license broker, each under its own DNS name.
+#
+#     sudo deploy/setup.sh --relay relay.example.com \
+#                          --broker license.example.com \
+#                          --email admin@example.com
+#
+# does everything below on a fresh Debian or Ubuntu server. By hand: fill in
+# deploy/.env (RELAY_HOST, BROKER_HOST, ACME_EMAIL) and deploy/broker.env
+# (`docker compose run --rm broker keygen`), render relay.local.toml from
+# relay.toml, then `docker compose up -d --build`.
+#
+# Both services want ports 80 and 443 of the one public address, so `edge`
+# (stock nginx) owns them and routes by name without terminating TLS: port
+# 443 by the SNI of the TLS handshake, port 80 by the Host header. The relay
+# and Caddy (in front of the broker) each run their own Let's Encrypt and
+# their own TLS behind it, which is why both ACME challenges still work.
 #
 # The relay is dumb by design: it only forwards encrypted QUIC packets
 # between peers that already know each other's public keys, so hosting one
-# adds availability, never trust (§7).
+# adds availability, never trust (§7). The broker holds the license database
+# (a SQLite file in the `broker-data` volume — back it up).
 #
-# The image tag tracks the `iroh = "=1.3.0"` pin of the workspace manifest,
-# and moving one without the other is a protocol mismatch, not a version
-# skew: a 0.9x relay does not serve 1.0 clients at all. Bump both in the same
-# PR, the way §5 treats every other iroh pin.
+# The relay image tag tracks the `iroh = "=1.3.0"` pin of the workspace
+# manifest, and moving one without the other is a protocol mismatch, not a
+# version skew: a 0.9x relay does not serve 1.0 clients at all. Bump both in
+# the same PR, the way §5 treats every other iroh pin.
 #
-# Configuration is a file, not flags. The 1.0 relay binary takes exactly two
-# arguments — `--dev` and `--config-path` — so everything to set lives in
-# `relay.toml` next to this file: the hostname whose DNS record points here,
-# the ACME contact address, and the per-client limits.
+# Open in the firewall: 80/tcp, 443/tcp, and 7842/udp (QUIC address
+# discovery — this is what tells a peer how the world sees it, which is what
+# makes hole punching succeed and keeps sessions off the relay in the first
+# place). Nothing else needs exposing.
 #
-# Open in the firewall: 80/tcp (ACME challenge), 443/tcp (client relaying),
-# 7842/udp (QUIC address discovery — this is what tells a peer how the world
-# sees it, which is what makes hole punching succeed and keeps sessions off
-# the relay in the first place). Nothing else needs exposing.
+# Logs go to journald, which setup.sh limits to 30 days: the privacy policy
+# promises server logs are not kept longer, and nothing here logs a user's IP
+# address as a matter of routine (no access logs; relay and edge at warnings).
+
+x-logging: &logging
+  driver: journald
+  options:
+    tag: "lumepeer-{{.Name}}"
 
 services:
+  edge:
+    image: nginx:1.29-alpine
+    container_name: lumepeer-edge
+    restart: unless-stopped
+    depends_on: [iroh-relay, caddy]
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    environment:
+      RELAY_HOST: ${RELAY_HOST:?set RELAY_HOST in deploy/.env}
+      BROKER_HOST: ${BROKER_HOST:?set BROKER_HOST in deploy/.env}
+      # The image's entrypoint renders /etc/nginx/templates/*.template with
+      # these two, into /etc/nginx itself rather than conf.d, because the
+      # routing needs a `stream` block at the top level.
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+    logging: *logging
+
   iroh-relay:
     image: n0computer/iroh-relay:v1.3.0
     container_name: lumepeer-relay
     restart: unless-stopped
+    environment:
+      RUST_LOG: warn
     ports:
-      - "80:80/tcp" # ACME HTTP-01 challenge only
-      - "443:443/tcp" # relayed client traffic over TLS
       - "7842:7842/udp" # QUIC address discovery
     volumes:
       - relay-data:/data
-      - ./relay.toml:/config/relay.toml:ro
+      - ./relay.local.toml:/config/relay.toml:ro
     command:
       - "--config-path"
       - "/config/relay.toml"
@@ -43,6 +83,36 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: lumepeer-caddy
+    restart: unless-stopped
+    depends_on: [broker]
+    environment:
+      BROKER_HOST: ${BROKER_HOST:?set BROKER_HOST in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    logging: *logging
+
+  broker:
+    build:
+      context: ..
+      dockerfile: services/broker/Dockerfile
+    image: lumepeer-broker:local
+    container_name: lumepeer-broker
+    restart: unless-stopped
+    # LUMEPEER_BROKER_SIGNING_KEY and LUMEPEER_BROKER_WEBHOOK_SECRET;
+    # `docker compose run --rm broker keygen` prints a fresh pair.
+    env_file: broker.env
+    volumes:
+      - broker-data:/data
+    logging: *logging
 
 volumes:
   relay-data:
+  caddy-data:
+  broker-data:

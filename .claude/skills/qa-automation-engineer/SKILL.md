@@ -158,6 +158,14 @@ cargo test --workspace --no-fail-fast -j 4
 cargo llvm-cov report --summary-only --ignore-filename-regex '(tests/fuzz|aom-sys/vendor|\.cargo)'
 ```
 
+Set `CARGO_TARGET_DIR` to a directory of its own (for example
+`target/llvm-cov-target`) before `show-env`: with the shared one set, it
+instruments the shared target in place and every other worktree rebuilds.
+The instrumented workspace takes about 15 GB; on 2026-12-04 a re-run filled
+C: to 0 bytes. Check free space first and delete the directory afterwards.
+A child process the test kills (the broker's `Drop`) writes no profile, so
+its code shows 0 % however many tests drive it.
+
 TypeScript (`apps/desktop`):
 
 ```bash

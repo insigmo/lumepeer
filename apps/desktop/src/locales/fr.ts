@@ -19,7 +19,7 @@ export const fr: Dictionary = {
   'consent.action.allowView': 'Autoriser l\'affichage seul',
   'consent.action.allowFull': 'Autoriser le contrôle total',
   'consent.action.allowTerminal': 'Autoriser le terminal',
-  'consent.request.terminalBody': 'Seul un terminal est demandé : une ligne de commande sur cet ordinateur. Ni l’écran, ni la souris, ni le clavier.',
+  'consent.request.terminalBody': 'Seul un terminal est demandé : une ligne de commande sur cet ordinateur. Cette personne ne verra pas l’écran et n’utilisera ni la souris ni le clavier.',
   'invite.create': 'Créer une invitation',
   'invite.refresh': 'Révoquer le code actuel et en émettre un nouveau',
   'invite.refresh.note': 'L’ancien code ne fonctionnera plus.',

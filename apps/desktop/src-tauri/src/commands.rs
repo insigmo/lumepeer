@@ -5150,8 +5150,9 @@ pub async fn audit_list(
 /// Served from Rust rather than hardcoded in the webview so the filter cannot
 /// drift away from what `audit_store::event_columns` actually writes.
 #[tauri::command]
-pub fn audit_kinds() -> Vec<&'static str> {
-    lumepeer_runtime::audit_store::EVENT_KINDS.to_vec()
+pub fn audit_kinds(window: Window) -> Result<Vec<&'static str>, IpcError> {
+    check_window(&window)?;
+    Ok(lumepeer_runtime::audit_store::EVENT_KINDS.to_vec())
 }
 
 /// Whether this host is keeping an audit log at all (§15).
@@ -5445,6 +5446,42 @@ mod tests {
     )]
 
     use super::*;
+
+    /// Every IPC command asks which window called it before it does anything
+    /// (§2.3, §13): the capability files are one half of that rule, a
+    /// `check_*` call in the command is the other, and a command without one
+    /// would answer any window a capability ever let reach it. Batch 10 of
+    /// docs/release-readiness found exactly one, `audit_kinds`.
+    #[test]
+    fn every_command_checks_its_window() {
+        let source = include_str!("commands.rs");
+        let mut commands = 0;
+        let mut unchecked = Vec::new();
+        // Spelled in two halves so this test is not itself one of the chunks.
+        for chunk in source.split(concat!("#[tauri::", "command]")).skip(1) {
+            let Some(name) = chunk
+                .split("fn ")
+                .nth(1)
+                .and_then(|rest| rest.split(['(', '<']).next())
+            else {
+                continue;
+            };
+            // The body ends at the first line that closes an item.
+            let body = chunk.split("\n}\n").next().unwrap_or(chunk);
+            commands += 1;
+            if !body.contains("check_") {
+                unchecked.push(name.trim().to_owned());
+            }
+        }
+        assert!(
+            commands > 90,
+            "found only {commands} commands; the scan is broken"
+        );
+        assert!(
+            unchecked.is_empty(),
+            "commands without a window check: {unchecked:?}"
+        );
+    }
 
     #[test]
     fn a_plain_recording_name_passes() {
