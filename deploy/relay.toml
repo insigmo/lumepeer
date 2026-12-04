@@ -2,8 +2,8 @@
 #
 # Read by `iroh-relay --config-path`; the field names are those of the 1.0
 # relay's own config, so anything not listed here keeps that binary's default.
-# Replace `relay.example.com` with the DNS name that points at this machine and
-# put a reachable address in `contact` before starting it.
+# deploy/setup.sh copies it to relay.local.toml (gitignored) with `hostname`
+# and `contact` filled in; that copy is what the container reads.
 
 # Forward traffic between peers. Set to false for a holepunch-only relay: it
 # then answers address discovery and nothing else, which costs no bandwidth

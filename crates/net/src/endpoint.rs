@@ -142,9 +142,22 @@ pub struct PeerEndpoint {
 /// relay; with neither set, iroh's default public relay fleet is used.
 pub const RELAY_URL_ENV: &str = "LUMEPEER_RELAY_URL";
 
+/// The relay a release build was given (`LUMEPEER_DEFAULT_RELAY_URL` at
+/// compile time; the release workflow takes it from the repository variable
+/// of the same name, ADR 0177). It stands where `[network].relay_url` would,
+/// so a config file or `LUMEPEER_RELAY_URL` still wins over it. A build
+/// without it keeps the public fleet.
+#[must_use]
+pub fn built_in_relay() -> Option<&'static str> {
+    option_env!("LUMEPEER_DEFAULT_RELAY_URL")
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+}
+
 /// Points a builder at a specific relay: `LUMEPEER_RELAY_URL` first, then
 /// whatever `[network].relay_url` of the config carried (§7 fallback path,
-/// docs/relay-deployment.md). With neither set, the public fleet is used,
+/// docs/relay-deployment.md), then the relay the build was given
+/// ([`built_in_relay`]). With none of them, the public fleet is used,
 /// narrowed to the one relay this machine reaches quickest, with the rest
 /// held in reserve off the map (ADR 0097, ADR 0098).
 ///
@@ -163,7 +176,9 @@ async fn with_relay(
 ) -> (EndpointBuilder, Option<Fleet>) {
     let named = match std::env::var(RELAY_URL_ENV) {
         Ok(from_env) => Some((RELAY_URL_ENV, from_env)),
-        Err(_) => configured.map(|from_config| ("[network].relay_url", from_config.to_owned())),
+        Err(_) => configured
+            .map(|from_config| ("[network].relay_url", from_config.to_owned()))
+            .or_else(|| built_in_relay().map(|built| ("the build", built.to_owned()))),
     };
     let Some((source, url)) = named else {
         // Nobody named one, so this node keeps the public fleet — narrowed to

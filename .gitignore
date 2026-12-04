@@ -67,3 +67,9 @@ tools/codec-bench/target*
 # every build (ci/render-legal.mjs, ADR 0175)
 apps/desktop/public/legal/
 apps/desktop/src-tauri/legal/
+
+# deploy/setup.sh output: server-only secrets and names (ADR 0177).
+deploy/.env
+deploy/broker.env
+deploy/broker.env.new
+deploy/relay.local.toml
