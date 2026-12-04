@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.163"
+version = "0.0.179"
 dependencies = [
  "argon2",
  "blake3",
@@ -736,7 +736,6 @@ dependencies = [
  "iroh-base",
  "postcard",
  "rand",
- "rand_core 0.10.1",
  "serde",
  "serde_json",
  "sha1",
@@ -744,12 +743,11 @@ dependencies = [
  "spake2",
  "thiserror",
  "toml",
- "tracing",
 ]
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.163"
+version = "0.0.179"
 dependencies = [
  "blake3",
  "iroh-base",

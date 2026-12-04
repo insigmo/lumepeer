@@ -1895,7 +1895,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.153"
+version = "0.0.179"
 dependencies = [
  "argon2",
  "blake3",
@@ -1905,7 +1905,6 @@ dependencies = [
  "iroh-base",
  "postcard",
  "rand",
- "rand_core 0.10.1",
  "serde",
  "serde_json",
  "sha1",
@@ -1913,7 +1912,6 @@ dependencies = [
  "spake2",
  "thiserror 2.0.21",
  "toml",
- "tracing",
 ]
 
 [[package]]
@@ -1928,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.153"
+version = "0.0.179"
 dependencies = [
  "blake3",
  "iroh-base",
@@ -1941,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.153"
+version = "0.0.179"
 dependencies = [
  "blake3",
  "chacha20poly1305",
