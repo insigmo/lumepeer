@@ -145,4 +145,6 @@ pub mod close_code {
     /// The free plan's daily session time of the closing side is used up
     /// (ADR 0172).
     pub const FREE_LIMIT: &str = "FREE_LIMIT";
+    /// The peer stopped reading its control stream (ADR 0180).
+    pub const BACKLOG: &str = "BACKLOG";
 }

@@ -11,6 +11,7 @@
     reason = "binary crate: `pub` marks the HTTP surface of §12.2, not a library API"
 )]
 
+mod admin;
 mod db;
 mod routes {
     pub mod license;
@@ -129,16 +130,49 @@ pub fn app(state: AppState) -> Router {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().json().init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = admin::parse(&args)?;
+    if command == admin::Command::Keygen {
+        print!("{}", admin::keygen());
+        return Ok(());
+    }
 
+    tracing_subscriber::fmt().json().init();
     let database_url =
         std::env::var("LUMEPEER_BROKER_DB").unwrap_or_else(|_| "sqlite://broker.db".to_owned());
     let pool = db::connect(&database_url).await?;
 
+    match command {
+        admin::Command::Serve => serve(pool).await,
+        admin::Command::Grant {
+            plan,
+            days,
+            account,
+        } => {
+            let key = admin::grant(&pool, plan, days, account, now_secs()).await?;
+            // The one line the owner hands the customer; nothing else on stdout.
+            println!("{key}");
+            Ok(())
+        }
+        admin::Command::Revoke { account } => admin::revoke(&pool, &account, now_secs()).await,
+        admin::Command::Sweep => {
+            let report = db::sweep(&pool, now_secs(), admin::RETENTION_SECS).await?;
+            println!("{report:?}");
+            Ok(())
+        }
+        admin::Command::Keygen => Ok(()),
+    }
+}
+
+/// How often the server runs the retention sweep.
+const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_hours(1);
+
+async fn serve(pool: SqlitePool) -> anyhow::Result<()> {
     let signing_key = {
         let hex = std::env::var(SIGNING_KEY_ENV).map_err(|_| {
             anyhow::anyhow!(
-                "{SIGNING_KEY_ENV} is required: the broker refuses to sign with a default key"
+                "{SIGNING_KEY_ENV} is required: the broker refuses to sign with a default key \
+                 (`lumepeer-broker keygen` makes one)"
             )
         })?;
         let bytes = decode_hex32(&hex)
@@ -149,6 +183,23 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("{WEBHOOK_SECRET_ENV} is required"))?
         .into_bytes();
     let key_id = parse_key_id(std::env::var(KEY_ID_ENV).ok().as_deref())?;
+
+    // The retention the privacy policy promises (ADR 0177), hourly; the first
+    // tick fires at once, so a broker that was down for a while catches up.
+    let sweeper = pool.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(SWEEP_INTERVAL);
+        loop {
+            every.tick().await;
+            match db::sweep(&sweeper, now_secs(), admin::RETENTION_SECS).await {
+                Ok(report) if report != db::SweepReport::default() => {
+                    tracing::info!(?report, "retention sweep deleted expired records");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::error!(%error, "retention sweep failed"),
+            }
+        }
+    });
 
     let state = AppState {
         pool,

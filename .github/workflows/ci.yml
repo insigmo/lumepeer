@@ -29,6 +29,10 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all -- --check
+      # §15: no log call prints a password, key, token, ticket, clipboard or
+      # keystroke (docs/release-readiness/10-leftovers.md item 5).
+      - name: No secret in a log call
+        run: python3 ci/check-log-secrets.py
 
   # Design doc §19 phase 0: the workspace builds, is clippy-clean and passes
   # its tests on Windows, Linux and macOS. `eb90617` dropped this job on

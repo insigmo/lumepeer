@@ -1,0 +1,11 @@
+# The broker image (services/broker/Dockerfile) is built with the repository
+# as its context; none of this is needed for it.
+.git
+.claude
+target
+**/node_modules
+apps/desktop/dist
+deploy/broker.env
+deploy/.env
+deploy/relay.local.toml
+e2e

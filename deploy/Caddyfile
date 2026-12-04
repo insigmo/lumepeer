@@ -1,0 +1,11 @@
+# TLS in front of the license broker (deploy/docker-compose.yml, ADR 0177).
+# Caddy gets and renews the certificate itself; no `log` directive, so no
+# access log — the privacy policy says the broker does not record users' IP
+# addresses as a matter of routine.
+{
+	email {$ACME_EMAIL}
+}
+
+{$BROKER_HOST} {
+	reverse_proxy broker:8080
+}

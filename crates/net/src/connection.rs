@@ -512,6 +512,13 @@ pub const CLOSE_RESTARTING: u32 = 9;
 /// up (ADR 0172). Nothing comes back from dialing again before that side's
 /// midnight, so a guest that reads it does not.
 pub const CLOSE_FREE_LIMIT: u32 = 10;
+/// QUIC application close code for a peer that stopped reading its control
+/// stream: so many messages for it queued up behind a stalled writer that
+/// this side ended the connection rather than drop one of them and leave a
+/// hole in a stream both sides treat as reliable and ordered (ADR 0180).
+/// Nothing reads it specially: a session ended with it is parked and resumed
+/// like one whose link was lost.
+pub const CLOSE_BACKLOG: u32 = 11;
 
 /// Close code and reason string that a framing error must close the stream
 /// with (§9.1, §18).
