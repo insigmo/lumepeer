@@ -21895,7 +21895,7 @@ mod tests {
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "timed out waiting for the announced display modes"
+                "timed out waiting for the announced display modes; the guest last saw {current:?}"
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

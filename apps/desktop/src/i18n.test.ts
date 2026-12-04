@@ -57,6 +57,52 @@ describe('i18n', () => {
     }
   });
 
+  it('leaves no English text untranslated outside the terms every language shares', () => {
+    // A value identical to the English one is either a word the language
+    // shares (Terminal, Chat, kbit/s, a plan's name) or a string nobody
+    // translated. The first kind is listed here by key; anything else equal
+    // to English is the second kind. Found this way: Italian's round-trip
+    // label shipped as "Round trip".
+    const SHARED = new Set<TranslationKey>([
+      'chat.logLabel',
+      'chat.open',
+      'connections.actions',
+      'connections.offline',
+      'connections.online',
+      'files.directory',
+      'fm.col.name',
+      'freePlan.minutes',
+      'license.plan',
+      'license.plan.team',
+      'quality.fpsValue',
+      'quality.kbps',
+      'quality.path.direct',
+      'quality.transport.iroh',
+      'settings.tab.system',
+      'stats.bitrate',
+      'stats.unit.kbps',
+      'system.theme.system',
+      'system.updates',
+      'system.version',
+      'terminal.heading',
+      'toolbar.chat',
+      'toolbar.display.scaled',
+      'toolbar.mic',
+      'toolbar.terminal',
+    ]);
+    const untranslated: string[] = [];
+    for (const locale of SUPPORTED_LOCALES) {
+      if (locale === 'en') continue;
+      for (const key of ALL_KEYS) {
+        const english = t('en', key, 'X');
+        if (!SHARED.has(key) && /[a-z]{3,}/.test(english) && t(locale, key, 'X') === english) {
+          untranslated.push(`${locale} ${key}: ${english}`);
+        }
+      }
+    }
+    expect(untranslated).toEqual([]);
+  });
+
   it('interpolates the peer name into the request title', () => {
     expect(t('en', 'consent.request.title', 'guest-ab12')).toBe('guest-ab12 wants to connect');
   });
