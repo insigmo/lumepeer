@@ -222,9 +222,15 @@ impl LicenseToken {
     }
 
     /// Whether `now` (Unix seconds) is inside `[not_before, expires_at]`.
+    ///
+    /// The broker stamps `not_before` with its own clock at the moment it
+    /// issues the token, so a device whose clock runs a second behind would
+    /// otherwise reject the token it was just handed. The start is allowed
+    /// the same skew [`honour_proof`] allows; the end is not.
     #[must_use]
     pub const fn is_valid_at(&self, now: u64) -> bool {
-        now >= self.not_before && now <= self.expires_at
+        now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= self.not_before
+            && now <= self.expires_at
     }
 
     /// Seconds left before `expires_at`, saturating at zero.
@@ -692,6 +698,26 @@ mod tests {
         assert_eq!(issued.warning_crossed(700, 800), None);
         // Crossing 60 seconds left.
         assert_eq!(issued.warning_crossed(900, 950), Some(60));
+    }
+
+    /// A device whose clock is a little behind the broker's takes the token
+    /// it was just issued; one far behind, or past the end, does not.
+    #[test]
+    fn the_start_of_the_window_allows_clock_skew_and_the_end_does_not() {
+        let issued = token(Plan::Pro, 10_000, 20_000);
+        assert!(issued.is_valid_at(10_000 - 1));
+        assert!(issued.is_valid_at(10_000 - LICENSE_REQUEST_MAX_SKEW_SECS));
+        assert!(!issued.is_valid_at(10_000 - LICENSE_REQUEST_MAX_SKEW_SECS - 1));
+        assert!(issued.is_valid_at(20_000));
+        assert!(!issued.is_valid_at(20_001));
+        let mut guard = LicenseGuard::new(Some(issued), 9_999);
+        assert!(matches!(
+            guard.evaluate(9_999),
+            LicenseDecision::Allow {
+                plan: Plan::Pro,
+                ..
+            }
+        ));
     }
 
     #[test]
