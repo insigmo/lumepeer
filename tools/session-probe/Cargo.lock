@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.179"
+version = "0.0.180"
 dependencies = [
  "argon2",
  "blake3",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.179"
+version = "0.0.180"
 dependencies = [
  "blake3",
  "iroh-base",
