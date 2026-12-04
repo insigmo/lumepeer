@@ -121,6 +121,13 @@ Walk each module against this list. Each hit becomes a test.
   real server compares its stale `now` with the server's fresh one; that is
   how the device-behind-the-broker skew bug surfaced. Check the product's
   tolerance, not the test's timing.
+- **Another tree's binary in the shared target.** Worktrees that share one
+  `CARGO_TARGET_DIR` overwrite each other's `target/debug/<bin>`, and a
+  fresh `cargo build` of this tree does not always put its own back (the
+  dep-info is rewritten, the hardlinked binary keeps its old mtime, so no
+  mtime check can tell). Symptom: a driven worker behaves like old code
+  (2026-12-04: the decoder worker answered with OpenH264 errors months after
+  ADR 0162). Touch the package's `main.rs` and build it again, then rerun.
 - **CRLF working copy.** Scripts that patch sources must match CRLF.
 - **Shared target dir and disk.** Use the main checkout's `CARGO_TARGET_DIR`,
   `-j 4`, `CARGO_INCREMENTAL=0` when C: is low; libaom needs `NASM` set.
