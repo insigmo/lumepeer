@@ -293,6 +293,22 @@ fn announces_media_fault(
 /// a real terminal has anyway (ADR 0079).
 const TERMINAL_QUEUE_FRAMES: usize = 16;
 
+/// How many control messages one connection queues for its writer task before
+/// the peer counts as no longer reading (ADR 0180).
+///
+/// The actor never waits on a writer, and it runs every command and event
+/// already waiting before the writer it woke gets a turn — on one worker the
+/// woken writer sits in that worker's LIFO slot until the actor yields. One
+/// turn can therefore queue a whole burst: a grant alone is the device name,
+/// the role, the session grants, a media fault, the monitor list and the
+/// display modes. The old eight slots dropped the rest of such a burst, which
+/// is how a guest sometimes never heard its display modes (the macOS flake of
+/// `display_mode_needs_its_own_grant_and_the_real_list_arrives_once_granted`).
+/// A slot is only allocated when used, so this is a ceiling for a peer whose
+/// stream has stopped moving, not a buffer every connection pays for: QUIC
+/// already holds what the network is merely slow to carry.
+const CONTROL_QUEUE_MESSAGES: usize = 1024;
+
 /// Capacity of the notification broadcast. Listeners that fall behind lag;
 /// nothing in the actor's own progress depends on them.
 const NOTIFY_CAPACITY: usize = 32;
@@ -10405,7 +10421,7 @@ impl Actor {
     ) {
         self.next_connection_id = self.next_connection_id.wrapping_add(1);
         let id = self.next_connection_id;
-        let (outbound_tx, mut outbound_rx) = mpsc::channel::<MessageKind>(8);
+        let (outbound_tx, mut outbound_rx) = mpsc::channel::<MessageKind>(CONTROL_QUEUE_MESSAGES);
         let quic = connection.connection().clone();
         let peer_minor = connection.peer_minor();
         let session_id = connection.session_id();
@@ -10507,15 +10523,40 @@ impl Actor {
 
     /// Queues one message on a peer's connection without ever blocking the
     /// actor loop on a slow or stalled writer.
+    ///
+    /// No message is ever dropped from a live connection (ADR 0180). The
+    /// control stream is reliable and ordered, and both sides build on that:
+    /// a guest that misses one grant or list never asks for it again. So a
+    /// peer that has let [`CONTROL_QUEUE_MESSAGES`] pile up loses the whole
+    /// connection instead, closed with [`CLOSE_BACKLOG`] and resumed like a
+    /// lost link, rather than a message out of the middle of it.
+    ///
+    /// [`CLOSE_BACKLOG`]: lumepeer_net::connection::CLOSE_BACKLOG
     fn send_to(&mut self, peer: &NodeId, kind: MessageKind) {
         let Some(handle) = self.connections.get(peer) else {
             return;
         };
-        if handle.outbound.try_send(kind).is_err() {
-            tracing::warn!(
-                peer = %peer_tag(&self.install_salt, peer),
-                "dropping a control message: the connection is gone or backed up"
-            );
+        match handle.outbound.try_send(kind) {
+            Ok(()) => {}
+            // The writer task has ended with its connection; the reader
+            // reports `Closed`, and nothing is left to say on this one.
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                tracing::debug!(
+                    peer = %peer_tag(&self.install_salt, peer),
+                    "a control message for a connection that is gone"
+                );
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                tracing::warn!(
+                    peer = %peer_tag(&self.install_salt, peer),
+                    queued = CONTROL_QUEUE_MESSAGES,
+                    "the peer stopped reading its control stream; closing the connection"
+                );
+                handle.connection.close(
+                    lumepeer_net::connection::CLOSE_BACKLOG.into(),
+                    lumepeer_net::error::close_code::BACKLOG.as_bytes(),
+                );
+            }
         }
     }
 
@@ -27674,6 +27715,134 @@ mod tests {
         .expect("chat in a granted session arrives");
         assert_eq!(transcript.len(), 1);
         assert_eq!(transcript[0].text, "thanks");
+    }
+
+    /// A burst of control messages queued in one actor turn, before the
+    /// connection's writer task has had a chance to run, all reach the peer.
+    ///
+    /// The actor drains every command already waiting before it yields, and a
+    /// writer task woken from the actor's own worker waits in that worker's
+    /// LIFO slot until it does. So a turn that queues more messages than the
+    /// outbound channel holds used to drop the rest with only a warning — the
+    /// grant burst of `start_granted_session` losing its last message, the
+    /// display-mode list, was the macOS flake of
+    /// `display_mode_needs_its_own_grant_and_the_real_list_arrives_once_granted`.
+    /// A current-thread runtime makes that turn deterministic.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_burst_of_control_messages_in_one_actor_turn_is_not_dropped() {
+        use lumepeer_core::protocol::MessageKind;
+
+        const BURST: usize = 24;
+        let (host, _host_endpoint, _capture) = actor().await;
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        let ticket = InviteTicket::from_code(&invite.code).unwrap();
+        let addr = ticket.endpoint_addr().unwrap();
+        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let control = lumepeer_net::guest_handshake(
+            guest.connect_control(addr).await.unwrap(),
+            Role::ViewOnly,
+            postcard::to_allocvec(&ticket).unwrap(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        let (mut reader, mut writer) = control.split();
+        let label = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+        host.grant(label.clone(), Role::ViewOnly).await.unwrap();
+
+        // On one thread the spawned senders all run, in order, before the
+        // actor they wake: every command is queued before its turn starts.
+        let sends: Vec<_> = (0..BURST)
+            .map(|n| {
+                let host = host.clone();
+                let label = label.clone();
+                tokio::spawn(async move { host.chat_send(label, format!("line {n}")).await })
+            })
+            .collect();
+        for sent in sends {
+            sent.await.unwrap().unwrap();
+        }
+        // Answered behind every chat above on the same ordered stream.
+        writer.send(MessageKind::Ping(9)).await.unwrap();
+        let received = tokio::time::timeout(TIMEOUT, async {
+            let mut received = Vec::new();
+            loop {
+                match reader.recv().await.unwrap().kind {
+                    MessageKind::Chat { text } => received.push(text),
+                    MessageKind::Pong(9) => return received,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the host answers the ping");
+        let expected: Vec<String> = (0..BURST).map(|n| format!("line {n}")).collect();
+        assert_eq!(received, expected, "control messages were dropped");
+    }
+
+    /// ADR 0180's other half: a peer that stops reading altogether does not
+    /// grow the queue without bound, and does not lose messages out of the
+    /// middle of its stream either — it loses the connection, with the code
+    /// that says why.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_peer_that_stops_reading_loses_the_connection_not_a_message() {
+        let (host, _host_endpoint, _capture) = actor().await;
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        let ticket = InviteTicket::from_code(&invite.code).unwrap();
+        let addr = ticket.endpoint_addr().unwrap();
+        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let control = lumepeer_net::guest_handshake(
+            guest.connect_control(addr).await.unwrap(),
+            Role::ViewOnly,
+            postcard::to_allocvec(&ticket).unwrap(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        let quic = control.connection().clone();
+        // Held, never read: the stream stays open and stops moving.
+        let (_reader, _writer) = control.split();
+        let label = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+        host.grant(label.clone(), Role::ViewOnly).await.unwrap();
+
+        let text = "x".repeat(lumepeer_core::constants::CHAT_MAX_BYTES);
+        let mut sent = 0_usize;
+        tokio::time::timeout(TIMEOUT, async {
+            while quic.close_reason().is_none() {
+                if host.chat_send(label.clone(), text.clone()).await.is_err() {
+                    // The host already saw its own close come back.
+                    break;
+                }
+                sent += 1;
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("still open after {sent} unread chats"));
+        assert!(
+            sent > CONTROL_QUEUE_MESSAGES,
+            "closed after only {sent} chats"
+        );
+        tokio::time::timeout(TIMEOUT, async {
+            while quic.close_reason().is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the host closes the connection");
+        assert!(
+            quic.closed_by_peer_with(lumepeer_net::connection::CLOSE_BACKLOG),
+            "closed with {:?}",
+            quic.close_reason()
+        );
     }
 
     /// ADR 0089: a guest that stops resuming and connects again gets a new
