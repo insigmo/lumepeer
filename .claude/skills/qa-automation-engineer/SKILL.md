@@ -110,8 +110,24 @@ Walk each module against this list. Each hit becomes a test.
 - **Shared names.** A test that binds a fixed pipe name, port or file path
   collides with the installed app or another test — use per-run names
   (`HostChannel::at`, temp dirs, port 0).
-- **Stale sidecar.** `tests/integration` spawns `target/debug/lumepeer-decoder-worker`;
-  build it first or the test checks an old binary.
+- **Another package's binary.** `cargo test` never builds another package's
+  `[[bin]]`. `tests/integration` drives `lumepeer-broker` and
+  `lumepeer-decoder-worker`; find them with
+  `lumepeer_integration_tests::built_binary`, which panics on a missing or
+  stale binary, never with a silent `return`. Until 2026-12 the whole broker
+  suite "passed" in 0.00 s on every CI row. Build them first
+  (`cargo build -p lumepeer-broker -p lumepeer-decoder-worker`).
+- **Two clocks in one test.** A test that takes `now` once and then calls a
+  real server compares its stale `now` with the server's fresh one; that is
+  how the device-behind-the-broker skew bug surfaced. Check the product's
+  tolerance, not the test's timing.
+- **Another tree's binary in the shared target.** Worktrees that share one
+  `CARGO_TARGET_DIR` overwrite each other's `target/debug/<bin>`, and a
+  fresh `cargo build` of this tree does not always put its own back (the
+  dep-info is rewritten, the hardlinked binary keeps its old mtime, so no
+  mtime check can tell). Symptom: a driven worker behaves like old code
+  (2026-12-04: the decoder worker answered with OpenH264 errors months after
+  ADR 0162). Touch the package's `main.rs` and build it again, then rerun.
 - **CRLF working copy.** Scripts that patch sources must match CRLF.
 - **Shared target dir and disk.** Use the main checkout's `CARGO_TARGET_DIR`,
   `-j 4`, `CARGO_INCREMENTAL=0` when C: is low; libaom needs `NASM` set.
@@ -129,6 +145,18 @@ cargo llvm-cov report --summary-only | sort -k4 -n | head -40
 ```
 
 On Windows, `lumepeer-desktop`'s binary may need `__COMPAT_LAYER=RunAsInvoker`.
+
+`cargo llvm-cov --workspace` instruments only what `cargo test` builds, so
+the broker and the workers the integration tests spawn show 0 %. To count
+them, build them instrumented into the same target first:
+
+```bash
+source <(cargo llvm-cov show-env --export-prefix)
+cargo llvm-cov clean --workspace
+cargo build -p lumepeer-broker -p lumepeer-decoder-worker -p lumepeer-terminal-worker -p lumepeer-service
+cargo test --workspace --no-fail-fast -j 4
+cargo llvm-cov report --summary-only --ignore-filename-regex '(tests/fuzz|aom-sys/vendor|\.cargo)'
+```
 
 TypeScript (`apps/desktop`):
 

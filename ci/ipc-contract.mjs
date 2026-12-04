@@ -268,6 +268,134 @@ for (const file of tsFiles(WEBVIEW_SRC)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Per window: every command a window's own code invokes is allowed by that
+// window's capability.
+//
+// Tauri checks a call against the capabilities of the window it comes from,
+// so a command allowed for `main` and invoked from a `view-*` window is
+// refused at run time — and the webview swallows the refusal wherever the call
+// is best-effort. The Rust test `every_command_the_webview_names_is_allowed_by_
+// a_capability` only asks whether *some* capability allows the command; this
+// follows each page's module graph and asks the capability of the windows that
+// load it. It also catches an `invoke` of a command that does not exist at
+// all, which the shape check above skips because it only knows real names.
+
+/**
+ * Each page, and the capabilities of the windows that load it: a command it
+ * invokes must be allowed by at least one of them (none: it invokes nothing).
+ */
+const PAGES = {
+  "index.html": ["main.json"],
+  // The access-settings process loads its page into the window labelled
+  // `main` (access_settings.rs), so main.json is what governs it.
+  "access.html": ["main.json"],
+  "view.html": ["view.json"],
+  "hostbar.html": ["hostbar.json"],
+  "terminal.html": ["terminal.json"],
+  // Beside a view it is a `files-*` window; as a session of its own it takes
+  // the view's label, `view-*`, and with it view.json (view_windows.rs, ADR
+  // 0124) — which is how its close may end the session.
+  "files.html": ["files.json", "view.json"],
+  // The session indicator has no capability at all: it must invoke nothing.
+  "agentbar.html": [],
+};
+
+const DESKTOP = join(root, "apps", "desktop");
+const CAPABILITIES = join(DESKTOP, "src-tauri", "capabilities");
+
+/** The application commands a capability file allows. */
+function allowedCommands(file) {
+  const capability = JSON.parse(readFileSync(join(CAPABILITIES, file), "utf8"));
+  const allowed = new Set();
+  for (const permission of capability.permissions) {
+    const id = typeof permission === "string" ? permission : permission.identifier;
+    if (id.startsWith("allow-")) allowed.add(id.slice("allow-".length).replaceAll("-", "_"));
+  }
+  return allowed;
+}
+
+/** The local modules `file` imports, statically or with `import()`. */
+function localImports(file, source) {
+  const out = [];
+  const re = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+  for (let m = re.exec(source); m !== null; m = re.exec(source)) {
+    const target = resolve(dirname(file), m[1]).replace(/\.js$/, "");
+    out.push(target.endsWith(".ts") ? target : `${target}.ts`);
+  }
+  return out;
+}
+
+/** Every local module reachable from `entry`. */
+function moduleGraph(entry) {
+  const seen = new Set();
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    let source;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      continue; // a stylesheet or another import that is not a module here
+    }
+    seen.add(file);
+    // `import type` is erased at compile time: it loads nothing.
+    queue.push(...localImports(file, source.replace(/import\s+type[^;]*;/g, "")));
+  }
+  return seen;
+}
+
+const htmlPages = readdirSync(DESKTOP).filter((entry) => entry.endsWith(".html"));
+for (const page of htmlPages) {
+  if (!(page in PAGES)) {
+    fail(`apps/desktop/${page}`, "is a page with no entry in ipc-contract.mjs's PAGES table");
+  }
+}
+// Which pages load each module. A module several pages share is checked
+// against all of their capabilities together: its graph is module-level, so a
+// shared module's history call is "reached" from the view window just
+// because the toolbar imports one of its constants. A module only one page
+// loads — its entry module above all — is checked against that page alone.
+const pagesOf = new Map();
+for (const [page, capabilities] of Object.entries(PAGES)) {
+  if (!htmlPages.includes(page)) {
+    fail(`apps/desktop/${page}`, "is in ipc-contract.mjs's PAGES table but does not exist");
+    continue;
+  }
+  const html = readFileSync(join(DESKTOP, page), "utf8");
+  const script = /<script[^>]*type="module"[^>]*src="\/?([^"]+)"/.exec(html);
+  if (!script) {
+    fail(`apps/desktop/${page}`, "loads no module script");
+    continue;
+  }
+  for (const file of moduleGraph(join(DESKTOP, script[1]))) {
+    if (!pagesOf.has(file)) pagesOf.set(file, []);
+    pagesOf.get(file).push({ page, capabilities });
+  }
+}
+let invokesChecked = 0;
+for (const [file, pages] of pagesOf) {
+  const capabilities = [...new Set(pages.flatMap((entry) => entry.capabilities))];
+  const allowed = new Set(capabilities.flatMap((capability) => [...allowedCommands(capability)]));
+  const source = readFileSync(file, "utf8");
+  const rel = file.slice(root.length + 1).replaceAll("\\", "/");
+  const re = /\binvoke\s*(?:<[^()]*?>)?\s*\(\s*['"]([a-z][a-z0-9_]*)['"]/g;
+  for (let m = re.exec(source); m !== null; m = re.exec(source)) {
+    const where = `${rel}:${source.slice(0, m.index).split("\n").length} ${m[1]}`;
+    invokesChecked += 1;
+    if (!commands.has(m[1])) {
+      fail(where, "invokes a command that commands.rs does not define");
+    } else if (!allowed.has(m[1])) {
+      const loaders = pages.map((entry) => entry.page).join(", ");
+      fail(
+        where,
+        `is loaded by ${loaders}, and none of their windows' capabilities (${capabilities.join(", ") || "none"}) allows it`,
+      );
+    }
+  }
+}
+
 if (problems.length > 0) {
   console.error("ipc-contract: the webview and the Rust commands disagree\n");
   for (const problem of problems) console.error(`  ${problem}`);
@@ -278,4 +406,7 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log(`ipc-contract: ${checked} call sites agree with ${commands.size} commands`);
+console.log(
+  `ipc-contract: ${checked} call sites agree with ${commands.size} commands;` +
+    ` ${invokesChecked} invokes are allowed by their own window's capability`,
+);

@@ -221,12 +221,11 @@ impl LicenseToken {
         })
     }
 
-    /// Whether `now` (Unix seconds) is inside `[not_before, expires_at]`.
-    ///
-    /// The broker stamps `not_before` with its own clock at the moment it
-    /// issues the token, so a device whose clock runs a second behind would
-    /// otherwise reject the token it was just handed. The start is allowed
-    /// the same skew [`honour_proof`] allows; the end is not.
+    /// Whether `now` (Unix seconds) is inside `[not_before, expires_at]`,
+    /// allowing [`LICENSE_REQUEST_MAX_SKEW_SECS`] before `not_before`: the
+    /// broker stamps it with its own clock, and a device a second behind it
+    /// would otherwise read a license it has just been issued as not yet
+    /// valid.
     #[must_use]
     pub const fn is_valid_at(&self, now: u64) -> bool {
         now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= self.not_before
@@ -369,9 +368,7 @@ pub fn honour_proof(
     let (token, delegation) = proof.split_at(TOKEN_LEN);
     let token = LicenseToken::parse_and_verify(token, key).ok()?;
     let fresh_until = token.issued_at.saturating_add(LICENSE_OFFLINE_GRACE_SECS);
-    let inside = now.saturating_add(LICENSE_REQUEST_MAX_SKEW_SECS) >= token.not_before
-        && now <= token.expires_at
-        && now <= fresh_until;
+    let inside = token.is_valid_at(now) && now <= fresh_until;
     if !token.plan.is_paid() || !inside {
         return None;
     }
@@ -700,24 +697,28 @@ mod tests {
         assert_eq!(issued.warning_crossed(900, 950), Some(60));
     }
 
-    /// A device whose clock is a little behind the broker's takes the token
-    /// it was just issued; one far behind, or past the end, does not.
     #[test]
-    fn the_start_of_the_window_allows_clock_skew_and_the_end_does_not() {
-        let issued = token(Plan::Pro, 10_000, 20_000);
-        assert!(issued.is_valid_at(10_000 - 1));
-        assert!(issued.is_valid_at(10_000 - LICENSE_REQUEST_MAX_SKEW_SECS));
-        assert!(!issued.is_valid_at(10_000 - LICENSE_REQUEST_MAX_SKEW_SECS - 1));
-        assert!(issued.is_valid_at(20_000));
-        assert!(!issued.is_valid_at(20_001));
-        let mut guard = LicenseGuard::new(Some(issued), 9_999);
-        assert!(matches!(
-            guard.evaluate(9_999),
-            LicenseDecision::Allow {
-                plan: Plan::Pro,
-                ..
-            }
-        ));
+    fn a_fresh_token_is_honoured_by_a_clock_a_little_behind_the_brokers() {
+        // The broker stamps `not_before` with its own clock; a device whose
+        // clock is a second behind it just activated, and must not read its
+        // new license as "outside its validity window" — the same allowance
+        // `honour_proof` gives the host.
+        let not_before = 10_000;
+        for behind in [1, LICENSE_REQUEST_MAX_SKEW_SECS] {
+            let now = not_before - behind;
+            let mut guard = LicenseGuard::new(Some(token(Plan::Pro, not_before, 20_000)), now);
+            assert_eq!(
+                guard.evaluate(now),
+                LicenseDecision::Allow {
+                    plan: Plan::Pro,
+                    seconds_left: Some(20_000 - now)
+                },
+                "{behind} s behind"
+            );
+        }
+        let now = not_before - LICENSE_REQUEST_MAX_SKEW_SECS - 1;
+        let mut guard = LicenseGuard::new(Some(token(Plan::Pro, not_before, 20_000)), now);
+        assert!(matches!(guard.evaluate(now), LicenseDecision::Deny { .. }));
     }
 
     #[test]
@@ -944,5 +945,57 @@ mod tests {
         assert_eq!(expiry_warning_due(end, end - 60, None), Some(1));
         // Ended: not a warning any more.
         assert_eq!(expiry_warning_due(end, end + 1, None), None);
+    }
+
+    /// What `tests/fuzz/fuzz_targets/license_token.rs` asserts, held on every
+    /// run (CI only compiles the fuzz targets), and the stronger half the
+    /// fuzzer cannot reach: no single flipped bit anywhere in a real signed
+    /// token — signed prefix or signature — still verifies.
+    #[test]
+    fn no_bit_flip_of_a_signed_token_verifies() {
+        let key = signing_key().verifying_key();
+        let bytes = token(Plan::Pro, 1_000, 2_000).encode();
+        assert!(LicenseToken::parse_and_verify(&bytes, &key).is_ok());
+        // One bit of every byte, walking the bit position along, and every
+        // bit of the bytes whose meaning matters most: the version, the plan,
+        // and the first and last bytes of the signature. All of them would
+        // take ~18 s of debug-build signature checks for no more coverage.
+        let mut flips: Vec<(usize, u32)> = (0..bytes.len()).zip((0..8u32).cycle()).collect();
+        for at in [0, 21, SIGNED_PREFIX_LEN, TOKEN_LEN - 1] {
+            flips.extend((0..8).map(|bit| (at, bit)));
+        }
+        for (at, bit) in flips {
+            let mut flipped = bytes.clone();
+            flipped[at] ^= 1 << bit;
+            assert!(
+                LicenseToken::parse_and_verify(&flipped, &key).is_err(),
+                "flipping bit {bit} of byte {at} still verifies"
+            );
+        }
+        for len in [0, 1, TOKEN_LEN - 1, TOKEN_LEN + 1, 2 * TOKEN_LEN] {
+            let mut resized = bytes.clone();
+            resized.resize(len, 0);
+            assert!(
+                LicenseToken::parse_and_verify(&resized, &key).is_err(),
+                "{len}"
+            );
+        }
+    }
+
+    #[test]
+    fn random_bytes_never_verify() {
+        let key = signing_key().verifying_key();
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..2_000 {
+            let bytes: Vec<u8> = (0..TOKEN_LEN)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state.to_le_bytes()[0]
+                })
+                .collect();
+            assert!(LicenseToken::parse_and_verify(&bytes, &key).is_err());
+        }
     }
 }
