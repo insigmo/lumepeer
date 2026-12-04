@@ -78,8 +78,6 @@ impl Broker {
     /// does not come up, with what it printed: a broker that cannot start is
     /// a failure, never a skipped test.
     fn start_with_key_id(key_id: &str) -> Self {
-        let binary = broker_binary();
-
         // An ephemeral port picked by the OS, then released: the broker binds it
         // immediately afterwards. Good enough for a test, and it avoids a fixed
         // port colliding between parallel runs.
@@ -90,7 +88,12 @@ impl Broker {
         let mut database = std::env::temp_dir();
         database.push(format!("lumepeer-broker-test-{port}.db"));
         let _ = std::fs::remove_file(&database);
+        Self::start_on(database, port, key_id)
+    }
 
+    /// A broker serving `database` as it is, on `port`.
+    fn start_on(database: PathBuf, port: u16, key_id: &str) -> Self {
+        let binary = broker_binary();
         let stderr_path = database.with_extension("stderr.log");
         let stderr = std::fs::File::create(&stderr_path).unwrap();
         let child = Command::new(binary)
@@ -751,4 +754,54 @@ impl OutputWithDeadline for Command {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// ADR 0177: the owner sells a license by hand with `lumepeer-broker grant`
+/// on the server, and the Account Key it prints is all the customer needs.
+#[test]
+fn a_license_granted_on_the_command_line_activates_in_the_app() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let database = std::env::temp_dir().join(format!("lumepeer-broker-cli-{port}.db"));
+    let _ = std::fs::remove_file(&database);
+
+    let granted = Command::new(broker_binary())
+        .args(["grant", "--plan", "team", "--days", "30"])
+        .env(
+            "LUMEPEER_BROKER_DB",
+            format!("sqlite://{}", database.display()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        granted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&granted.stderr)
+    );
+    let key = String::from_utf8(granted.stdout).unwrap().trim().to_owned();
+    assert_eq!(
+        key.len(),
+        32,
+        "one Account Key on stdout and nothing else: {key:?}"
+    );
+
+    let broker = Broker::start_on(database, port, "7");
+    let now = now_secs();
+    let config = LicenseConfig {
+        broker_url: Some(broker.base.clone()),
+        verifying_key: Some(verifying_key()),
+    };
+    let mut client = LicenseClient::load(
+        &config,
+        Some(Box::new(HttpBroker::new(broker.base.clone()))),
+        None,
+        device(30),
+        now,
+    );
+    let status = client.activate(&key, now).unwrap();
+    assert_eq!(status.plan, Plan::Team);
+    assert!(status.licensed);
+    let ends = status.license_expires_at.unwrap();
+    assert!(ends.abs_diff(now + 30 * 86_400) < 60, "{ends} vs {now}");
 }

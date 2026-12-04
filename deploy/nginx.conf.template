@@ -1,0 +1,59 @@
+# The edge of deploy/docker-compose.yml: one public address, two services,
+# routed by name and never decrypted here (ADR 0177). ${RELAY_HOST} and
+# ${BROKER_HOST} are filled in from deploy/.env when the container starts.
+
+worker_processes auto;
+# Errors only: a warning line can carry a client's address, and the privacy
+# policy says the servers do not log those as a matter of routine.
+error_log /dev/stderr crit;
+
+events {
+    worker_connections 4096;
+}
+
+# 443: read the server name from the TLS ClientHello and pass the connection
+# through untouched, so the relay and Caddy each answer with their own
+# certificate — and each can pass Let's Encrypt's TLS-ALPN-01 challenge.
+stream {
+    map $ssl_preread_server_name $tls_upstream {
+        ${RELAY_HOST}  iroh-relay:443;
+        ${BROKER_HOST} caddy:443;
+        default        caddy:443;
+    }
+
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+    server {
+        listen 443;
+        ssl_preread on;
+        proxy_pass $tls_upstream;
+        # A relayed session is one long-lived connection.
+        proxy_timeout 1h;
+    }
+}
+
+# 80: the relay's captive-portal probe and Caddy's HTTP-01 challenge and
+# redirect, routed by Host.
+http {
+    access_log off;
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+    server {
+        listen 80;
+        server_name ${RELAY_HOST};
+        location / {
+            set $relay http://iroh-relay:80;
+            proxy_pass $relay;
+            proxy_set_header Host $host;
+        }
+    }
+
+    server {
+        listen 80 default_server;
+        location / {
+            set $caddy http://caddy:80;
+            proxy_pass $caddy;
+            proxy_set_header Host $host;
+        }
+    }
+}

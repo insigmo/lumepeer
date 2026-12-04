@@ -3744,6 +3744,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "lumepeer-core",
+ "rand",
  "serde",
  "serde_json",
  "sqlx",

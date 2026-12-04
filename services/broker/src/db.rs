@@ -420,3 +420,70 @@ pub enum EntitlementChange {
     /// Revoke everything the account holds.
     RevokeAll,
 }
+
+/// What one retention sweep deleted (ADR 0177).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SweepReport {
+    /// Licenses that ended (expired or were revoked) more than the retention
+    /// period ago, with their devices and issued tokens.
+    pub licenses: u64,
+    /// Accounts left holding no license, past the same period.
+    pub accounts: u64,
+    /// Issued-token records older than the idempotency window.
+    pub tokens: u64,
+    /// Webhook event ids older than the replay window.
+    pub webhook_events: u64,
+}
+
+/// Deletes what the privacy policy says the broker keeps no longer
+/// (`legal/privacy.*.md`, section 8; ADR 0177): a license, its devices and its
+/// tokens `retention_secs` after it ended; an account with nothing left on
+/// it after the same time; and the bookkeeping rows that only exist to make
+/// retries and replays safe, once they are long past that.
+///
+/// # Errors
+/// Propagates query failures.
+pub async fn sweep(pool: &SqlitePool, now: u64, retention_secs: u64) -> sqlx::Result<SweepReport> {
+    /// An `issue` retry or a replayed webhook arrives within minutes; a month
+    /// is far past both, and past the 5 minute webhook window by a wide margin.
+    const BOOKKEEPING_SECS: u64 = 30 * 86_400;
+    let cutoff = |age: u64| i64::try_from(now.saturating_sub(age)).unwrap_or(i64::MAX);
+    let mut tx = pool.begin().await?;
+
+    // Devices and issued tokens go with their license (ON DELETE CASCADE).
+    let licenses = sqlx::query(
+        "DELETE FROM licenses
+          WHERE MIN(expires_at, COALESCE(revoked_at, expires_at)) < ?1",
+    )
+    .bind(cutoff(retention_secs))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let accounts = sqlx::query(
+        "DELETE FROM accounts
+          WHERE created_at < ?1
+            AND NOT EXISTS (SELECT 1 FROM licenses WHERE licenses.account_id = accounts.id)",
+    )
+    .bind(cutoff(retention_secs))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let tokens = sqlx::query("DELETE FROM issued_tokens WHERE issued_at < ?1")
+        .bind(cutoff(BOOKKEEPING_SECS))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    let webhook_events = sqlx::query("DELETE FROM webhook_events WHERE received_at < ?1")
+        .bind(cutoff(BOOKKEEPING_SECS))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+    tx.commit().await?;
+    Ok(SweepReport {
+        licenses,
+        accounts,
+        tokens,
+        webhook_events,
+    })
+}
