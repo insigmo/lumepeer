@@ -45,6 +45,10 @@ apps/desktop/src-tauri/binaries/
 
 # JetBrains
 .idea/
+.openidea/
+
+.serena/
+crates/
 
 # apps/desktop/src-tauri/updater.key — Ed25519 updater signing key (Task 5,
 # ADR 0009). Never commit; lives only in the release operator's secret store.
