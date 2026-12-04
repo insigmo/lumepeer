@@ -23,6 +23,7 @@ sqlx = { workspace = true, features = ["macros", "migrate"] }
 serde.workspace = true
 serde_json.workspace = true
 data-encoding.workspace = true
+rand.workspace = true
 ed25519-dalek.workspace = true
 blake3.workspace = true
 anyhow.workspace = true
