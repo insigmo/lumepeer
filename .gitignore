@@ -77,3 +77,6 @@ deploy/.env
 deploy/broker.env
 deploy/broker.env.new
 deploy/relay.local.toml
+
+# tools/worktree-setup.sh output
+.worktree-env

@@ -212,6 +212,16 @@ in coverage without a new assertion as zero progress.
    test it and fix it.
 4. Prove it: the loop passes 50/50 locally and CI is green on all three OSes.
 
+**A flake behind a bounded non-blocking queue** (`try_send`, a drop-on-full
+ring) that re-runs will not reproduce: stop varying the scheduler around the
+original test. Work out the largest burst one scheduler turn can push into the
+queue, then write a probe that makes that burst bigger than the capacity in a
+single turn. Example: a current-thread `#[tokio::test]` that `tokio::spawn`s N
+senders puts all N commands in the actor's queue before its one turn (ADR 0180:
+exactly 8 of 24 arrived). A passing re-run only proves that scenario missed the
+case. A `warn!`-and-drop on a full queue in an ordered protocol is a bug in its
+own right: test it and fix it.
+
 ## 7. Delivering
 
 - Small, logical commits: one bug = test + fix in one commit whose message
