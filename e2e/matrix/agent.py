@@ -823,7 +823,54 @@ def op_log(req):
     return {"size": size, "path": path, "lines": lines[-req.get("limit", 100000):]}
 
 
-OPS = {"hello": op_hello, "start": op_start, "stop": op_stop, "alive": op_alive,
+# System processes whose crash takes the user's session with it. A feature can
+# pass every assertion about itself while killing one of these (v0.0.138 crashed
+# WindowServer on the Mac VM and logged out 5 of 5 sessions), so a run also reads
+# the host's own crash record for its window.
+SYSTEM_PROCESSES = ("WindowServer", "loginwindow", "Dock", "SystemUIServer", "dwm.exe", "explorer.exe",
+                    "winlogon.exe", "LogonUI.exe", "csrss.exe", "Xorg", "Xwayland", "gnome-shell",
+                    "kwin_x11", "kwin_wayland", "plasmashell", "mutter", "cinnamon")
+
+
+def op_crashes(req):
+    """{"now": epoch} without "since"; with "since": system-process crashes recorded after it."""
+    now = time.time()
+    since = req.get("since")
+    if since is None:
+        return {"now": now, "crashes": []}
+    found = []
+    if WINDOWS:
+        ms = int((now - since) * 1000) + 1000
+        text = run(["wevtutil", "qe", "Application", "/f:text", "/c:200", "/rd:true",
+                    "/q:*[System[(EventID=1000) and TimeCreated[timediff(@SystemTime) <= %d]]]" % ms], timeout=60)
+        for block in text.split("Event["):
+            for proc in SYSTEM_PROCESSES:
+                if proc.endswith(".exe") and ("Faulting application name: " + proc).lower() in block.lower():
+                    found.append("%s (Application Error 1000)" % proc)
+    elif MACOS:
+        for d in (os.path.expanduser("~/Library/Logs/DiagnosticReports"), "/Library/Logs/DiagnosticReports"):
+            for path in glob.glob(os.path.join(d, "*")):
+                name = os.path.basename(path)
+                try:
+                    newer = os.path.getmtime(path) > since
+                except OSError:
+                    continue
+                if newer and any(name.startswith(p) for p in SYSTEM_PROCESSES):
+                    found.append(path)
+    else:
+        if shutil.which("coredumpctl"):
+            text = run(["coredumpctl", "list", "--no-pager", "-q", "--since", "@%d" % int(since)], timeout=60)
+            for line in text.splitlines():
+                if any(p in line for p in SYSTEM_PROCESSES):
+                    found.append(line.strip())
+        for path in glob.glob("/var/crash/*.crash"):
+            name = os.path.basename(path)
+            if os.path.getmtime(path) > since and any(p in name for p in SYSTEM_PROCESSES):
+                found.append(path)
+    return {"now": now, "crashes": found}
+
+
+OPS = {"hello": op_hello, "crashes": op_crashes, "start": op_start, "stop": op_stop, "alive": op_alive,
        "foreground": op_foreground, "hotkeys": op_hotkeys, "focus_window": op_focus_window,
        "press_keys": op_press_keys, "raise_exe": op_raise_exe, "keyboard_layout": op_keyboard_layout,
        "play_tone": op_play_tone, "set_resolution": op_set_resolution, "pilot": op_pilot, "log": op_log}

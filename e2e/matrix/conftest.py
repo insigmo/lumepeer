@@ -58,7 +58,19 @@ def machines(request):
 
     with ThreadPoolExecutor(len(names) or 1) as pool:
         MACHINES.update({m.name: m for m in pool.map(up, names)})
+    since = {}
+    for machine in MACHINES.values():
+        if machine.agent and not machine.down:
+            since[machine.name] = machine.agent.call("crashes")["now"]
     yield MACHINES
+    crashed = []
+    for name, t0 in since.items():
+        machine = MACHINES[name]
+        try:
+            found = machine.agent.call("crashes", timeout=90, since=t0)["crashes"]
+        except (HostError, Refused, OSError) as error:
+            found = [f"crash record not readable: {short(error)}"]
+        crashed += [f"{name}: {c}" for c in found]
     for machine in MACHINES.values():
         if machine.agent and not machine.down:
             lines = machine.log_lines(limit=1_000_000)
@@ -67,6 +79,10 @@ def machines(request):
             machine.stop()
         elif machine.agent:
             machine.agent.close()
+    if crashed:
+        # A green feature run that crashed the platform under it is a red run.
+        (OUT / "system-crashes.txt").write_text("\n".join(crashed), encoding="utf-8")
+        pytest.fail("system process crashed on a host during the run:\n  " + "\n  ".join(crashed))
 
 
 @pytest.fixture(scope="module", params=PAIRS, ids=[f"{g}_to_{h}" for g, h in PAIRS])
