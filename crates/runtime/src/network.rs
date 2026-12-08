@@ -23928,11 +23928,62 @@ mod tests {
         ));
     }
 
-    /// docs/bugs/16-host-display-mode.md #2; ADR 0048: `view` is not enough,
-    /// and neither is `input` — a `FullControl` session still sees
-    /// `NotGranted` until the host explicitly hands out the independent
-    /// `display_mode` grant, and only then does the real list, and a
-    /// requested switch, actually reach the capturer.
+    /// Everything `host` has queued for `guest` so far, handled by the
+    /// guest's actor, then what that actor now holds for the host's display
+    /// modes (ADR 0183).
+    ///
+    /// A chat line sent now rides the same ordered control stream behind
+    /// every announcement already queued, and the guest's actor records it
+    /// only after it has handled each of them. So once `mark` is in the
+    /// guest's transcript, the list read next is the answer to everything
+    /// the host did before this call — never a copy left over from an
+    /// earlier step that the current step's announcement has not yet
+    /// replaced, which is what a poll for "some reason is set" used to read.
+    async fn settled_display_modes(
+        host: &ActorHandle,
+        guest: &ActorHandle,
+        guest_label: &str,
+        host_label: &str,
+        mark: &str,
+    ) -> (Vec<DisplayModeInfo>, Option<DisplayModeUnavailableReason>) {
+        host.chat_send(guest_label.to_owned(), mark.to_owned())
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let transcript = guest.chat_transcript(host_label.to_owned()).await.unwrap();
+            if transcript
+                .iter()
+                .any(|entry| !entry.outgoing && entry.text == mark)
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the guest never handled the host's messages up to {mark:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        guest
+            .host_display_modes(host_label.to_owned())
+            .await
+            .unwrap()
+    }
+
+    /// docs/bugs/16-host-display-mode.md #2; ADR 0048 as amended by ADR 0054:
+    /// `view` is not enough and neither is the limited control role, while
+    /// `FullControl` carries the independent `display_mode` grant with it
+    /// and the real list arrives with the grant. The grant still moves on its
+    /// own afterwards, off and on, and each move reaches the guest over the
+    /// wire.
+    ///
+    /// Every read goes through [`settled_display_modes`] (ADR 0183). This
+    /// test used to poll until the guest held *some* reason and assert it
+    /// was `NotGranted` after the `FullControl` grant. That poll was
+    /// answered by the copy the `ViewOnly` announcement had left, before the
+    /// `FullControl` one landed; when the guest handled the new list first,
+    /// which a loaded macOS runner did, the poll never matched again and the
+    /// test timed out on a correct host.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn display_mode_needs_its_own_grant_and_the_real_list_arrives_once_granted() {
         use lumepeer_media::capture::DisplayMode;
@@ -23956,40 +24007,53 @@ mod tests {
         ];
         let (host, guest, guest_label, host_label, applied) =
             display_mode_pair(original, modes.clone()).await;
+        let settled = |mark: &'static str| {
+            settled_display_modes(&host, &guest, &guest_label, &host_label, mark)
+        };
+        let is_the_real_list = |found: &[DisplayModeInfo]| {
+            found
+                .iter()
+                .map(|mode| (mode.width, mode.height, mode.refresh_hz))
+                .collect::<Vec<_>>()
+                == vec![(1920, 1080, 60), (2560, 1440, 144)]
+        };
 
         // ViewOnly alone, from the pairing above: not granted.
-        let (found, reason) =
-            wait_for_display_modes(&guest, &host_label, |(_, reason)| reason.is_some()).await;
+        let (found, reason) = settled("view only").await;
         assert!(found.is_empty());
         assert_eq!(reason, Some(DisplayModeUnavailableReason::NotGranted));
 
-        // FullControl widens input too, but `display_mode` stays its own
-        // independent grant (§2.2; ADR 0048): view and input together are
-        // still not enough.
+        // The limited control role carries nothing beyond `view` (ADR 0054).
+        host.grant(guest_label.clone(), Role::ControlLimited)
+            .await
+            .unwrap();
+        let (found, reason) = settled("control limited").await;
+        assert!(found.is_empty());
+        assert_eq!(reason, Some(DisplayModeUnavailableReason::NotGranted));
+
+        // Full control carries the grant, and the real list comes with it.
         host.grant(guest_label.clone(), Role::FullControl)
             .await
             .unwrap();
-        let (found, reason) =
-            wait_for_display_modes(&guest, &host_label, |(_, reason)| reason.is_some()).await;
+        let (found, reason) = settled("full control").await;
+        assert_eq!(reason, None);
+        assert!(is_the_real_list(&found), "{found:?}");
+
+        // Still an independent grant: off on its own, the guest is told so.
+        host.set_grant(guest_label.clone(), IndependentGrant::DisplayMode, false)
+            .await
+            .unwrap();
+        let (found, reason) = settled("switched off").await;
         assert!(found.is_empty());
         assert_eq!(reason, Some(DisplayModeUnavailableReason::NotGranted));
 
-        // The independent grant, explicitly: the real list arrives.
+        // And back on, explicitly: the real list arrives again.
         host.set_grant(guest_label.clone(), IndependentGrant::DisplayMode, true)
             .await
             .unwrap();
-        let (found, reason) =
-            wait_for_display_modes(&guest, &host_label, |(modes, _)| !modes.is_empty()).await;
+        let (found, reason) = settled("switched on").await;
         assert_eq!(reason, None);
-        assert_eq!(found.len(), 2);
-        assert_eq!(
-            (found[0].width, found[0].height, found[0].refresh_hz),
-            (1920, 1080, 60)
-        );
-        assert_eq!(
-            (found[1].width, found[1].height, found[1].refresh_hz),
-            (2560, 1440, 144)
-        );
+        assert!(is_the_real_list(&found), "{found:?}");
 
         // The guest asks for the second mode; the host's own capturer sees
         // exactly that mode, not merely "some" call.
@@ -24013,11 +24077,7 @@ mod tests {
         host.set_grant(guest_label.clone(), IndependentGrant::DisplayMode, false)
             .await
             .unwrap();
-        let (found_after, reason_after) =
-            wait_for_display_modes(&guest, &host_label, |(_, reason)| {
-                *reason == Some(DisplayModeUnavailableReason::NotGranted)
-            })
-            .await;
+        let (found_after, reason_after) = settled("revoked after a switch").await;
         assert!(found_after.is_empty());
         assert_eq!(reason_after, Some(DisplayModeUnavailableReason::NotGranted));
         wait_until("the original mode was never restored", || {
@@ -24031,7 +24091,9 @@ mod tests {
         // A stale id from before the grant went away is refused by the
         // guest's own cache before anything reaches the host again.
         assert!(matches!(
-            guest.host_display_set_mode(host_label, found[1].id).await,
+            guest
+                .host_display_set_mode(host_label.clone(), found[1].id)
+                .await,
             Err(ActorError::Core(CoreError::Malformed))
         ));
         // Exactly the one switch and the one restore ever reached the
@@ -24042,6 +24104,51 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .len(),
             2
+        );
+    }
+
+    /// ADR 0183's proof that the old poll read a stale copy: with the
+    /// guest's actor made to handle everything the host sent before it is
+    /// asked, a `FullControl` grant leaves the real list in front of the
+    /// guest, never the `NotGranted` the old assertion expected. Without
+    /// the barrier, whether that assertion held depended only on which of
+    /// two actors ran first.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_full_control_grant_announces_the_real_display_mode_list() {
+        use lumepeer_media::capture::DisplayMode;
+
+        let original = DisplayMode {
+            width: 1024,
+            height: 768,
+            refresh_hz: 60,
+        };
+        let modes = vec![DisplayMode {
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+        }];
+        let (host, guest, guest_label, host_label, applied) =
+            display_mode_pair(original, modes).await;
+        let (_, reason) =
+            settled_display_modes(&host, &guest, &guest_label, &host_label, "view only").await;
+        assert_eq!(reason, Some(DisplayModeUnavailableReason::NotGranted));
+
+        host.grant(guest_label.clone(), Role::FullControl)
+            .await
+            .unwrap();
+        let (found, reason) =
+            settled_display_modes(&host, &guest, &guest_label, &host_label, "full control").await;
+        assert_eq!(
+            reason, None,
+            "a full-control guest was told display modes are not granted"
+        );
+        assert_eq!(found.len(), 1);
+        assert!(
+            applied
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "announcing the list switched the monitor"
         );
     }
 
