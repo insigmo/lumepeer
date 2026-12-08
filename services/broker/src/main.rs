@@ -137,7 +137,12 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    tracing_subscriber::fmt().json().init();
+    // Logs go to stderr: `grant` prints the Account Key on stdout, and a slow
+    // disk makes sqlx log a WARN there before it.
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(std::io::stderr)
+        .init();
     let database_url =
         std::env::var("LUMEPEER_BROKER_DB").unwrap_or_else(|_| "sqlite://broker.db".to_owned());
     let pool = db::connect(&database_url).await?;
