@@ -618,9 +618,65 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// TEMPORARY, REMOVE BEFORE THE 1.0.0 RELEASE (ADR 0182): the owner's own
+/// computer, whose sessions the free plan's daily allowance never counts,
+/// warns or ends, on either side. Its host identity (the session host's) and
+/// its client's guest identity (ADR 0169 §3).
+///
+/// A stopgap while no build has a broker to issue the owner a license
+/// (ADR 0172). The test `owner_nodes_are_gone_by_one_point_zero` fails the
+/// build from version 1.0.0 on while this list is not empty.
+pub const OWNER_UNLIMITED_NODES: &[[u8; 32]] = &[
+    node_hex("e56733aecb420d4598b2f73831423032f9e12fd42acaeb3bd92afc264daf9bd5"),
+    node_hex("068f64738408000f6a4ca85bd18f221f39bb98d447564b870875566fbfa1bc78"),
+];
+
+/// A node ID written as 64 lowercase hex digits, decoded at compile time.
+const fn node_hex(hex: &str) -> [u8; 32] {
+    const fn digit(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("a node id is lowercase hex"),
+        }
+    }
+    let hex = hex.as_bytes();
+    assert!(hex.len() == 64, "a node id is 64 hex digits");
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = (digit(hex[2 * i]) << 4) | digit(hex[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    /// ADR 0182: the owner's exemption is a stopgap and must not reach 1.0.0.
+    #[test]
+    fn owner_nodes_are_gone_by_one_point_zero() {
+        let major: u32 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
+        assert!(
+            major == 0 || std::hint::black_box(OWNER_UNLIMITED_NODES).is_empty(),
+            "remove OWNER_UNLIMITED_NODES before the 1.0.0 release (ADR 0182)"
+        );
+    }
+
+    /// ADR 0182: the ids decode to the keys they were read from.
+    #[test]
+    fn owner_nodes_decode() {
+        assert_eq!(
+            OWNER_UNLIMITED_NODES[0][..5],
+            [0xe5, 0x67, 0x33, 0xae, 0xcb]
+        );
+        assert_eq!(
+            OWNER_UNLIMITED_NODES[1][..5],
+            [0x06, 0x8f, 0x64, 0x73, 0x84]
+        );
+    }
 
     use ed25519_dalek::{Signer as _, SigningKey};
 
