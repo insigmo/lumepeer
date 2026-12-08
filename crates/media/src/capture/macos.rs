@@ -50,13 +50,13 @@ mod screen_capture_kit {
     )]
 
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
     use dispatch2::DispatchQueue;
     use objc2::rc::{Retained, autoreleasepool};
-    use objc2::runtime::ProtocolObject;
+    use objc2::runtime::{AnyObject, ProtocolObject};
     use objc2::{AnyThread, DefinedClass, define_class, msg_send};
     use objc2_app_kit::NSCursor;
     use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
@@ -121,8 +121,9 @@ mod screen_capture_kit {
 
     /// `kCVPixelFormatType_32BGRA`, packed little-endian BGRA: what a picture
     /// stream falls back to where the window server will not start one in
-    /// [`PIXEL_FORMAT_NV12`] (ADR 0157), and what the audio stream names,
-    /// which reads no picture but must name a format.
+    /// [`PIXEL_FORMAT_NV12`] (ADR 0157), or that has no Metal device (ADR
+    /// 0181), and what the audio stream names, which reads no picture but
+    /// must name a format.
     const PIXEL_FORMAT_32BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 
     /// `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`: NV12 in BT.601's
@@ -132,9 +133,40 @@ mod screen_capture_kit {
     /// CPU, after the capture had copied and hashed 4 bytes a pixel. Where the
     /// window server makes NV12 itself the picture is the 1.5 bytes a pixel
     /// `VideoToolbox` takes as it is. A Mac with no Metal (the VM on `beta`)
-    /// refuses to start such a stream ("Start stream failed", 1003) and keeps
-    /// BGRA: see [`NV12_REFUSED`].
+    /// refuses to start such a stream ("Start stream failed", 1003), and the
+    /// BGRA stream started right after that refusal aborts `WindowServer`,
+    /// which logs the user out (ADR 0181): such a Mac is never asked for NV12,
+    /// see [`has_metal`].
     const PIXEL_FORMAT_NV12: u32 = u32::from_be_bytes(*b"420v");
+
+    #[link(name = "Metal", kind = "framework")]
+    unsafe extern "C" {
+        /// The system's default Metal device as a +1 reference, or nil where
+        /// there is none.
+        fn MTLCreateSystemDefaultDevice() -> *mut AnyObject;
+    }
+
+    /// Whether this Mac has a Metal device, asked once per process.
+    ///
+    /// Without one the window server composites in software, cannot make an
+    /// NV12 stream, and aborts on the BGRA stream that follows the refused
+    /// one: every first connection to such a Mac logged its user out, and
+    /// the restarted app forgot [`NV12_REFUSED`] and did it again (ADR 0181).
+    fn has_metal() -> bool {
+        static HAS_METAL: OnceLock<bool> = OnceLock::new();
+        *HAS_METAL.get_or_init(|| {
+            // SAFETY: takes no arguments and returns a +1 reference or nil,
+            // whose ownership `Retained` takes over and releases on drop.
+            let device = unsafe { Retained::from_raw(MTLCreateSystemDefaultDevice()) };
+            let present = device.is_some();
+            if !present {
+                tracing::info!(
+                    "no Metal device: the window server composites in software, capturing BGRA (ADR 0181)"
+                );
+            }
+            present
+        })
+    }
 
     /// Whether `ScreenCaptureKit` refused to start an NV12 picture stream in
     /// this process, so every stream after it asks for BGRA at once instead
@@ -1481,9 +1513,10 @@ mod screen_capture_kit {
 
             // NV12 first, BGRA where the window server will not start that
             // (ADR 0157). Only a stream that failed to start is retried: a
-            // refused permission is the same answer in any format.
+            // refused permission is the same answer in any format. A Mac with
+            // no Metal is not asked for NV12 at all (ADR 0181).
             let mut formats = vec![PIXEL_FORMAT_32BGRA];
-            if !NV12_REFUSED.load(Ordering::Relaxed) {
+            if !NV12_REFUSED.load(Ordering::Relaxed) && has_metal() {
                 formats.insert(0, PIXEL_FORMAT_NV12);
             }
             let mut stream = None;
