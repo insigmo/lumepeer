@@ -118,6 +118,12 @@ steps, and what "checked" means for each.
 
 ### Before the first signed release
 
+- [ ] `OWNER_UNLIMITED_NODES` in `crates/core/src/license.rs` is gone, with
+      its uses in `crates/runtime/src/network.rs` and its tests (ADR 0182).
+      It lets the owner's own computer off the free plan's daily limit while
+      no build has a broker. The core test
+      `owner_nodes_are_gone_by_one_point_zero` fails every build from
+      version 1.0.0 on while the list is still there.
 - [ ] `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
       exist under repo Settings → Secrets, and the private key is the pair of
       the `pubkey` in `apps/desktop/src-tauri/tauri.conf.json`. Without them

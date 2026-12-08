@@ -6397,6 +6397,8 @@ struct Actor {
     /// The broker key licenses are checked against (ADR 0173); `None`
     /// honours none.
     license_key: Option<ed25519_dalek::VerifyingKey>,
+    /// Node IDs the free plan's allowance never counts (ADR 0182).
+    unlimited_nodes: &'static [[u8; 32]],
     /// The plan this process's license layer says is in force (§12;
     /// ADR 0163), before this device's own proof is counted.
     granted_plan: Plan,
@@ -6954,12 +6956,13 @@ impl Actor {
         let connections = &self.connections;
         self.peer_licenses
             .retain(|peer, until| connections.contains_key(peer) && *until >= now_unix);
-        let paid = self.sessions.plan() != Plan::Free;
+        let paid = self.sessions.plan() != Plan::Free || self.time_unlimited(&self.own_node());
         let mut started = false;
         for peer in running {
             // The other side's license counts only for sessions it was shown
-            // for, and never lowers one later (ADR 0163 §4, ADR 0173).
-            let licensed = self.peer_licenses.contains_key(&peer);
+            // for, and never lowers one later (ADR 0163 §4, ADR 0173). The
+            // owner's own computer counts as licensed (ADR 0182).
+            let licensed = self.peer_licenses.contains_key(&peer) || self.time_unlimited(&peer);
             self.free_sessions.entry(peer).or_insert_with(|| {
                 started = true;
                 FreeSession {
@@ -7047,7 +7050,15 @@ impl Actor {
     /// session in either role is refused before anybody is asked anything
     /// (ADR 0172).
     fn free_day_is_over(&self) -> bool {
-        self.sessions.plan() == Plan::Free && self.free.seconds_left(self.free.now()) == 0
+        self.sessions.plan() == Plan::Free
+            && !self.time_unlimited(&self.own_node())
+            && self.free.seconds_left(self.free.now()) == 0
+    }
+
+    /// Whether `node` is the owner's own computer, which the free plan's
+    /// allowance never counts, warns or ends (ADR 0182, temporary).
+    fn time_unlimited(&self, node: &NodeId) -> bool {
+        self.unlimited_nodes.contains(node.as_bytes())
     }
 
     /// Whether, and whose, free plan is about to end the session with `peer`
@@ -7083,7 +7094,7 @@ impl Actor {
             .and_then(|label| self.resolve(label).ok())
             .and_then(|peer| self.free_warning(&peer));
         FreePlanStatus {
-            limited: self.sessions.plan() == Plan::Free,
+            limited: self.sessions.plan() == Plan::Free && !self.time_unlimited(&self.own_node()),
             seconds_left: self.free.seconds_left(self.free.now()),
             peer_ended: self.free_peer_ended,
             warning,
@@ -10621,7 +10632,8 @@ impl Actor {
                 // The free plan's time for today is used up here: nothing is
                 // asked of anybody, and the guest reads why in the close
                 // (ADR 0172).
-                if self.free_day_is_over() && peer_licensed.is_none() {
+                if self.free_day_is_over() && peer_licensed.is_none() && !self.time_unlimited(&peer)
+                {
                     tracing::info!(
                         peer = %self.label_of(&peer),
                         "the free plan's time for today is used up: turning a guest away"
@@ -18529,7 +18541,7 @@ impl Actor {
     /// left today (ADR 0172): the form says why, and a wait that would have
     /// dialed ends with it. Whether it did.
     fn refuse_dial_at_free_limit(&mut self, host: NodeId) -> bool {
-        if !self.free_day_is_over() {
+        if !self.free_day_is_over() || self.time_unlimited(&host) {
             return false;
         }
         tracing::info!("the free plan's time for today is used up: not dialing");
@@ -20503,6 +20515,11 @@ pub struct ActorPolicy {
     /// and the other side's alike (ADR 0173); `None` honours none, which is
     /// a build with no broker.
     pub license_key: Option<ed25519_dalek::VerifyingKey>,
+    /// Node IDs whose sessions the free plan's allowance never counts, warns
+    /// or ends, on either side: [`OWNER_UNLIMITED_NODES`] (ADR 0182).
+    ///
+    /// [`OWNER_UNLIMITED_NODES`]: lumepeer_core::license::OWNER_UNLIMITED_NODES
+    pub unlimited_nodes: &'static [[u8; 32]],
 }
 
 impl ActorPolicy {
@@ -20513,6 +20530,7 @@ impl ActorPolicy {
             hosting: true,
             obfuscated,
             license_key: None,
+            unlimited_nodes: lumepeer_core::license::OWNER_UNLIMITED_NODES,
         }
     }
 
@@ -20523,6 +20541,7 @@ impl ActorPolicy {
             hosting: false,
             obfuscated,
             license_key: None,
+            unlimited_nodes: lumepeer_core::license::OWNER_UNLIMITED_NODES,
         }
     }
 
@@ -20530,6 +20549,14 @@ impl ActorPolicy {
     #[must_use]
     pub const fn with_license_key(mut self, key: Option<ed25519_dalek::VerifyingKey>) -> Self {
         self.license_key = key;
+        self
+    }
+
+    /// The same policy, with `nodes` in place of the owner's (ADR 0182).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn with_unlimited_nodes(mut self, nodes: &'static [[u8; 32]]) -> Self {
+        self.unlimited_nodes = nodes;
         self
     }
 }
@@ -20854,6 +20881,7 @@ pub fn spawn_actor_with(
         peer_free_deadline: HashMap::new(),
         free_peer_ended: false,
         license_key: policy.license_key,
+        unlimited_nodes: policy.unlimited_nodes,
         granted_plan: Plan::Free,
         own_license: None,
         peer_licenses: HashMap::new(),
@@ -29928,6 +29956,112 @@ mod tests {
             ConnectPhase::Connected
         );
         assert!(host.free_plan(None).await.unwrap().limited);
+    }
+
+    /// An actor on `clock` with `secret` for its identity, whose free plan
+    /// never counts the nodes in `unlimited` (ADR 0182).
+    async fn owner_aware_actor(
+        clock: &Arc<HandClock>,
+        windows: Arc<dyn ViewWindows>,
+        secret: iroh::SecretKey,
+        unlimited: Vec<[u8; 32]>,
+    ) -> ActorHandle {
+        let capture = test_capture();
+        let media = test_media(&capture);
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        let clock = Arc::clone(clock) as Arc<dyn crate::free_usage::FreeClock>;
+        spawn_actor_with(
+            endpoint,
+            identity,
+            windows,
+            media,
+            crate::clipboard_os::no_clipboard(),
+            ActorStores {
+                free_usage: crate::free_usage::FreeUsageFiles {
+                    own: None,
+                    others: Vec::new(),
+                    clock,
+                },
+                ..ActorStores::in_memory()
+            },
+            ActorPolicy::hosting(false).with_unlimited_nodes(Vec::leak(unlimited)),
+        )
+    }
+
+    /// ADR 0182: the owner's computer as a guest is let in by a host whose
+    /// free day is used up, and its session is never ended by that day.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_owners_guest_lifts_the_hosts_free_day() {
+        let owner = iroh::SecretKey::generate();
+        let host_clock = HandClock::new();
+        let host = owner_aware_actor(
+            &host_clock,
+            Arc::new(DetachedViewWindows),
+            iroh::SecretKey::generate(),
+            vec![*owner.public().as_bytes()],
+        )
+        .await;
+        use_up_the_free_day(&host, &host_clock).await;
+
+        let guest_clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let guest = owner_aware_actor(
+            &guest_clock,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+            owner,
+            Vec::new(),
+        )
+        .await;
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        host_clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        let row = wait_for_row(&host, &guest_label, "the owner's session ended", |_| true).await;
+        assert_eq!(row.free_limit, None);
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected
+        );
+        assert!(host.free_plan(None).await.unwrap().limited);
+    }
+
+    /// ADR 0182: the owner's computer as a host never counts its free day, so
+    /// an ordinary guest's session outlasts it and the UI shows no limit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_owners_host_never_counts_its_free_day() {
+        let owner = iroh::SecretKey::generate();
+        let unlimited = vec![*owner.public().as_bytes()];
+        let host_clock = HandClock::new();
+        let host =
+            owner_aware_actor(&host_clock, Arc::new(DetachedViewWindows), owner, unlimited).await;
+
+        let guest_clock = HandClock::new();
+        let recorder = Arc::new(RecordingWindows::default());
+        let guest = owner_aware_actor(
+            &guest_clock,
+            Arc::clone(&recorder) as Arc<dyn ViewWindows>,
+            iroh::SecretKey::generate(),
+            Vec::new(),
+        )
+        .await;
+        let (guest_label, _host_label) = free_session(&host, &guest, &recorder).await;
+        a_free_tick().await;
+
+        host_clock.advance(3 * FREE_DAILY_LIMIT_SECS);
+        a_free_tick().await;
+        a_free_tick().await;
+        let row = wait_for_row(&host, &guest_label, "the session ended", |_| true).await;
+        assert_eq!(row.free_limit, None);
+        assert_eq!(
+            guest.connect_state().await.unwrap().phase,
+            ConnectPhase::Connected
+        );
+        let status = host.free_plan(None).await.unwrap();
+        assert!(!status.limited);
+        assert_eq!(status.seconds_left, FREE_DAILY_LIMIT_SECS);
     }
 
     /// ADR 0173: a token the broker did not sign, and one older than the
