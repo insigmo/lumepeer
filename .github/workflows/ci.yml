@@ -15,8 +15,12 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # No debug info at all in CI: it is most of the link time and of the size of
+  # a cached target directory, and the repository has 10 GB of cache for every
+  # job here and in release.yml together (ADR 0184). A panic still names its
+  # file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
 
 jobs:
@@ -44,16 +48,23 @@ jobs:
   # `tests/integration`'s `capture-x11,capture-portal,encode-aom`. That last
   # one builds the vendored libaom, whose x86-64 build refuses to go on
   # without nasm (ADR 0141), so every row installs it.
+  # Windows and macOS run clippy and the tests side by side: one job doing
+  # both took over twenty minutes on Windows (ADR 0184).
   build:
-    name: build (${{ matrix.os }})
+    name: build (${{ matrix.os }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # The Linux row is the image `release.yml` ships from (pipewire 0.10,
-        # libclang 22), not `ubuntu-latest`.
-        os: [ubuntu-26.04, windows-latest, macos-latest]
+        include:
+          # The Linux row is the image `release.yml` ships from (pipewire 0.10,
+          # libclang 22), not `ubuntu-latest`.
+          - { os: ubuntu-26.04, part: all }
+          - { os: windows-latest, part: clippy }
+          - { os: windows-latest, part: test }
+          - { os: macos-latest, part: clippy }
+          - { os: macos-latest, part: test }
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux system dependencies
@@ -77,18 +88,33 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install nasm
       - uses: actions/setup-node@v7
+        if: matrix.part != 'clippy'
         with:
           node-version: '24'
       # tauri-build reads frontendDist at compile time, so the webview bundle
       # has to exist before cargo runs.
       - run: npm install
+        if: matrix.part != 'clippy'
         working-directory: apps/desktop
       - run: npm run build
+        if: matrix.part != 'clippy'
         working-directory: apps/desktop
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # A branch run saves nothing: it would push master's caches out.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # libaom is built once per source and compiler, then copied from here
+      # (ADR 0184). `rust-cache` never keeps it: its crate is a workspace one.
+      - id: image
+        shell: bash
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/lumepeer-libaom
+          key: libaom-${{ matrix.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('crates/aom-sys/build.rs', 'crates/aom-sys/libaom/**') }}
       # tauri-build validates `externalBin` at compile time: each sidecar must
       # exist as binaries/<name>-<target-triple><exe> before lumepeer-desktop
       # builds. The directory is gitignored, so it is produced here from the
@@ -103,6 +129,7 @@ jobs:
       # instead. One cargo invocation for all four, so their shared
       # dependencies compile once and in parallel.
       - name: Build the sidecars and the broker
+        if: matrix.part != 'clippy'
         shell: bash
         run: |
           TRIPLE=$(rustc -vV | awk '/^host:/ {print $2}')
@@ -115,27 +142,44 @@ jobs:
           for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
             cp "target/debug/${BIN}${EXE}" "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
           done
+      # Clippy only checks that the sidecars and the bundle are there, so
+      # empty stand-ins spare it building both.
+      - name: Stand-ins for the sidecars and the bundle
+        if: matrix.part == 'clippy'
+        shell: bash
+        run: |
+          TRIPLE=$(rustc -vV | awk '/^host:/ {print $2}')
+          case "$RUNNER_OS" in
+            Windows) EXE=.exe ;;
+            *) EXE= ;;
+          esac
+          mkdir -p apps/desktop/src-tauri/binaries apps/desktop/dist
+          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
+            touch "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
+          done
+          echo '<!doctype html>' > apps/desktop/dist/index.html
       # `--keep-going`, `--no-fail-fast` and the tests running after a red
       # clippy: one red run names every crate, lint and test binary that fails
       # on this OS, not just the first.
       - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
-      # One test at a time on macOS: its runner has three cores, and the
-      # runtime suite's few hundred real-endpoint tests in parallel there
+        if: matrix.part != 'test'
+      # Two tests at a time on macOS: its runner has three cores, and the
+      # runtime suite's few hundred real-endpoint tests three at a time there
       # timed out on whichever ran slowest — a different one each run.
-      - run: cargo test --workspace --no-fail-fast ${{ runner.os == 'macOS' && '-- --test-threads=1' || '' }}
-        if: ${{ !cancelled() }}
+      - run: cargo test --workspace --no-fail-fast ${{ runner.os == 'macOS' && '-- --test-threads=2' || '' }}
+        if: ${{ !cancelled() && matrix.part != 'clippy' }}
       # The encode loop's wall-clock pacing tests (ADR 0136, 0139, 0144) are
       # `#[ignore]`d in the run above, where hundreds of other tests share the
       # runner's few cores and starve them. Here they run alone, one at a
       # time. Not on macOS: there even alone a 14.7 ms sleep took about 30 ms,
       # and a 60 fps loop ran at 31 fps (see docs/release-checklist.md).
-      # `--workspace --lib` rather than `-p lumepeer-runtime`: the same feature
-      # set as the run above, so its test binaries are reused instead of the
-      # runtime crate being rebuilt (two minutes on Windows). The filter
-      # matches ignored tests in lumepeer-runtime alone.
+      # `--workspace --tests` rather than `-p lumepeer-runtime` or `--lib`: the
+      # same feature set as the run above, so its test binaries are reused
+      # instead of the runtime crate being rebuilt (two minutes on Windows).
+      # The filter matches ignored tests in lumepeer-runtime alone.
       - name: Pacing tests, alone
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: 'cargo test --workspace --lib -- --ignored --test-threads=1 view::tests::'
+        if: ${{ !cancelled() && runner.os != 'macOS' && matrix.part != 'clippy' }}
+        run: 'cargo test --workspace --tests -- --ignored --test-threads=1 view::tests::'
 
   ui:
     name: ui (i18n + accessibility)
@@ -171,6 +215,17 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # libaom is built once per source and compiler, then copied from here
+      # (ADR 0184). `rust-cache` never keeps it: its crate is a workspace one.
+      - id: image
+        shell: bash
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/lumepeer-libaom
+          key: libaom-media-${{ steps.image.outputs.version }}-${{ hashFiles('crates/aom-sys/build.rs', 'crates/aom-sys/libaom/**') }}
       - run: cargo clippy -p lumepeer-media --all-targets --features capture-x11,encode-aom -- -D warnings
       - run: cargo build -p lumepeer-decoder-worker
       - run: cargo clippy -p lumepeer-media --all-targets --features capture-portal -- -D warnings
@@ -227,6 +282,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo check --manifest-path tests/fuzz/Cargo.toml
 
   supply-chain:

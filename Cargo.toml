@@ -156,9 +156,19 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 
+# Debug info is what a dev build spends most of its disk and link time on:
+# line numbers for the workspace's own backtraces, none for dependencies
+# (ADR 0184).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
-codegen-units = 1
+# 1 compiled each crate on one core, most of a release build's time (ADR 0184).
+codegen-units = 16
 panic = "abort"
 strip = "debuginfo"
 
