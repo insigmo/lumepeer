@@ -2,7 +2,7 @@
   "name": "lumepeer-desktop-ui",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.0.183",
+  "version": "0.0.184",
   "type": "module",
   "scripts": {
     "dev": "node ../../ci/render-legal.mjs --no-notices && vite",
