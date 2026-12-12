@@ -19,4 +19,29 @@ ignore = [
     # (rust-toolchain.toml), so the faulty code is in no release. Accepted by
     # the owner 2026-12-03; drop this once spake2 moves to dalek 5.
     "RUSTSEC-2026-0620",
+    # Unmaintained or unsound advisories on transitive crates with no upgrade
+    # reachable from this repo. They used to sit in deny.toml, but cargo-deny
+    # reports unmaintained/unsound only for direct dependencies, so the
+    # reasons live here now.
+    #
+    # Tauri 2.x's Linux GTK3 windowing stack (gtk/glib 0.18 via
+    # muda/tao/tray-icon/webkit2gtk/wry). The glib fix is in 0.20, which only
+    # Tauri's own move to gtk4-rs brings; this repo never calls
+    # `VariantStrIter`.
+    "RUSTSEC-2024-0429", # glib 0.18, unsound VariantStrIter
+    "RUSTSEC-2024-0370", # proc-macro-error (glib-macros 0.18), unmaintained
+    # paste reaches us only through netlink-packet-core 0.8 (netdev, via
+    # iroh's netwatch). Unmaintained only, no CVE.
+    "RUSTSEC-2024-0436", # paste, unmaintained
+    # zbus 6 folded these three crates into itself, but everything here that
+    # talks D-Bus (ashpd, secret-service, tauri-plugin-single-instance,
+    # zbus-secret-service-keyring-store) still requires zbus 5. Unmaintained
+    # only, no CVE; drop them once those move to zbus 6.
+    "RUSTSEC-2026-0370", # zvariant, unmaintained
+    "RUSTSEC-2026-0371", # zbus_names, unmaintained
+    "RUSTSEC-2026-0372", # zvariant_derive, unmaintained
+    # chrono reaches us only through wmi (netwatch, via iroh) on Windows.
+    # Unmaintained only, no CVE and no successor that wmi accepts; drop it
+    # once wmi moves off chrono.
+    "RUSTSEC-2026-0543", # chrono, unmaintained
 ]
