@@ -208,8 +208,19 @@ jobs:
           git add Cargo.toml apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json
           git commit -m "chore: release ${TAG}"
           git tag "${TAG}"
-          git push origin HEAD:"${GITHUB_REF_NAME}"
+          # The tag first: it names the tree the rows built. The branch may
+          # have moved on while they did, and then the same bump goes on top
+          # of its new tip rather than failing the release.
           git push origin "${TAG}"
+          for _ in 1 2 3; do
+            git push origin HEAD:"${GITHUB_REF_NAME}" && exit 0
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard FETCH_HEAD
+            node ci/bump-version.mjs "${VERSION}"
+            git commit -am "chore: release ${TAG}"
+          done
+          echo "::error::${TAG} is tagged, but the bump never reached ${GITHUB_REF_NAME}" >&2
+          exit 1
 
   build:
     needs: [guard, plan]
@@ -333,6 +344,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      # libaom is built once per source and compiler, then copied from here
+      # (ADR 0184). `rust-cache` never keeps it: its crate is a workspace one.
+      - id: image
+        shell: bash
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/lumepeer-libaom
+          key: libaom-${{ matrix.target }}-${{ steps.image.outputs.version }}-${{ hashFiles('crates/aom-sys/build.rs', 'crates/aom-sys/libaom/**') }}
       - run: npm install
         working-directory: apps/desktop
       # tauri-build validates `externalBin` at compile time: the sidecar must
@@ -355,8 +375,9 @@ jobs:
           # because there is no privileged action there for a daemon to hold
           # and no drop there for a worker to be on the far side of.
           mkdir -p apps/desktop/src-tauri/binaries
+          # One invocation, so what they share is built once and in parallel.
+          cargo build --release --target ${{ matrix.target }} -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker
           for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
-            cargo build --release -p "${BIN}" --target ${{ matrix.target }}
             cp "target/${{ matrix.target }}/release/${BIN}${EXE}"                "apps/desktop/src-tauri/binaries/${BIN}-${{ matrix.target }}${EXE}"
           done
       # macOS files a Screen Recording or Accessibility grant against the

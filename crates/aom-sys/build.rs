@@ -19,12 +19,21 @@
 //! `NASM` may name the assembler to use; otherwise `nasm` is looked up on
 //! `PATH`.
 //!
+//! libaom is built once and then reused (ADR 0184): what a build installs is
+//! kept under `LUMEPEER_AOM_CACHE`, by default `~/.cargo/lumepeer-libaom`,
+//! keyed on the vendored source, this script, the target, the C compiler and
+//! nasm. Another worktree, profile or a `cargo clean` copies it from there
+//! instead of compiling it again.
+//!
 //! All of it only with the `vendored` feature, which `lumepeer-media`'s
 //! `encode-aom` turns on. Without it this script returns at once: the crate is
 //! a workspace member, and `cargo build --workspace` must keep needing no
 //! platform SDK, on every platform.
 
+use std::collections::HashSet;
 use std::env;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -77,6 +86,7 @@ fn main() {
     // A directory: cargo watches every file under it.
     println!("cargo:rerun-if-changed=libaom");
     println!("cargo:rerun-if-env-changed=NASM");
+    println!("cargo:rerun-if-env-changed=LUMEPEER_AOM_CACHE");
 
     if env::var_os("CARGO_FEATURE_VENDORED").is_none() {
         return;
@@ -98,6 +108,62 @@ fn main() {
          {arch}-{os}"
     );
 
+    let (mut aom, assembler) = configure(cpu, &os);
+
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap_or_default());
+    let cached = cache_entry(&assembler);
+    // Left by an earlier run, possibly with another generator, which CMake
+    // refuses to configure over.
+    for stale in ["build", "lib", "include"] {
+        let _ = fs::remove_dir_all(out.join(stale));
+    }
+    let dst = match &cached {
+        Some(entry) if entry.is_dir() => {
+            copy_tree(entry, &out, &|_| true)
+                .unwrap_or_else(|error| panic!("cannot copy {}: {error}", entry.display()));
+            out
+        }
+        _ => aom.build(),
+    };
+
+    check_configuration(&dst.join("build").join("config").join("aom_config.h"), cpu);
+    check_optimised(&dst.join("build").join("CMakeCache.txt"));
+    // Only what passed both checks is kept.
+    if let Some(entry) = cached.filter(|entry| !entry.is_dir())
+        && let Err(error) = store(&dst, &entry)
+    {
+        println!(
+            "cargo:warning=libaom was built but not cached in {}: {error}",
+            entry.display()
+        );
+    }
+
+    let include = dst.join("include");
+    // Compiled before libaom is named, so a single-pass linker sees the shim
+    // ask for libaom's symbols before it reaches the library that has them.
+    cc::Build::new()
+        .file("shim/aom_shim.c")
+        .include(&include)
+        .opt_level(2)
+        .compile("aom_shim");
+    println!(
+        "cargo:rustc-link-search=native={}",
+        dst.join("lib").display()
+    );
+    println!("cargo:rustc-link-lib=static=aom");
+    if os == "linux" {
+        println!("cargo:rustc-link-lib=dylib=m");
+        println!("cargo:rustc-link-lib=dylib=pthread");
+    }
+    // DEP_AOM_INCLUDE / DEP_AOM_BUILD for a dependent that wants the headers,
+    // or the assembled objects (ci/find-libaom-asm.py).
+    println!("cargo:include={}", include.display());
+    println!("cargo:build={}", dst.join("build").display());
+}
+
+/// libaom's configure settings for `cpu` on `os`, and what the assembler
+/// it will use says it is (empty where there is none).
+fn configure(cpu: Cpu, os: &str) -> (cmake::Config, String) {
     let mut aom = cmake::Config::new("libaom");
     // Always optimised, whatever the cargo profile: a debug libaom is far
     // too slow to test a realtime encoder against.
@@ -115,8 +181,10 @@ fn main() {
         .define("ENABLE_TESTS", "0")
         .define("ENABLE_TOOLS", "0")
         .define("CMAKE_INSTALL_LIBDIR", "lib");
+    let mut assembler = String::new();
     if cpu == Cpu::X86_64 {
-        let nasm = find_nasm();
+        let (nasm, version) = find_nasm();
+        assembler = version;
         let nasm_dir = nasm.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         // libaom's configure step drops any assembler it was handed when
         // ENABLE_NASM is on and runs its own `find_program(nasm $ENV{NASM_PATH})`,
@@ -145,37 +213,118 @@ fn main() {
         // one measured (ADR 0146). Flags given here lead that list.
         aom.cflag("/O2 /Ob2 /DNDEBUG").cxxflag("/O2 /Ob2 /DNDEBUG");
     }
-    let dst = aom.build();
-
-    check_configuration(&dst.join("build").join("config").join("aom_config.h"), cpu);
-    check_optimised(&dst.join("build").join("CMakeCache.txt"));
-
-    let include = dst.join("include");
-    // Compiled before libaom is named, so a single-pass linker sees the shim
-    // ask for libaom's symbols before it reaches the library that has them.
-    cc::Build::new()
-        .file("shim/aom_shim.c")
-        .include(&include)
-        .opt_level(2)
-        .compile("aom_shim");
-    println!(
-        "cargo:rustc-link-search=native={}",
-        dst.join("lib").display()
-    );
-    println!("cargo:rustc-link-lib=static=aom");
-    if os == "linux" {
-        println!("cargo:rustc-link-lib=dylib=m");
-        println!("cargo:rustc-link-lib=dylib=pthread");
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+        && cpu == Cpu::X86_64
+        && Command::new("ninja").arg("--version").output().is_ok()
+    {
+        // Visual Studio's generator compiles one library's files one after
+        // another; Ninja compiles them on every core.
+        aom.generator("Ninja");
     }
-    // DEP_AOM_INCLUDE / DEP_AOM_BUILD for a dependent that wants the headers,
-    // or the assembled objects (ci/find-libaom-asm.py).
-    println!("cargo:include={}", include.display());
-    println!("cargo:build={}", dst.join("build").display());
+    (aom, assembler)
 }
 
-/// The `nasm` to assemble libaom with, or a build failure saying how to get
-/// one.
-fn find_nasm() -> PathBuf {
+/// Where this exact libaom is kept, or `None` with no home directory.
+fn cache_entry(assembler: &str) -> Option<PathBuf> {
+    let root = env::var_os("LUMEPEER_AOM_CACHE").map_or_else(
+        || {
+            env::var_os("CARGO_HOME")
+                .map(PathBuf::from)
+                .or_else(|| env::home_dir().map(|home| home.join(".cargo")))
+                .map(|cargo| cargo.join("lumepeer-libaom"))
+        },
+        |dir| Some(PathBuf::from(dir)),
+    )?;
+    let target = env::var("TARGET").unwrap_or_default();
+    let mut key = DefaultHasher::new();
+    target.hash(&mut key);
+    assembler.hash(&mut key);
+    // Asked for the same way whatever cargo's profile, so that debug and
+    // release builds find one entry.
+    let compiler = cc::Build::new().opt_level(2).debug(false).get_compiler();
+    compiler.path().hash(&mut key);
+    compiler.args().hash(&mut key);
+    let mut banner = Command::new(compiler.path());
+    if !compiler.is_like_msvc() {
+        banner.arg("--version");
+    }
+    // cl.exe prints its version to stderr when run with nothing to do.
+    let banner = banner.output().ok()?;
+    (banner.stdout, banner.stderr).hash(&mut key);
+    let mut sources = files(Path::new("libaom")).ok()?;
+    sources.push(PathBuf::from("build.rs"));
+    for path in sources {
+        path.hash(&mut key);
+        fs::read(&path).ok()?.hash(&mut key);
+    }
+    Some(root.join(format!("{target}-{:016x}", key.finish())))
+}
+
+/// Every file under `dir`, in a stable order.
+fn files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files(&path)?);
+        } else {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Copies the files of `from` that `wanted` accepts, at the same relative
+/// paths under `to`.
+fn copy_tree(from: &Path, to: &Path, wanted: &dyn Fn(&Path) -> bool) -> std::io::Result<()> {
+    for path in files(from)? {
+        let relative = path.strip_prefix(from).map_err(std::io::Error::other)?;
+        if !wanted(relative) {
+            continue;
+        }
+        let target = to.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&path, &target)?;
+    }
+    Ok(())
+}
+
+/// Keeps what linking and the two CI checks read: the library, its headers,
+/// the configuration and the objects nasm assembled. Written aside and renamed,
+/// so a concurrent build never sees half an entry.
+fn store(dst: &Path, entry: &Path) -> std::io::Result<()> {
+    let asm: HashSet<String> = files(Path::new("libaom"))?
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "asm"))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .collect();
+    let staging = entry.with_extension(format!("tmp{}", std::process::id()));
+    copy_tree(dst, &staging, &|path| {
+        if path.starts_with("lib") || path.starts_with("include") {
+            return true;
+        }
+        if path.ends_with("aom_config.h") || path.ends_with("CMakeCache.txt") {
+            return true;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        [".asm.obj", ".asm.o", ".obj"]
+            .iter()
+            .any(|suffix| name.strip_suffix(suffix).is_some_and(|s| asm.contains(s)))
+    })?;
+    let renamed = fs::rename(&staging, entry);
+    if renamed.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    // Another build that got there first left the same thing.
+    if entry.is_dir() { Ok(()) } else { renamed }
+}
+
+/// The `nasm` to assemble libaom with and what it says it is, or a build
+/// failure saying how to get one.
+fn find_nasm() -> (PathBuf, String) {
     let candidate = env::var_os("NASM").map_or_else(
         || which("nasm").unwrap_or_else(|| PathBuf::from("nasm")),
         PathBuf::from,
@@ -205,7 +354,7 @@ fn find_nasm() -> PathBuf {
         NASM_MIN.0,
         NASM_MIN.1,
     );
-    candidate
+    (candidate, version)
 }
 
 /// `(major, minor)` out of `NASM version 2.16.01 compiled on ...`.
