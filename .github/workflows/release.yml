@@ -7,10 +7,14 @@ name: release
 # job emits both .deb and .rpm in one pass; the matrix only needs to vary by
 # OS/arch, not by package format.
 #
-# Nothing is versioned, built or published until `ci.yml` has passed on the
-# same commit: the `ci` job below calls it, and `version` — which everything
-# after it needs — needs `ci`. A red test therefore stops the release before
-# a tag exists. That holds for every trigger, a manual run or tag included.
+# Nothing is tagged or published until `ci.yml` has passed on the same commit:
+# the `ci` job below calls it, and `version` — which pushes the tag, and which
+# `publish` and everything after it need — needs `ci`. A red test therefore
+# stops the release before a tag exists. That holds for every trigger, a
+# manual run or tag included. The build rows do not wait for `ci`: they build
+# the bundles alongside it and hand them over as workflow artifacts, so a
+# release takes as long as the slower of the two rather than their sum. A
+# build whose `ci` goes red is simply thrown away.
 #
 # A push that touches only documentation releases nothing: an update that
 # changes no byte of the app is still downloaded and installed by every
@@ -92,22 +96,22 @@ jobs:
     permissions:
       contents: read
 
-  version:
-    # `ci` is what gates the release. `if:` below carries the implicit
-    # `success()`, so a failed or cancelled `ci` skips this job, and with it
-    # every job that needs it.
-    needs: [guard, ci]
+  # Works out the next version without writing anything, so the build rows can
+  # stamp it into the bundles while `ci` is still running. The `release`
+  # concurrency group means no other run can take the same number meanwhile.
+  plan:
+    needs: [guard]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      bump: ${{ steps.meta.outputs.bump }}
       channel: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'stable' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Resolve next version
         id: meta
@@ -128,6 +132,7 @@ jobs:
             VERSION="${TAG#v}"
             echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
             echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "bump=false" >> "$GITHUB_OUTPUT"
             echo "Using existing tag ${TAG}"
             exit 0
           fi
@@ -164,13 +169,40 @@ jobs:
             exit 1
           fi
 
-          # Keep package manifests in sync with the release tag. GNU sed's
-          # `0,/re/` range caps each substitution to the first match, in case
-          # "version" ever appears again further down either file.
-          sed -i "s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
-          sed -i "0,/\"version\":/{s/\"version\": \"[^\"]*\"/\"version\": \"${VERSION}\"/}" apps/desktop/package.json
-          sed -i "0,/\"version\":/{s/\"version\": \"[^\"]*\"/\"version\": \"${VERSION}\"/}" apps/desktop/src-tauri/tauri.conf.json
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "bump=true" >> "$GITHUB_OUTPUT"
+          echo "Planned ${TAG} (bump=${BUMP}, previous=${LATEST:-none})"
 
+  # Commits the version bump and pushes the tag — the first thing this run
+  # writes anywhere. `ci` is what gates the release, and every build row has
+  # to have produced its bundles too, so a red test or a failed row leaves no
+  # tag behind and the next push tries the same version again. `if:` below
+  # carries the implicit `success()`, so a failed or cancelled need skips this
+  # job, and with it every job that needs it.
+  version:
+    needs: [guard, plan, ci, build]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ needs.plan.outputs.tag }}
+      version: ${{ needs.plan.outputs.version }}
+      channel: ${{ needs.plan.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.plan.outputs.bump == 'true'
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit the bump and push the tag
+        if: needs.plan.outputs.bump == 'true'
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The same edit every build row made, so the tag names the tree the
+          # bundles were built from.
+          node ci/bump-version.mjs "${VERSION}"
           git config user.name "beta"
           git config user.email "qwantone@gmail.com"
           git add Cargo.toml apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json
@@ -179,22 +211,15 @@ jobs:
           git push origin HEAD:"${GITHUB_REF_NAME}"
           git push origin "${TAG}"
 
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Prepared ${TAG} (bump=${BUMP}, previous=${LATEST:-none})"
-
   build:
-    needs: [guard, version]
+    needs: [guard, plan]
     if: needs.guard.outputs.proceed == 'true'
     name: build (${{ matrix.name }})
     strategy:
       fail-fast: false
-      # All 6 targets upload assets to the same GitHub release via
-      # tauri-action; letting them all hit the release API at once is a
-      # known source of intermittent 5xx ("No server is currently
-      # available") on the asset-upload step. Capping concurrency here
-      # trades a bit of wall-clock time for fewer flaky release runs.
-      max-parallel: 3
+      # No `max-parallel`: the rows no longer upload to the release
+      # themselves, so they have no release API to crowd. `publish` uploads
+      # every asset from one job instead.
       # `features` mirrors Taskfile.yml's *_MEDIA_FEATURES: the media
       # backends are behind Cargo features so `cargo build --workspace`
       # needs no platform SDK, which means a release build that forgets to
@@ -258,8 +283,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.tag }}
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -291,6 +314,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      # The tag does not exist yet (`version` pushes it once `ci` is green), so
+      # the row stamps the planned version into this commit itself — the edit
+      # `version` commits.
+      - name: Stamp the planned version
+        if: needs.plan.outputs.bump == 'true'
+        run: node ci/bump-version.mjs "${{ needs.plan.outputs.version }}"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -378,17 +407,12 @@ jobs:
           ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
           ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
         run: ./ci/setup-windows-signing.ps1
-      # `retryAttempts` below is what keeps a flaky release API from throwing
-      # away a 15-minute build: without it tauri-action uploads every asset
-      # exactly once, so a single 5xx (the upload endpoint answers either with
-      # an HTML error page, surfacing here as a bare `##[error]<!DOCTYPE
-      # html>`, or with `Error creating asset temp dir`) loses the whole row.
-      # `continue-on-error` hands whatever is left to the re-upload step below.
+      # Build only: with no `tagName` tauri-action uploads nothing. The bundles
+      # go to `publish` as a workflow artifact (the last step of this row),
+      # because the tag they belong to does not exist until `ci` is green.
       - uses: tauri-apps/tauri-action@v0
         id: bundle
-        continue-on-error: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Our own servers, compiled in as defaults (ADR 0177): the relay
@@ -411,105 +435,7 @@ jobs:
           ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
         with:
           projectPath: apps/desktop
-          tagName: ${{ needs.version.outputs.tag }}
-          releaseName: 'Lumepeer ${{ needs.version.outputs.tag }}'
-          releaseDraft: false
-          # A beta is a GitHub prerelease. That is not cosmetic: the
-          # /releases/latest redirect the stable manifest is fetched through
-          # skips prereleases outright, so a stable client is never *shown* a
-          # beta rather than merely asked not to take one (ADR 0042).
-          prerelease: ${{ needs.version.outputs.channel == 'beta' }}
-          # Deliberately off: `includeUpdaterJson` makes *every* matrix row
-          # read `latest.json` off the release, merge its own platform entry
-          # in, delete the asset and upload the replacement. That is a
-          # read-modify-write six jobs race over, and two rows finishing
-          # within a few seconds of each other is enough for the loser's
-          # delete to 404 or its upload to 409 — which tauri-action reports as
-          # `Unknown error: {}` and fails the row on. v0.0.72 lost four of six
-          # rows that way and published no manifest at all. The `manifest` job
-          # below writes the file once instead, after every row has landed.
-          includeUpdaterJson: false
-          # Retries the build and, one at a time, each asset upload.
-          retryAttempts: 3
           args: --target ${{ matrix.target }} --features ${{ matrix.features }} --config src-tauri/legal/tauri.legal.json
-      # Those retries fire back-to-back with no delay, so an upload endpoint
-      # that is degraded rather than momentarily unlucky outlives all of them:
-      # v0.0.76 lost both amd64 rows that way. This re-uploads with a widening
-      # gap between attempts, and from the bundles already on disk rather than
-      # by re-running `tauri build` for another 15 minutes (which is what the
-      # old retry step did, only to fail on the same endpoint). `--clobber`
-      # replaces whatever half an asset a failed attempt left behind.
-      - name: Re-upload the bundles with backoff
-        if: steps.bundle.outcome == 'failure'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.version.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          BUNDLE_DIR: target/${{ matrix.target }}/release/bundle
-        run: |
-          set -uo pipefail
-
-          # The bundle formats tauri-action uploads. The .zip archives sitting
-          # next to them are updater leftovers that it skips, so skip them too:
-          # nothing on a release page or in latest.json refers to them.
-          PATTERNS=('*.deb' '*.rpm' '*.AppImage' '*.msi' '*-setup.exe' '*.dmg' '*.app.tar.gz')
-          FIND_ARGS=()
-          for PATTERN in "${PATTERNS[@]}"; do
-            FIND_ARGS+=(-o -name "${PATTERN}" -o -name "${PATTERN}.sig")
-          done
-
-          # `-maxdepth 2` keeps this to bundle/<format>/<file>, which is where
-          # every bundle lands, and out of the Lumepeer.app directory tree.
-          FILES=()
-          while IFS= read -r FILE; do
-            FILES+=("${FILE}")
-          done < <(find "${BUNDLE_DIR}" -mindepth 2 -maxdepth 2 -type f \( "${FIND_ARGS[@]:1}" \) | sort)
-
-          if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "::error::no bundles under ${BUNDLE_DIR} — this row failed to build, not to upload" >&2
-            exit 1
-          fi
-
-          # tauri-action renames the macOS updater bundle on the way up to
-          # carry its arch, and the manifest job — plus every client already
-          # holding a darwin-* URL — expects that name, so stage it under the
-          # name rather than the one the CLI wrote.
-          case "${TARGET}" in
-            aarch64-apple-darwin) MAC_ARCH=aarch64 ;;
-            x86_64-apple-darwin) MAC_ARCH=x64 ;;
-            *) MAC_ARCH= ;;
-          esac
-
-          # A relative staging directory on purpose: `gh` is a native binary on
-          # the Windows rows and an absolute MSYS path would reach it mangled.
-          STAGE=.release-upload
-          rm -rf "${STAGE}" && mkdir -p "${STAGE}"
-          for FILE in "${FILES[@]}"; do
-            NAME="$(basename "${FILE}")"
-            if [[ -n "${MAC_ARCH}" && "${NAME}" == *.app.tar.gz* ]]; then
-              BASE="${NAME%%.app.tar.gz*}"
-              NAME="${BASE}_${MAC_ARCH}${NAME#"${BASE}"}"
-            fi
-            cp "${FILE}" "${STAGE}/${NAME}"
-          done
-
-          for FILE in "${STAGE}"/*; do
-            NAME="$(basename "${FILE}")"
-            for ATTEMPT in 1 2 3 4 5; do
-              if gh release upload "${TAG}" "${FILE}" --repo "${GITHUB_REPOSITORY}" --clobber; then
-                echo "uploaded ${NAME}"
-                break
-              fi
-              if [[ "${ATTEMPT}" -eq 5 ]]; then
-                echo "::error::giving up on ${NAME} after ${ATTEMPT} attempts" >&2
-                exit 1
-              fi
-              DELAY=$((ATTEMPT * 30))
-              echo "attempt ${ATTEMPT} on ${NAME} failed, retrying in ${DELAY}s"
-              sleep "${DELAY}"
-            done
-          done
       # ADR 0141: the build already refuses to go on without nasm, and
       # checks libaom configured its x86 kernels. This is the other end: the
       # machine code nasm assembled is in the executable that ships. Run
@@ -563,6 +489,116 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bash ci/check-macos-signature.sh "target/${{ matrix.target }}/release/bundle/macos/Lumepeer.app"
+      # Collects what goes on the release page under the names it is published
+      # with, for `publish` to upload once the tag exists.
+      - name: Stage the bundles
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BUNDLE_DIR: target/${{ matrix.target }}/release/bundle
+        run: |
+          set -euo pipefail
+
+          # The bundle formats a release carries. The .zip archives sitting
+          # next to them are updater leftovers: nothing on a release page or in
+          # latest.json refers to them.
+          PATTERNS=('*.deb' '*.rpm' '*.AppImage' '*.msi' '*-setup.exe' '*.dmg' '*.app.tar.gz')
+          FIND_ARGS=()
+          for PATTERN in "${PATTERNS[@]}"; do
+            FIND_ARGS+=(-o -name "${PATTERN}" -o -name "${PATTERN}.sig")
+          done
+
+          # `-maxdepth 2` keeps this to bundle/<format>/<file>, which is where
+          # every bundle lands, and out of the Lumepeer.app directory tree.
+          FILES=()
+          while IFS= read -r FILE; do
+            FILES+=("${FILE}")
+          done < <(find "${BUNDLE_DIR}" -mindepth 2 -maxdepth 2 -type f \( "${FIND_ARGS[@]:1}" \) | sort)
+
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "::error::no bundles under ${BUNDLE_DIR}" >&2
+            exit 1
+          fi
+
+          # The macOS updater bundle is published with its arch in the name
+          # (Lumepeer_aarch64.app.tar.gz), as tauri-action named it while it
+          # uploaded: the manifest job, and every client already holding a
+          # darwin-* URL, expects that name rather than the one the CLI wrote.
+          case "${TARGET}" in
+            aarch64-apple-darwin) MAC_ARCH=aarch64 ;;
+            x86_64-apple-darwin) MAC_ARCH=x64 ;;
+            *) MAC_ARCH= ;;
+          esac
+
+          STAGE=release-upload
+          rm -rf "${STAGE}" && mkdir -p "${STAGE}"
+          for FILE in "${FILES[@]}"; do
+            NAME="$(basename "${FILE}")"
+            if [[ -n "${MAC_ARCH}" && "${NAME}" == *.app.tar.gz* ]]; then
+              BASE="${NAME%%.app.tar.gz*}"
+              NAME="${BASE}_${MAC_ARCH}${NAME#"${BASE}"}"
+            fi
+            cp "${FILE}" "${STAGE}/${NAME}"
+            echo "staged ${NAME}"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles-${{ matrix.target }}
+          path: release-upload/*
+          if-no-files-found: error
+          # Installers are compressed already.
+          compression-level: 0
+          retention-days: 7
+
+  # Uploads every row's bundles to the release in one job, one asset at a time
+  # with a widening gap between attempts. When six rows uploaded for
+  # themselves they crowded the release API into 5xx answers (an HTML error
+  # page, surfacing as a bare `##[error]<!DOCTYPE html>`, or `Error creating
+  # asset temp dir`); v0.0.76 lost both amd64 rows that way. `--clobber`
+  # replaces whatever half an asset a failed attempt left behind.
+  publish:
+    needs: [guard, version]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundles-*
+          path: release-upload
+          merge-multiple: true
+      - name: Create the release and upload the bundles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          # A beta is a GitHub prerelease. That is not cosmetic: the
+          # /releases/latest redirect the stable manifest is fetched through
+          # skips prereleases outright, so a stable client is never *shown* a
+          # beta rather than merely asked not to take one (ADR 0042).
+          PRERELEASE: ${{ needs.version.outputs.channel == 'beta' && '--prerelease' || '' }}
+        run: |
+          set -uo pipefail
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # `--verify-tag`: never let gh invent the tag on the default branch.
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag \
+              --title "Lumepeer ${TAG}" --notes "" ${PRERELEASE} || exit 1
+          fi
+
+          for FILE in release-upload/*; do
+            NAME="$(basename "${FILE}")"
+            for ATTEMPT in 1 2 3 4 5; do
+              if gh release upload "${TAG}" "${FILE}" --repo "${GITHUB_REPOSITORY}" --clobber; then
+                echo "uploaded ${NAME}"
+                break
+              fi
+              if [[ "${ATTEMPT}" -eq 5 ]]; then
+                echo "::error::giving up on ${NAME} after ${ATTEMPT} attempts" >&2
+                exit 1
+              fi
+              DELAY=$((ATTEMPT * 30))
+              echo "attempt ${ATTEMPT} on ${NAME} failed, retrying in ${DELAY}s"
+              sleep "${DELAY}"
+            done
+          done
 
   # The updater manifest of ADR 0042, written once by one job rather than
   # merged into by all six build rows — see the `includeUpdaterJson: false`
@@ -574,7 +610,7 @@ jobs:
   # clients on that platform would simply never be offered the update, with
   # nothing anywhere saying so.
   manifest:
-    needs: [guard, version, build]
+    needs: [guard, version, publish]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -675,7 +711,7 @@ jobs:
   # straight to the installer for each platform instead of making people
   # scroll the raw asset list.
   release-notes:
-    needs: [guard, version, build]
+    needs: [guard, version, publish]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     steps:
