@@ -409,15 +409,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atomic-polyfill"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
-dependencies = [
- "critical-section",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1231,12 +1222,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "critical-section"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
-
-[[package]]
 name = "cros-libva"
 version = "0.0.13"
 source = "git+https://github.com/chromeos/cros-libva?rev=59384456ac2ae78c0c3e5515f41ef1efd9b802cf#59384456ac2ae78c0c3e5515f41ef1efd9b802cf"
@@ -1731,9 +1716,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -1781,9 +1766,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct",
  "crypto-bigint",
@@ -2622,15 +2607,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hash32"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
-dependencies = [
- "byteorder",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2663,20 +2639,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "824e001ac4f3012dd16a264bec811403a67ca9deb6c102fc5049b32c4574b35f"
 dependencies = [
  "hashbrown 0.16.1",
-]
-
-[[package]]
-name = "heapless"
-version = "0.7.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f"
-dependencies = [
- "atomic-polyfill",
- "hash32",
- "rustc_version",
- "serde",
- "spin 0.9.9",
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -3728,7 +3690,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-aom-sys"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "cc",
  "cmake",
@@ -3736,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-broker"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "anyhow",
  "axum",
@@ -3755,7 +3717,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "argon2",
  "blake3",
@@ -3777,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-decoder-worker"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "anyhow",
  "libc",
@@ -3789,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-desktop"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "clipboard-win",
  "data-encoding",
@@ -3831,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guestkeys"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "lumepeer-core",
  "tracing",
@@ -3842,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-host"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "ed25519-dalek",
  "lumepeer-core",
@@ -3858,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-integration-tests"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -3877,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "ashpd",
  "blake3",
@@ -3912,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -3950,7 +3912,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-runtime"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -3984,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-service"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "rand",
  "rustix",
@@ -3995,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "nix",
  "portable-pty",
@@ -4005,7 +3967,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal-worker"
-version = "0.0.181"
+version = "0.0.183"
 dependencies = [
  "lumepeer-terminal",
  "windows 0.62.2",
@@ -5500,7 +5462,6 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
- "heapless",
  "postcard-derive",
  "serde",
 ]
@@ -6247,9 +6208,9 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -6298,18 +6259,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
