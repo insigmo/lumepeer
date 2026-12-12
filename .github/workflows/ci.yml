@@ -95,7 +95,14 @@ jobs:
       # same tree. The plain target/debug/lumepeer-decoder-worker this leaves
       # behind is also the worker `tests/integration/tests/media_pipeline.rs`
       # spawns.
-      - name: Build the sidecars for this target
+      #
+      # `lumepeer-broker` rides along: `tests/integration/tests/broker.rs`
+      # drives the real broker process. `cargo test` never builds another
+      # package's binary, and without this every broker test returned early
+      # and "passed" in 0.00 s; they now fail on a missing or stale binary
+      # instead. One cargo invocation for all four, so their shared
+      # dependencies compile once and in parallel.
+      - name: Build the sidecars and the broker
         shell: bash
         run: |
           TRIPLE=$(rustc -vV | awk '/^host:/ {print $2}')
@@ -104,16 +111,10 @@ jobs:
             *) EXE= ;;
           esac
           mkdir -p apps/desktop/src-tauri/binaries
+          cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-broker
           for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
-            cargo build -p "${BIN}"
             cp "target/debug/${BIN}${EXE}" "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
           done
-      # `tests/integration/tests/broker.rs` drives the real broker process.
-      # `cargo test` never builds another package's binary, and without this
-      # every broker test returned early and "passed" in 0.00 s; they now fail
-      # on a missing or stale binary instead.
-      - name: Build the broker the integration tests drive
-        run: cargo build -p lumepeer-broker
       # `--keep-going`, `--no-fail-fast` and the tests running after a red
       # clippy: one red run names every crate, lint and test binary that fails
       # on this OS, not just the first.
@@ -128,9 +129,13 @@ jobs:
       # runner's few cores and starve them. Here they run alone, one at a
       # time. Not on macOS: there even alone a 14.7 ms sleep took about 30 ms,
       # and a 60 fps loop ran at 31 fps (see docs/release-checklist.md).
+      # `--workspace --lib` rather than `-p lumepeer-runtime`: the same feature
+      # set as the run above, so its test binaries are reused instead of the
+      # runtime crate being rebuilt (two minutes on Windows). The filter
+      # matches ignored tests in lumepeer-runtime alone.
       - name: Pacing tests, alone
         if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: 'cargo test -p lumepeer-runtime --lib -- --ignored --test-threads=1 view::tests::'
+        run: 'cargo test --workspace --lib -- --ignored --test-threads=1 view::tests::'
 
   ui:
     name: ui (i18n + accessibility)
