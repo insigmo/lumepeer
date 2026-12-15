@@ -36,8 +36,8 @@ use ed25519_dalek::SigningKey;
 use lumepeer_core::consent::HostAttendance;
 use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::{
-    AUDIT_SALT_ENTRY, IDENTITY_ENTRY, Keystore, LICENSE_PROOF_ENTRY, MemoryKeystore,
-    UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY, load_or_create,
+    AUDIT_SALT_ENTRY, IDENTITY_ENTRY, Keystore, MemoryKeystore, UNATTENDED_PASSWORD_ENTRY,
+    UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY, load_or_create,
 };
 use lumepeer_runtime::network::{ActorPolicy, ActorStores, default_capture, spawn_actor_with};
 use lumepeer_runtime::view::{ViewSurface, ViewWindows};
@@ -142,10 +142,6 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         keystore: Box::new(clone_keystore(&keystore)),
         remembered_password_keystore: Box::new(clone_keystore(&keystore)),
         audit: None,
-        // No place both this root process and the owner's client could write
-        // without one of them trusting a file the other can plant, so the
-        // free plan's day here lasts as long as this screen (ADR 0172).
-        free_usage: lumepeer_runtime::free_usage::FreeUsageFiles::in_memory(),
     };
 
     let handle = spawn_actor_with(
@@ -155,11 +151,7 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         default_capture(None),
         lumepeer_runtime::clipboard_os::platform_clipboard(),
         stores,
-        // The plan comes from the license proof in the enrolled copy, checked
-        // against this key (ADR 0173).
-        ActorPolicy::hosting(settings.obfuscated()).with_license_key(
-            lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key,
-        ),
+        ActorPolicy::hosting(settings.obfuscated()),
     );
 
     tokio::spawn({
@@ -193,7 +185,6 @@ fn clone_keystore(keystore: &MemoryKeystore) -> MemoryKeystore {
         UNATTENDED_ROLE_ENTRY,
         UNATTENDED_TOTP_ENTRY,
         AUDIT_SALT_ENTRY,
-        LICENSE_PROOF_ENTRY,
     ] {
         if let Ok(Some(bytes)) = keystore.load_secret(entry) {
             let _ = copy.store_secret(entry, &bytes);
@@ -252,8 +243,8 @@ mod linux {
 #[cfg(target_os = "macos")]
 mod macos {
     use lumepeer_net::keystore::{
-        AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, LICENSE_PROOF_ENTRY,
-        MemoryKeystore, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
+        AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, MemoryKeystore,
+        UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
     };
 
     /// `LUMEPEER_LOGON_KEYSTORE` is the owner's keystore directory (their
@@ -278,7 +269,6 @@ mod macos {
             UNATTENDED_ROLE_ENTRY,
             UNATTENDED_TOTP_ENTRY,
             AUDIT_SALT_ENTRY,
-            LICENSE_PROOF_ENTRY,
         ] {
             match file.load_secret(entry) {
                 Ok(Some(bytes)) => {

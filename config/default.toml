@@ -38,9 +38,6 @@ format = "auto"
 # not write to. Windows: %LOCALAPPDATA%\io.insigmo.lumepeer\logs.
 directory = "logs"
 
-[license]
-broker_base_url = "https://broker.invalid"
-
 [ui]
 # The consent screen must render instantly even on weak hardware (§5.1).
 locale = "en"

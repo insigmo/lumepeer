@@ -14,8 +14,7 @@
 )]
 
 use lumepeer_core::consent::{ControlPolicy, Role};
-use lumepeer_core::constants::{CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS, MAX_PENDING_CONSENTS};
-use lumepeer_core::license::{LicenseDecision, LicenseGuard, LicenseToken, Plan, TOKEN_VERSION};
+use lumepeer_core::constants::MAX_PENDING_CONSENTS;
 use lumepeer_core::protocol::{InputDetail, InputEventPayload, MessageEnvelope};
 use lumepeer_core::session::{ReconnectDecision, SessionManager};
 use lumepeer_core::{CoreError, NodeId};
@@ -37,25 +36,6 @@ fn key_event() -> InputEventPayload {
         modifiers: 0,
         detail: InputDetail::Press,
     }
-}
-
-fn token(plan: Plan, expires_at: u64) -> LicenseToken {
-    let mut token = LicenseToken {
-        version: TOKEN_VERSION,
-        key_id: 1,
-        license_id: [1u8; 16],
-        plan,
-        node_id: [2u8; 32],
-        issued_at: 0,
-        not_before: 0,
-        expires_at,
-        license_expires_at: expires_at,
-        features: 0,
-        payload_hash: [0u8; 32],
-        signature: [0u8; 64],
-    };
-    token.sign(&ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]));
-    token
 }
 
 /// Row: portal gives no input on Wayland.
@@ -221,20 +201,6 @@ fn row_reconnect_with_a_foreign_peer_is_refused() {
     assert!(!window.accepts(&peer(1), &[8u8; 16]));
 }
 
-/// Row: the plan's concurrent guest limit is exceeded.
-/// Refuse the `ConsentGrant` until an existing guest is revoked.
-#[test]
-fn row_guest_limit_refuses_the_grant_until_a_revoke() {
-    let mut sessions = SessionManager::with_plan(Plan::Free);
-    sessions.grant(peer(1), Role::ViewOnly).unwrap();
-    assert!(matches!(
-        sessions.grant(peer(2), Role::ViewOnly),
-        Err(CoreError::ConcurrentGuestLimit { limit: 1 })
-    ));
-    sessions.revoke(peer(1)).unwrap();
-    sessions.grant(peer(2), Role::ViewOnly).unwrap();
-}
-
 /// Row: the consent queue is full.
 /// Refuse with `PendingConsentQueueFull`, queue unchanged, nothing evicted.
 #[test]
@@ -311,52 +277,6 @@ fn row_decoder_without_a_sandbox_does_not_start() {
     if not_a_worker.exists() {
         assert!(DecoderHandle::spawn_with(not_a_worker).is_err());
     }
-}
-
-/// Row: the broker is unavailable.
-/// Use a valid cached token inside the offline policy.
-#[test]
-fn row_broker_unavailable_uses_the_cached_token() {
-    let mut guard = LicenseGuard::new(Some(token(Plan::Pro, u64::MAX)), 0);
-    // No broker contact at all, well inside the grace window.
-    assert!(matches!(
-        guard.evaluate(60 * 60),
-        LicenseDecision::Allow {
-            plan: Plan::Pro,
-            ..
-        }
-    ));
-}
-
-/// Row: the offline grace elapsed.
-/// `LicenseDeny`; an online check is required.
-#[test]
-fn row_elapsed_offline_grace_denies() {
-    let mut guard = LicenseGuard::new(Some(token(Plan::Team, u64::MAX)), 0);
-    let past_grace = 4 * 24 * 60 * 60;
-    assert!(matches!(
-        guard.evaluate(past_grace),
-        LicenseDecision::Deny { .. }
-    ));
-}
-
-/// Row: the system clock rolled back.
-/// Block a new session until an online check; cap the running one on the
-/// monotonic timer.
-#[test]
-fn row_clock_rollback_blocks_new_sessions_and_caps_the_active_one() {
-    let mut guard = LicenseGuard::new(Some(token(Plan::Pro, u64::MAX)), 0);
-    assert!(matches!(
-        guard.evaluate(1_000),
-        LicenseDecision::Allow { .. }
-    ));
-
-    let decision = guard.evaluate(500);
-    let LicenseDecision::DenyNewSession { cutoff_secs, .. } = decision else {
-        panic!("a rollback must block new sessions");
-    };
-    assert_eq!(cutoff_secs, CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS);
-    assert!(guard.rollback_seen());
 }
 
 /// Row: an action outside the `ControlLimited` allowlist.

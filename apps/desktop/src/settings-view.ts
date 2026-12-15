@@ -14,9 +14,9 @@ import type { AddressBookEntry } from './address-book';
 import { addressBook } from './address-book';
 import type { AuditCommands } from './audit-log';
 import { auditPanel } from './audit-log';
+import { donatePanel } from './donate-panel';
 import { inviteRefreshPanel } from './invite-view';
 import { legalPanel } from './legal-panel';
-import { licenseSettings } from './license-settings';
 import { macPermissionsSettingsRow } from './mac-permissions';
 import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
@@ -201,9 +201,9 @@ function section(panels: SettingsPanels): TemplateResult {
       // The keys the remote-screen window keeps for itself (ADR 0174).
       return shortcutSettings(locale, notify);
     case 'about':
-      // Which build this is, whether a newer one exists, which plan it runs
-      // on (ADR 0163), and the terms it ships under (ADR 0175).
-      return html`${updateSettings(locale, panels.systemCommands)} ${licenseSettings(locale)}
+      // Which build this is, whether a newer one exists, how to support it
+      // (ADR 0186), and the terms it ships under (ADR 0175).
+      return html`${updateSettings(locale, panels.systemCommands)} ${donatePanel(locale, panels.onRefresh)}
       ${legalPanel(locale, panels.onRefresh)}`;
   }
 }

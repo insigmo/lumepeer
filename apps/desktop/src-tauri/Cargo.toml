@@ -81,9 +81,6 @@ lumepeer-terminal.workspace = true
 # has a safe binding.
 lumepeer-guestkeys.workspace = true
 ed25519-dalek.workspace = true
-# Hex node keys in the license share (`license.rs`) on every OS, and the
-# session host's updater on Windows.
-data-encoding.workspace = true
 iroh.workspace = true
 rand.workspace = true
 tauri.workspace = true
@@ -112,6 +109,8 @@ winreg.workspace = true
 # ADR 0047) — the exact crate `arboard`'s own Windows text backend already
 # depends on, so this is a new direct edge, not a new dependency version.
 clipboard-win.workspace = true
+# Base64 in the updater's manifest (`host_update.rs`).
+data-encoding.workspace = true
 # The session host's own updater (ADR 0169 §8): it has no Tauri app to hang
 # `tauri-plugin-updater` on, so it does what the plugin does with the crates
 # the plugin already pulls in, at the versions and features already resolved

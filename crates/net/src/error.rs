@@ -63,10 +63,10 @@ pub enum NetError {
     #[error("reconnect rejected")]
     ReconnectRejected,
 
-    /// The host's free plan has no session time left today (ADR 0172).
-    /// Raised on the host side to turn a guest away before anybody is asked
-    /// anything, and on the guest side when that close ends its handshake.
-    #[error("the host's free plan has no session time left today")]
+    /// The host is an older version that limits session time by the day, and
+    /// today's is used up (ADR 0186). This version never sends it; raised on
+    /// the guest side when that close ends its handshake.
+    #[error("the host runs an older version with no session time left today")]
     FreeLimit,
 
     /// Keystore is unavailable or refused the operation (§11.2).
@@ -142,8 +142,8 @@ pub mod close_code {
     pub const PRESENCE: &str = "PRESENCE";
     /// This process is restarting into an update (ADR 0148).
     pub const RESTARTING: &str = "RESTARTING";
-    /// The free plan's daily session time of the closing side is used up
-    /// (ADR 0172).
+    /// The closing side is an older version whose daily session time is used
+    /// up (ADR 0186). Read, never sent.
     pub const FREE_LIMIT: &str = "FREE_LIMIT";
     /// The peer stopped reading its control stream (ADR 0180).
     pub const BACKLOG: &str = "BACKLOG";

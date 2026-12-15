@@ -5,8 +5,8 @@
   "email": "[CONTACT E-MAIL for legal and privacy requests]",
   "country_en": "[COUNTRY whose law governs, in English, e.g. the Republic of Poland]",
   "country_ru": "[СТРАНА, чьё право применяется, по-русски, например Республика Польша]",
-  "servers_en": "[COUNTRY where the relay and licence servers are hosted, in English]",
-  "servers_ru": "[СТРАНА размещения серверов ретрансляции и лицензий, по-русски]",
-  "effective_date": "2026-12-03",
+  "servers_en": "[COUNTRY where the relay server is hosted, in English]",
+  "servers_ru": "[СТРАНА размещения сервера ретрансляции, по-русски]",
+  "effective_date": "2026-12-15",
   "first_year": "2026"
 }

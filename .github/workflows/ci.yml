@@ -121,14 +121,9 @@ jobs:
       # same tree. The plain target/debug/lumepeer-decoder-worker this leaves
       # behind is also the worker `tests/integration/tests/media_pipeline.rs`
       # spawns.
-      #
-      # `lumepeer-broker` rides along: `tests/integration/tests/broker.rs`
-      # drives the real broker process. `cargo test` never builds another
-      # package's binary, and without this every broker test returned early
-      # and "passed" in 0.00 s; they now fail on a missing or stale binary
-      # instead. One cargo invocation for all four, so their shared
-      # dependencies compile once and in parallel.
-      - name: Build the sidecars and the broker
+      # One cargo invocation for all three, so their shared dependencies
+      # compile once and in parallel.
+      - name: Build the sidecars
         if: matrix.part != 'clippy'
         shell: bash
         run: |
@@ -138,7 +133,7 @@ jobs:
             *) EXE= ;;
           esac
           mkdir -p apps/desktop/src-tauri/binaries
-          cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-broker
+          cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker
           for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
             cp "target/debug/${BIN}${EXE}" "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
           done

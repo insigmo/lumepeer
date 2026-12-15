@@ -163,7 +163,7 @@ fn a_captured_frame_reaches_the_guest_through_the_sandboxed_decoder() {
 /// §19 phase 2: capture follows the grants, both ways.
 #[test]
 fn capture_follows_the_view_grants_of_the_session_manager() {
-    let mut sessions = SessionManager::with_plan(lumepeer_core::license::Plan::Team);
+    let mut sessions = SessionManager::new();
     let mut controller = CaptureController::new(
         Box::new(MovingCapturer::default()),
         CaptureTarget::PrimaryDisplay,
@@ -190,8 +190,8 @@ fn capture_follows_the_view_grants_of_the_session_manager() {
     assert!(!controller.is_capturing());
     assert!(controller.next_frame().is_err());
 
-    // A session-wide end must stop capture too: screen lock, user switch,
-    // license expiry (§8.1, §18).
+    // A session-wide end must stop capture too: screen lock, user switch
+    // (§8.1, §18).
     sessions.grant(peer(4), Role::ViewOnly).unwrap();
     controller.add_viewer(peer(4)).unwrap();
     sessions.end_all();

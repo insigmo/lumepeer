@@ -16,18 +16,10 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 lumepeer-core = { path = "../../crates/core" }
 lumepeer-net = { path = "../../crates/net" }
-ed25519-dalek = "3"
 
 [[bin]]
 name = "control_envelope"
 path = "fuzz_targets/control_envelope.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "license_token"
-path = "fuzz_targets/license_token.rs"
 test = false
 doc = false
 bench = false

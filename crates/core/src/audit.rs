@@ -48,11 +48,6 @@ pub enum AuditEvent {
     ConsentRevoked,
     /// A consent request was refused because the queue is full (§8.1).
     ConsentRejectedQueueFull,
-    /// A consent request was refused because of the plan ceiling (§8.2).
-    ConsentRejectedGuestLimit {
-        /// Ceiling that applies.
-        limit: u8,
-    },
     /// Input injection was enabled or disabled.
     InputToggled {
         /// New state.
@@ -146,7 +141,7 @@ pub struct AuditRecord {
     /// BLAKE3 of `install_salt || node_id`, never the raw identity (§15).
     pub peer_hash: [u8; 32],
     /// Unix seconds. Wall-clock is fine here: audit records are evidence, not
-    /// an authorization input (§12.3 applies to license timing only).
+    /// an authorization input.
     pub at_unix_secs: u64,
     /// What happened.
     pub event: AuditEvent,

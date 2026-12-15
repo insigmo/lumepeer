@@ -1,6 +1,6 @@
 # ADR 0173 — A paid license is four node IDs, checked online and shown to the peer
 
-Status: accepted
+Status: superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-11-29
 
 Amends [ADR 0006](0006-phase-3-broker-decisions.md) ("Device seats and

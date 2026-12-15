@@ -507,10 +507,10 @@ pub const CLOSE_PRESENCE: u32 = 8;
 /// back knows none of them, so a guest dials a new session at once rather
 /// than trying to resume this one.
 pub const CLOSE_RESTARTING: u32 = 9;
-/// QUIC application close code for a session that ended, or was turned away,
-/// because the free plan's daily session time of the side that closed is used
-/// up (ADR 0172). Nothing comes back from dialing again before that side's
-/// midnight, so a guest that reads it does not.
+/// QUIC application close code an older version ends or turns away a session
+/// with when its daily session time is used up (ADR 0172). This version has
+/// no such limit and never sends it (ADR 0186), but still reads it: nothing
+/// comes back from dialing again before that side's midnight.
 pub const CLOSE_FREE_LIMIT: u32 = 10;
 /// QUIC application close code for a peer that stopped reading its control
 /// stream: so many messages for it queued up behind a stalled writer that

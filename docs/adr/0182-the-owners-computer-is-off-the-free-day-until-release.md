@@ -1,6 +1,6 @@
 # ADR 0182 — The owner's computer is off the free day until release
 
-Status: accepted (temporary; to be removed before 1.0.0)
+Status: superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-12-08
 
 Amends [ADR 0172](0172-the-free-plan-is-two-hours-of-sessions-a-day.md) §4

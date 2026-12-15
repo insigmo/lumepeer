@@ -1,5 +1,5 @@
-//! `lumepeer-core` — session state machine, consent, permissions, license and
-//! audit. This crate is the TCB of the application (design doc §4): it is the
+//! `lumepeer-core` — session state machine, consent, permissions and audit.
+//! This crate is the TCB of the application (design doc §4): it is the
 //! only component allowed to authorize anything, and neither the UI nor the
 //! guest may bypass it (§2.3).
 //!
@@ -18,8 +18,6 @@ pub mod consent;
 pub mod constants;
 pub mod device;
 pub mod error;
-pub mod free_day;
-pub mod license;
 pub mod protocol;
 pub mod remote_path;
 pub mod session;

@@ -87,10 +87,6 @@ pub struct Hosting {
     pub relay_cache_file: &'static str,
     /// What this host serves, for the log: "the logon screen".
     pub serving: &'static str,
-    /// Where the free plan's day is counted (ADR 0172): the machine's own
-    /// count, which both hosts keep in turn, and whatever else this host adds
-    /// in.
-    pub free_usage: lumepeer_runtime::free_usage::FreeUsageFiles,
     /// The exit code that says the host role was held by somebody else.
     pub role_taken: u32,
     /// The exit code of a host that leaves with this many guests on it.
@@ -203,7 +199,6 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         screen,
         relay_cache_file,
         serving,
-        free_usage,
         ..
     } = hosting;
     let Placement {
@@ -242,7 +237,6 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         keystore,
         remembered_password_keystore: remembered,
         audit,
-        free_usage,
     };
     let handle = spawn_actor_with(
         endpoint.clone(),
@@ -251,12 +245,7 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         default_capture(None),
         lumepeer_runtime::clipboard_os::platform_clipboard(),
         stores,
-        // This account's license reaches a `LocalSystem` host as the proof its
-        // client keeps beside the identity, checked here against this key
-        // (ADR 0173).
-        ActorPolicy::hosting(settings.obfuscated()).with_license_key(
-            lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key,
-        ),
+        ActorPolicy::hosting(settings.obfuscated()),
     );
     tokio::spawn({
         let online = handle.online_flag();
@@ -268,17 +257,6 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
     });
     tracing::info!("hosting {serving}");
     Some(handle)
-}
-
-/// The machine's free-plan count, kept by whichever `LocalSystem` host is up
-/// (ADR 0172), adding in `others`. Kept in memory for this run when the
-/// machine directory cannot be secured.
-pub fn free_usage(others: Vec<std::path::PathBuf>) -> lumepeer_runtime::free_usage::FreeUsageFiles {
-    let own = lumepeer_service::program_data::free_usage_file();
-    if own.is_none() {
-        tracing::warn!("cannot secure the machine's free-plan count; counting this run only");
-    }
-    lumepeer_runtime::free_usage::FreeUsageFiles::new(own, others)
 }
 
 /// Leaves the guests to whichever host comes next (ADR 0164): each is told,

@@ -360,8 +360,8 @@ impl ControlAction {
 /// Host policy for the `ControlLimited` role (§8.2, §5.1).
 ///
 /// Deny by default: an action is permitted only if a rule names it. The host
-/// edits this through its own UI; neither a guest nor the broker can reach it,
-/// and a change applies to future `ConsentGrant` only — [`super::session::
+/// edits this through its own UI; no guest can reach it, and a
+/// change applies to future `ConsentGrant` only — [`super::session::
 /// SessionManager`] snapshots the allowlist when it grants, so an edit never
 /// widens a session that is already running.
 #[derive(Debug, Clone, Default, Deserialize)]

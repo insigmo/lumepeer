@@ -1,6 +1,6 @@
 # ADR 0163 — No license is the free plan, and the app keeps its token alive
 
-Status: accepted
+Status: superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-10-19
 
 Amends §12 (licensing) and [ADR 0006](0006-phase-3-broker-decisions.md)

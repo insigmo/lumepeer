@@ -40,11 +40,6 @@ lumepeer-media = { workspace = true, features = ["audio-opus", "audio-capture"] 
 lumepeer-service.workspace = true
 lumepeer-terminal.workspace = true
 ed25519-dalek.workspace = true
-# License tokens arrive base32 (ADR 0006), and the broker is spoken to over
-# blocking HTTPS (ADR 0163). Both are already in the tree through lumepeer-core
-# and the integration tests.
-data-encoding.workspace = true
-ureq.workspace = true
 iroh.workspace = true
 postcard.workspace = true
 rand.workspace = true
@@ -63,10 +58,6 @@ fs4 = "1.1"
 # PRETTY_HOSTNAME or the host name on Linux. Already in the tree through sqlx,
 # and it carries the FFI this crate forbids, the same way fs4 does.
 whoami = "2.1"
-# The local calendar day the free plan's allowance is counted in (ADR 0172).
-# Already in the tree through serde_with; chosen over chrono, which RustSec
-# flags as unmaintained (RUSTSEC-2026-0543, see deny.toml).
-jiff = "0.2"
 thiserror.workspace = true
 tracing.workspace = true
 

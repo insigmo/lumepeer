@@ -1,25 +1,14 @@
-# Lumepeer's own servers on one machine (docs/relay-deployment.md, ADR 0177):
-# the iroh relay and the license broker, each under its own DNS name.
+# Lumepeer's own relay on one machine (docs/relay-deployment.md, ADR 0177,
+# ADR 0186).
 #
-#     sudo deploy/setup.sh --relay relay.example.com \
-#                          --broker license.example.com \
-#                          --email admin@example.com
+#     sudo bash deploy/setup.sh --relay relay.example.com --email admin@example.com
 #
-# does everything below on a fresh Debian or Ubuntu server. By hand: fill in
-# deploy/.env (RELAY_HOST, BROKER_HOST, ACME_EMAIL) and deploy/broker.env
-# (`docker compose run --rm broker keygen`), render relay.local.toml from
-# relay.toml, then `docker compose up -d --build`.
-#
-# Both services want ports 80 and 443 of the one public address, so `edge`
-# (stock nginx) owns them and routes by name without terminating TLS: port
-# 443 by the SNI of the TLS handshake, port 80 by the Host header. The relay
-# and Caddy (in front of the broker) each run their own Let's Encrypt and
-# their own TLS behind it, which is why both ACME challenges still work.
+# does everything below on a fresh Debian or Ubuntu server. By hand: render
+# relay.local.toml from relay.toml, then `docker compose up -d`.
 #
 # The relay is dumb by design: it only forwards encrypted QUIC packets
 # between peers that already know each other's public keys, so hosting one
-# adds availability, never trust (§7). The broker holds the license database
-# (a SQLite file in the `broker-data` volume — back it up).
+# adds availability, never trust (§7).
 #
 # The relay image tag tracks the `iroh = "=1.3.0"` pin of the workspace
 # manifest, and moving one without the other is a protocol mismatch, not a
@@ -32,34 +21,10 @@
 # place). Nothing else needs exposing.
 #
 # Logs go to journald, which setup.sh limits to 30 days: the privacy policy
-# promises server logs are not kept longer, and nothing here logs a user's IP
-# address as a matter of routine (no access logs; relay and edge at warnings).
-
-x-logging: &logging
-  driver: journald
-  options:
-    tag: "lumepeer-{{.Name}}"
+# promises server logs are not kept longer, and the relay logs warnings only,
+# so nothing here records a user's IP address as a matter of routine.
 
 services:
-  edge:
-    image: nginx:1.29-alpine
-    container_name: lumepeer-edge
-    restart: unless-stopped
-    depends_on: [iroh-relay, caddy]
-    ports:
-      - "80:80/tcp"
-      - "443:443/tcp"
-    environment:
-      RELAY_HOST: ${RELAY_HOST:?set RELAY_HOST in deploy/.env}
-      BROKER_HOST: ${BROKER_HOST:?set BROKER_HOST in deploy/.env}
-      # The image's entrypoint renders /etc/nginx/templates/*.template with
-      # these two, into /etc/nginx itself rather than conf.d, because the
-      # routing needs a `stream` block at the top level.
-      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
-    volumes:
-      - ./nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
-    logging: *logging
-
   iroh-relay:
     image: n0computer/iroh-relay:v1.3.0
     container_name: lumepeer-relay
@@ -67,6 +32,8 @@ services:
     environment:
       RUST_LOG: warn
     ports:
+      - "80:80/tcp" # captive-portal probe
+      - "443:443/tcp" # the relay itself, and Let's Encrypt's TLS-ALPN-01
       - "7842:7842/udp" # QUIC address discovery
     volumes:
       - relay-data:/data
@@ -83,36 +50,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    logging: *logging
-
-  caddy:
-    image: caddy:2-alpine
-    container_name: lumepeer-caddy
-    restart: unless-stopped
-    depends_on: [broker]
-    environment:
-      BROKER_HOST: ${BROKER_HOST:?set BROKER_HOST in deploy/.env}
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-    logging: *logging
-
-  broker:
-    build:
-      context: ..
-      dockerfile: services/broker/Dockerfile
-    image: lumepeer-broker:local
-    container_name: lumepeer-broker
-    restart: unless-stopped
-    # LUMEPEER_BROKER_SIGNING_KEY and LUMEPEER_BROKER_WEBHOOK_SECRET;
-    # `docker compose run --rm broker keygen` prints a fresh pair.
-    env_file: broker.env
-    volumes:
-      - broker-data:/data
-    logging: *logging
+    logging:
+      driver: journald
+      options:
+        tag: "lumepeer-{{.Name}}"
 
 volumes:
   relay-data:
-  caddy-data:
-  broker-data:

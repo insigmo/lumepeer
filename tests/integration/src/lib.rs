@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 /// another package: only `cargo build -p <package>` (or `--workspace`) does,
 /// so whatever an older tree left there is what would run. A test that then
 /// returns early because the binary is missing, or quietly drives an old one,
-/// reports `ok` and proves nothing — every broker test did exactly that on
-/// Windows until the suffix was added. So a missing or stale binary panics
+/// reports `ok` and proves nothing. So a missing or stale binary panics
 /// here, naming the command that fixes it.
 ///
 /// # Panics

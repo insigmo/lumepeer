@@ -17,14 +17,11 @@ use serde::{Deserialize, Serialize};
 use tauri::Window;
 
 use crate::AppState;
-use lumepeer_runtime::license_client::{LicenseError, LicenseStatus};
 use lumepeer_runtime::net_errors::classify_net;
-use lumepeer_runtime::network::{
-    ActorError, ActorHandle, FreeLimitWarning, FreePlanStatus, SessionStateDto, TransportKind,
-};
+use lumepeer_runtime::network::{ActorError, ActorHandle, SessionStateDto, TransportKind};
 use lumepeer_runtime::view::TerminalWindow;
 
-/// Label of the window allowed to call the session/invite/license commands.
+/// Label of the window allowed to call the session and invite commands.
 const MAIN_WINDOW_LABEL: &str = "main";
 
 /// Prefix of a remote-view window's label (`view-{peer label}`), the only other
@@ -489,10 +486,6 @@ pub struct SessionStatusDto {
     /// Whether this guest wrote in the chat and the host has not opened it
     /// yet (§9.2). Cleared by [`chat_mark_read`].
     pub chat_unread: bool,
-    /// Whether, and whose, free plan ends this session soon (ADR 0172).
-    /// Defaulted so a session host from before it still parses.
-    #[serde(default)]
-    pub free_limit: Option<FreeLimitWarning>,
 }
 
 /// One remembered host this node has connected to (§21 punch-list item 5).
@@ -917,76 +910,12 @@ pub struct TransportFallbackDto {
     pub failure: &'static str,
 }
 
-/// License state for the UI (ADR 0163, ADR 0173).
-#[derive(Debug, Clone, Serialize)]
-pub struct LicenseStatusDto {
-    /// Plan in force: `free`, `trial`, `pro` or `team`.
-    pub plan: &'static str,
-    /// Whether a paid license is held and honoured.
-    pub licensed: bool,
-    /// Seconds left on the current token, if one is honoured.
-    pub seconds_left: Option<u64>,
-    /// A license is held but the last contact with the server failed (§12.4).
-    pub offline: bool,
-    /// While offline and licensed: until when (Unix seconds) it works with no
-    /// check (ADR 0173).
-    pub offline_until: Option<u64>,
-    /// When the license ends (Unix seconds), while one is held.
-    pub license_expires_at: Option<u64>,
-    /// The days-before-the-end warning due now: 30, 5 or 1, once each.
-    pub expiry_warning_days: Option<u64>,
-    /// When the license that was here ended (Unix seconds), while this device
-    /// is on the free plan because of it.
-    pub ended_at: Option<u64>,
-    /// Why a held license is not honoured or was dropped; safe to show.
-    pub reason: Option<String>,
-    /// Whether this build can activate a license at all.
-    pub activation_available: bool,
-}
-
-impl From<LicenseStatus> for LicenseStatusDto {
-    fn from(status: LicenseStatus) -> Self {
-        Self {
-            plan: status.plan.as_str(),
-            licensed: status.licensed,
-            seconds_left: status.seconds_left,
-            offline: status.offline,
-            offline_until: status.offline_until,
-            license_expires_at: status.license_expires_at,
-            expiry_warning_days: status.expiry_warning_days,
-            ended_at: status.ended_at,
-            reason: status.reason,
-            activation_available: status.activation_available,
-        }
-    }
-}
-
-impl From<LicenseError> for IpcError {
-    fn from(error: LicenseError) -> Self {
-        let code = match &error {
-            LicenseError::NotConfigured => "LICENSE_NOT_CONFIGURED",
-            // The license is on all the devices it holds (ADR 0173): the UI
-            // says what to do about it in words.
-            LicenseError::Rejected { code, .. } if code == "DEVICE_LIMIT" => "LICENSE_DEVICE_LIMIT",
-            LicenseError::Rejected { .. } => "LICENSE_REJECTED",
-            LicenseError::Unreachable => "LICENSE_UNREACHABLE",
-            LicenseError::InvalidToken => "LICENSE_INVALID",
-            LicenseError::Storage => "LICENSE_STORAGE",
-        };
-        Self {
-            code,
-            message: error.to_string(),
-        }
-    }
-}
-
 /// Grants a role. The decision is taken by the actor, never in the webview
 /// (§2.3).
 ///
 /// # Errors
 /// Rejects calls from other windows; propagates [`ActorError`] as an
-/// [`IpcError`] (plan ceiling of §8.2, single-controller rule, unknown
-/// label).
+/// [`IpcError`] (single-controller rule of §8.2, unknown label).
 #[tauri::command]
 pub async fn session_grant(
     window: Window,
@@ -1087,7 +1016,6 @@ pub fn session_status_dto(s: lumepeer_runtime::network::SessionSnapshot) -> Sess
         terminal_active: s.terminal_active,
         terminal_only: s.kind == lumepeer_core::consent::SessionKind::Terminal,
         chat_unread: s.chat_unread,
-        free_limit: s.free_limit,
     }
 }
 
@@ -2163,13 +2091,12 @@ fn logon_screen_status() -> Option<bool> {
 }
 
 /// The keystore entries a sign-in-screen host needs, read from this client's
-/// own keystore to hand to the Linux supervisor (ADR 0151): the license proof
-/// too, so the sign-in screen knows this device's plan (ADR 0173).
+/// own keystore to hand to the Linux supervisor (ADR 0151).
 #[cfg(target_os = "linux")]
 fn owner_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
     use lumepeer_net::keystore::{
-        AUDIT_SALT_ENTRY, IDENTITY_ENTRY, LICENSE_PROOF_ENTRY, UNATTENDED_PASSWORD_ENTRY,
-        UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
+        AUDIT_SALT_ENTRY, IDENTITY_ENTRY, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY,
+        UNATTENDED_TOTP_ENTRY,
     };
 
     let keystore = lumepeer_net::keystore::open().map_err(|error| error.to_string())?;
@@ -2180,7 +2107,6 @@ fn owner_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
         UNATTENDED_ROLE_ENTRY,
         UNATTENDED_TOTP_ENTRY,
         AUDIT_SALT_ENTRY,
-        LICENSE_PROOF_ENTRY,
     ] {
         if let Some(bytes) = keystore
             .load_secret(entry)
@@ -2522,111 +2448,30 @@ pub async fn unattended_submit(
     Ok(())
 }
 
-/// Reports the license state.
-///
-/// # Errors
-/// Rejects calls from other windows.
-#[tauri::command]
-pub fn license_status(
-    window: Window,
-    state: tauri::State<'_, AppState>,
-) -> Result<LicenseStatusDto, IpcError> {
-    check_window(&window)?;
-    Ok(state.license.snapshot().into())
-}
-
-/// Argument of [`license_activate`].
+/// Argument of [`donate_open`].
 #[derive(Debug, Clone, Deserialize)]
-pub struct LicenseActivateArgs {
-    /// The account key the buyer was given.
-    pub key: String,
+pub struct DonateArgs {
+    /// Which of the two pages to open.
+    pub page: crate::donate::DonatePage,
 }
 
-/// Activates a license on this device and puts its plan in force.
+/// Opens a donation page in the person's own browser (ADR 0186). The webview
+/// names one of two pages and never an address: the addresses are this
+/// build's own.
 ///
 /// # Errors
-/// Rejects calls from other windows and an empty key; otherwise what the
-/// license server or the token check said.
+/// Rejects calls from other windows; `BROWSER_FAILED` when no browser could
+/// be started.
 #[tauri::command]
-pub async fn license_activate(
-    window: Window,
-    state: tauri::State<'_, AppState>,
-    args: LicenseActivateArgs,
-) -> Result<LicenseStatusDto, IpcError> {
+pub fn donate_open(window: Window, args: DonateArgs) -> Result<(), IpcError> {
     check_window(&window)?;
-    if args.key.trim().is_empty() {
-        return Err(IpcError {
-            code: "BAD_ARGS",
-            message: "the license key is empty".to_owned(),
-        });
-    }
-    let license = std::sync::Arc::clone(&state.license);
-    let status = tauri::async_runtime::spawn_blocking(move || license.activate(&args.key))
-        .await
-        .map_err(|_| IpcError::from(LicenseError::Storage))??;
-    crate::license::apply(
-        &state.license,
-        &state.network,
-        state.host_panel.as_ref(),
-        &status,
-    )
-    .await?;
-    Ok(status.into())
-}
-
-/// Gives this device's license seat back and returns it to the free plan.
-///
-/// # Errors
-/// Rejects calls from other windows; [`LicenseError::Storage`] if the cached
-/// license cannot be removed.
-#[tauri::command]
-pub async fn license_deactivate(
-    window: Window,
-    state: tauri::State<'_, AppState>,
-) -> Result<LicenseStatusDto, IpcError> {
-    check_window(&window)?;
-    let license = std::sync::Arc::clone(&state.license);
-    let status = tauri::async_runtime::spawn_blocking(move || license.deactivate())
-        .await
-        .map_err(|_| IpcError::from(LicenseError::Storage))??;
-    crate::license::apply(
-        &state.license,
-        &state.network,
-        state.host_panel.as_ref(),
-        &status,
-    )
-    .await?;
-    Ok(status.into())
-}
-
-/// Argument of [`free_plan_status`].
-#[derive(Debug, Clone, Deserialize)]
-pub struct FreePlanArgs {
-    /// The session a view window shows, whose end the free plan may be
-    /// warning of; `None` from the main window.
-    pub peer: Option<String>,
-}
-
-/// The free plan's day on this device (ADR 0172): whether it counts, what is
-/// left today, whether the other side's day just ended a session, and — for a
-/// view window's own session — whether, and whose, day is about to end it.
-///
-/// The main window asks for the device, a `view-{peer}` window for its own
-/// session only.
-///
-/// # Errors
-/// Rejects calls from any other window; [`IpcError`] if the actor is gone.
-#[tauri::command]
-pub async fn free_plan_status(
-    window: Window,
-    state: tauri::State<'_, AppState>,
-    args: FreePlanArgs,
-) -> Result<FreePlanStatus, IpcError> {
-    match &args.peer {
-        Some(peer) => check_view_window(&window, peer)?,
-        None => check_window(&window)?,
-    }
-    Ok(state.network.free_plan(args.peer).await?)
+    crate::donate::open(args.page).map_err(|error| {
+        tracing::warn!(%error, "cannot open the donation page");
+        IpcError {
+            code: "BROWSER_FAILED",
+            message: error.to_string(),
+        }
+    })
 }
 
 /// Argument of [`view_next_frame`].
@@ -5651,29 +5496,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// ADR 0172: the free plan's status is the one license command a view
-    /// window may call — its own session's warning — and the main window's
-    /// license panel reads it too.
-    #[test]
-    fn the_free_plan_status_reaches_the_main_and_view_windows_only() {
-        for dir in ["capabilities", "capabilities-pilot"] {
-            for file in ["main.json", "view.json"] {
-                assert!(
-                    capability_commands(dir, file).contains(&"free_plan_status".to_owned()),
-                    "{dir}/{file} does not allow free_plan_status"
-                );
-            }
-            assert!(
-                !capability_commands(dir, "view.json").contains(&"license_status".to_owned()),
-                "{dir}/view.json allows the license itself"
-            );
-        }
-        assert!(
-            !capability_commands("capabilities", "hostbar.json")
-                .contains(&"free_plan_status".to_owned())
-        );
     }
 
     /// The application commands a capability file allows, as command names.

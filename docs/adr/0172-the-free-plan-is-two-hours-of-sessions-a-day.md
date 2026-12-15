@@ -1,6 +1,6 @@
 # ADR 0172 — The free plan is two hours of sessions a day
 
-Status: accepted
+Status: superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-11-29
 
 Amends [ADR 0163](0163-no-license-is-the-free-plan-and-the-app-keeps-its-token-alive.md)

@@ -1,8 +1,8 @@
 # Host policy for the ControlLimited role (design doc §8.2, §5.1).
 #
 # Deny-by-default allowlist of actions per peer or group. Editable only by the
-# host through the UI: never by a guest, never through the broker API. Changes
-# apply to future ConsentGrant only and never widen an already active session.
+# host through the UI, never by a guest. Changes apply to future ConsentGrant
+# only and never widen an already active session.
 
 [defaults]
 # Nothing is allowed unless a rule below allows it.

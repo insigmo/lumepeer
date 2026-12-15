@@ -20,13 +20,7 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 1.6. "Consent" means the express permission given by the Host Owner or the Host User for a particular Session, either through the consent window the Software shows on the Host, or in advance by configuring unattended access on the Host (Section 5).
 
-1.7. "Free Plan" means the use of the Software without a Paid License, with the limits set out in Section 4.
-
-1.8. "Paid License" means a time-limited right to use the Software without the limits of the Free Plan on up to four (4) Devices, acquired for a fee and activated with a license key (the "Account Key").
-
-1.9. "License Server" means the server through which the Rights Holder activates, checks and deactivates Paid Licenses.
-
-1.10. "Third-Party Components" means software owned by third parties and included in or used by the Software under their own licenses (Section 11).
+1.7. "Third-Party Components" means software owned by third parties and included in or used by the Software under their own licenses (Section 11).
 
 ## 2. Subject of the Agreement
 
@@ -41,28 +35,20 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 3.1. Subject to your compliance with this Agreement, the Rights Holder grants you a non-exclusive, non-transferable, non-sublicensable, revocable, worldwide license to:
 
 - install the Software on Devices you own or are entitled to use;
-- run the Software to establish Sessions as a Guest or as a Host, within the limits of your plan (Section 4);
+- run the Software to establish Sessions as a Guest or as a Host;
 - make one backup copy of the installer for archival purposes.
 
-3.2. The license is granted free of charge for the Free Plan and for the fee you paid for a Paid License.
+3.2. The license is granted free of charge (Section 4).
 
 3.3. An organization may let its employees and contractors use the Software on the organization's Devices on its behalf, provided the organization remains responsible for their compliance with this Agreement.
 
-## 4. Plans: the Free Plan and Paid Licenses
+## 4. Free Use and Voluntary Donations
 
-4.1. **Free Plan.** On a Device without a Paid License, Sessions are limited to two (2) hours in total per calendar day, counted on that Device in its local time, whichever side of the Session (Guest or Host) the Device is on. Concurrent Sessions are counted once. The Software warns five (5) minutes before the limit is reached and ends the Session when it is reached; no new Session starts on that Device until the next calendar day or until a Paid License is activated. The Rights Holder may change the Free Plan limits for future versions of the Software.
+4.1. **No fee, no limits.** The Software is provided free of charge to individuals and organizations alike. It has no paid version, no license keys and no limit on the number or the duration of Sessions.
 
-4.2. **Paid License.** A Paid License is valid for the period you paid for and may be active on up to four (4) Devices at the same time. A Session is not subject to the Free Plan limit when the Device on either side of it holds an active Paid License.
+4.2. **Donations.** The About screen offers links to third-party pages (GitHub Sponsors and Buy Me a Coffee) where you can support the development of the Software. A donation is voluntary. It is not a payment for the Software or for any service, gives no additional functions, rights or support, and not making one restricts nothing.
 
-4.3. **Activation and checks.** A Paid License is activated by entering the Account Key in the Software. On activation, and afterwards when the Software starts and about five (5) times a day, the Software contacts the License Server to confirm that the license is active and that the Device is still one of its Devices. If the License Server cannot be reached, the license keeps working for up to three (3) days since the last successful check; after that the Device runs on the Free Plan until a check succeeds.
-
-4.4. **Devices.** You may remove a Device from your Paid License at any time from the Software on that Device, or remotely with the Account Key, and activate another Device in its place. Attempting to exceed four Devices, to share an Account Key outside your organization, or to circumvent the checks in Section 4.3 is a breach of this Agreement.
-
-4.5. **Expiry.** The Software reminds you before a Paid License ends. When it ends, or if it is revoked under Section 12, the Devices return to the Free Plan; the Software keeps working and no data on the Devices is deleted.
-
-4.6. **Fees and refunds.** Prices, payment terms, taxes and refund conditions for Paid Licenses are stated at the point of sale. Where you buy as a consumer, the mandatory consumer protection law of your country of residence applies to the purchase in addition to this Agreement.
-
-4.7. **Account Key.** The Account Key is confidential. You are responsible for keeping it secret and for every activation made with it. If you believe it has become known to someone else, write to {{email}}.
+4.3. **Terms of the donation.** A donation is made on the website of the third party, under that party's own terms, including those on payment, cancellation and refunds.
 
 ## 5. Remote Access Only With Consent
 
@@ -93,9 +79,8 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 - copy the Software, except as needed to install and run it under this Agreement and for one backup copy of the installer;
 - modify, translate, adapt or create derivative works of the Software;
 - decompile, disassemble or otherwise reverse engineer the Software or attempt to derive its source code, except where and only to the extent that the applicable law allows it to achieve interoperability, in which case you must first ask the Rights Holder for the information needed;
-- remove, bypass or disable license checks, plan limits, consent windows, Session indicators, signature verification of updates or other technical protection measures;
+- remove, bypass or disable consent windows, Session indicators, signature verification of updates or other technical protection measures;
 - rent, lease, lend, sell, sublicense, distribute or otherwise make the Software available to third parties, or offer it as a hosted service, except as allowed in Section 3.3;
-- share an Account Key with anyone outside your organization;
 - remove or alter copyright notices, trademarks or license terms in the Software;
 - use the Software to build a competing product or to benchmark it for publication without the Rights Holder's prior written permission.
 
@@ -113,7 +98,7 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 8.2. To establish Sessions the Software uses network services: relay servers that forward encrypted traffic when a direct connection cannot be made, address lookup services, public STUN servers, a public distributed hash table and public signalling relays, some of which are operated by third parties. The Rights Holder does not guarantee that any of them will be available at any time or from any network.
 
-8.3. The Rights Holder may change, suspend or stop any network service at any time. Where that would materially prevent a Paid License from being used for the remaining paid period, the Rights Holder will try to give reasonable notice.
+8.3. The Rights Holder may change, suspend or stop any network service at any time.
 
 ## 9. Personal Data
 
@@ -139,7 +124,7 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 12.1. **TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE RIGHTS HOLDER, ITS AFFILIATES, LICENSORS OR CONTRIBUTORS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, BUSINESS, GOODWILL OR ANTICIPATED SAVINGS, LOSS OR CORRUPTION OF DATA, BUSINESS INTERRUPTION, OR COST OF SUBSTITUTE GOODS OR SERVICES, ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THIS AGREEMENT, HOWEVER CAUSED AND UNDER ANY THEORY OF LIABILITY, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.**
 
-12.2. **TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE TOTAL LIABILITY OF THE RIGHTS HOLDER FOR ALL CLAIMS ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THIS AGREEMENT SHALL NOT EXCEED THE AMOUNT YOU PAID FOR THE PAID LICENSE IN THE TWELVE (12) MONTHS BEFORE THE EVENT GIVING RISE TO THE CLAIM, OR, IF YOU PAID NOTHING, FIFTY (50) EUROS.**
+12.2. **TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE TOTAL LIABILITY OF THE RIGHTS HOLDER FOR ALL CLAIMS ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THIS AGREEMENT SHALL NOT EXCEED FIFTY (50) EUROS.**
 
 12.3. The Rights Holder is not liable for any damage caused by a person you allowed to access your Device, by your use of the Software in breach of Section 5 or 6, by Third-Party Components or third-party network services, or by events beyond its reasonable control.
 
@@ -153,9 +138,9 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 14.1. This Agreement takes effect when you first install or use the Software and remains in force until it is terminated.
 
-14.2. You may terminate this Agreement at any time by uninstalling the Software and destroying all copies of it in your possession. Uninstalling does not entitle you to a refund except where the law or the terms of sale provide one.
+14.2. You may terminate this Agreement at any time by uninstalling the Software and destroying all copies of it in your possession.
 
-14.3. The Rights Holder may terminate this Agreement, and revoke any Paid License, with immediate effect by notice if you materially breach it, in particular Section 5 or 6. Where the breach can be remedied, the Rights Holder will first give you a reasonable opportunity to remedy it.
+14.3. The Rights Holder may terminate this Agreement with immediate effect by notice if you materially breach it, in particular Section 5 or 6. Where the breach can be remedied, the Rights Holder will first give you a reasonable opportunity to remedy it.
 
 14.4. On termination all rights granted to you end, and you must stop using the Software and uninstall it. Sections 6, 7, 10, 12, 13, 14.4, 16 and 17 survive termination.
 
@@ -173,19 +158,19 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 ## 17. General Provisions
 
-17.1. **Entire agreement.** This Agreement, together with the Privacy Policy and any terms of sale for a Paid License, is the entire agreement between you and the Rights Holder about the Software and supersedes any earlier understanding.
+17.1. **Entire agreement.** This Agreement, together with the Privacy Policy, is the entire agreement between you and the Rights Holder about the Software and supersedes any earlier understanding.
 
-17.2. **Changes.** The Rights Holder may change this Agreement for future versions of the Software. The changed Agreement is shown with the update or in the About screen, and applies from the moment you install or keep using that version. If you do not accept the changes, stop using the Software; a Paid License already paid for is not shortened by a change.
+17.2. **Changes.** The Rights Holder may change this Agreement for future versions of the Software. The changed Agreement is shown with the update or in the About screen, and applies from the moment you install or keep using that version. If you do not accept the changes, stop using the Software.
 
 17.3. **Severability.** If any provision of this Agreement is held invalid or unenforceable, the other provisions remain in force, and the invalid provision is replaced by a valid one that comes closest to its purpose.
 
 17.4. **No waiver.** A failure or delay in exercising a right is not a waiver of it.
 
-17.5. **Assignment.** You may not assign or transfer this Agreement or any Paid License without the Rights Holder's prior written consent. The Rights Holder may assign this Agreement to a successor of its business.
+17.5. **Assignment.** You may not assign or transfer this Agreement without the Rights Holder's prior written consent. The Rights Holder may assign this Agreement to a successor of its business.
 
 17.6. **Language.** This Agreement is made in English and in Russian. Both versions are equally valid; in case of a discrepancy, the version in the language in which you obtained the Software prevails, and otherwise the English version.
 
-17.7. **Notices.** Notices to the Rights Holder are sent to {{email}} or to {{address}}. Notices to you may be given in the Software, on the website through which you obtained it, or to the e-mail address you gave when buying a Paid License.
+17.7. **Notices.** Notices to the Rights Holder are sent to {{email}} or to {{address}}. Notices to you may be given in the Software or on the website through which you obtained it.
 
 ## 18. Contact
 

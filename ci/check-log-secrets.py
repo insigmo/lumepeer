@@ -4,7 +4,7 @@
     python3 ci/check-log-secrets.py
 
 Reads every `tracing` macro call (`trace!` … `error!`, `event!`, spans) in the
-Rust sources of the shipped binaries and the broker, and refuses any whose
+Rust sources of the shipped binaries, and refuses any whose
 *fields or format arguments* name a value that must never reach a log:
 passwords, keys, tokens, tickets and invite codes, clipboard contents and
 keystrokes. Only identifiers are looked at, never the literal message text, so
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ["crates", "services", "apps/desktop/src-tauri/src"]
+SOURCES = ["crates", "apps/desktop/src-tauri/src"]
 SKIP_PARTS = {"tests", "benches", "examples", "target", "fuzz"}
 
 MACRO = re.compile(
@@ -34,7 +34,7 @@ STRING = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
 CAPTURE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.]*)(?::[^}]*)?\}")
 FORBIDDEN = re.compile(
     r"(?:^|_|\.)(password|passphrase|passwd|secret|private_key|signing_key|secret_key|"
-    r"account_key|license_key|token|token_text|token_bytes|ticket|invite_code|invite|"
+    r"token|token_text|token_bytes|ticket|invite_code|invite|"
     r"clipboard|keystroke|keystrokes|otp|totp|pin_code)(?:$|_|\.)",
     re.IGNORECASE,
 )
@@ -134,7 +134,7 @@ def self_test() -> None:
         return sorted({name for name in identifiers(call) if printed_secret(name)})
 
     assert hits('(%password, "x")') == ["password"]
-    assert hits('("user {account_key} in")') == ["account_key"]
+    assert hits('("user {secret_key} in")') == ["secret_key"]
     assert hits('(token = ?self.token, "t")') == ["self.token", "token"]
     assert hits('(invite_code = %code, "i")') == ["invite_code"]
     # A message continued over a backslash-newline is still only text.

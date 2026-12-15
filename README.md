@@ -13,7 +13,7 @@ It lets you:
 
 The person on the remote computer always controls what the other side can access, and permissions can be changed or revoked during a session.
 
-Lumepeer works on **Windows, Linux, and macOS**.
+Lumepeer works on **Windows, Linux, and macOS**. It is free, with no time limits and no paid version.
 
 ## Install
 
@@ -46,6 +46,13 @@ cargo test --workspace
 On Windows, a release build also needs `ninja` on PATH (`winget install
 Ninja-build.Ninja`); without it libopus would be compiled unoptimised
 ([ADR 0149](docs/adr/0149-libopus-is-built-with-ninja-on-windows.md)).
+
+## Support the project
+
+Lumepeer is free for everyone. If it helps you, you can support its
+development on [GitHub Sponsors](https://github.com/sponsors/insigmo) or
+[Buy Me a Coffee](https://buymeacoffee.com/insigmo). A donation is voluntary
+and unlocks nothing.
 
 ## License
 

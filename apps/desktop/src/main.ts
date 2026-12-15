@@ -38,8 +38,6 @@ import {
   onSystemStateChange,
   tauriSystemCommands,
 } from './system-settings';
-import { freePlanBanner, freePlanStatus, setFreePlanStatus, type FreePlanStatus } from './free-plan';
-import { licenseBanner, onLicenseStateChange, refreshLicenseStatus } from './license-settings';
 import { logoMark } from './logo';
 import { PresenceSchedule, probeSavedHosts } from './presence';
 import { onRecordingsStateChange, tauriRecordingsCommands, type RecordingEntry } from './recordings';
@@ -356,8 +354,7 @@ function renderNow(): void {
             </aside>
             <main class="main-panel">
               ${rebootBanner(rebootPending, locale, () => void cancelReboot())}
-              ${recordingBanner()} ${freePlanBanner(locale, freePlanStatus())} ${licenseBanner(locale)}
-              ${hostedNotice()} ${mediaWarning()}
+              ${recordingBanner()} ${hostedNotice()} ${mediaWarning()}
               ${connectPanel(locale)}
               <div class="main-divider"></div>
               ${sessionStatus(
@@ -517,15 +514,6 @@ async function refresh(): Promise<void> {
     } catch (error) {
       console.error('reboot_pending failed:', error);
     }
-    // The free plan's day (ADR 0172), for the banner and the license panel.
-    // Kept as it was when the call fails, like the warning above.
-    try {
-      setFreePlanStatus(await invoke<FreePlanStatus>('free_plan_status', { args: { peer: null } }));
-    } catch (error) {
-      console.error('free_plan_status failed:', error);
-    }
-    // The license, for its banner: read again once a minute (ADR 0173).
-    refreshLicenseStatus();
     sessions = sessionResult;
     history = historyResult;
     unattended = unattendedResult;
@@ -593,7 +581,6 @@ onAddressBookStateChange(renderNow);
 onRecordingsStateChange(renderNow);
 onAuditStateChange(renderNow);
 onSystemStateChange(renderNow);
-onLicenseStateChange(renderNow);
 onSettingsStateChange(renderNow);
 onMacPermissionsStateChange(renderNow);
 // Off macOS this reads `null` once and shows nothing.

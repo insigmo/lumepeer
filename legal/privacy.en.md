@@ -2,9 +2,9 @@
 
 Version of {{effective_date}}
 
-This Privacy Policy explains what personal data is processed when you use the Lumepeer remote desktop software (the "Software"), by whom, why, for how long, and what rights you have. It is written to meet the information requirements of Articles 13 and 14 of the EU General Data Protection Regulation (GDPR) and of Federal Law No. 152-FZ of the Russian Federation "On Personal Data", and applies to everyone who uses the Software as a guest or as a host, or who buys a paid license.
+This Privacy Policy explains what personal data is processed when you use the Lumepeer remote desktop software (the "Software"), by whom, why, for how long, and what rights you have. It is written to meet the information requirements of Articles 13 and 14 of the EU General Data Protection Regulation (GDPR) and of Federal Law No. 152-FZ of the Russian Federation "On Personal Data", and applies to everyone who uses the Software as a guest or as a host, or who supports it with a donation.
 
-The short version: **the content of your sessions — screen, input, files, clipboard, sound, chat and command line — travels end-to-end encrypted directly between the two devices, or through a relay that cannot decrypt it. We never see it and do not store it.** To make connections and to check paid licenses, the Software necessarily exchanges a few technical identifiers with network services, listed in Section 4. The Software contains no advertising, no analytics and no telemetry.
+The short version: **the content of your sessions — screen, input, files, clipboard, sound, chat and command line — travels end-to-end encrypted directly between the two devices, or through a relay that cannot decrypt it. We never see it and do not store it.** To make connections, the Software necessarily exchanges a few technical identifiers with network services, listed in Section 4. The Software contains no advertising, no analytics and no telemetry.
 
 ## 1. Who is responsible (controller / operator)
 
@@ -22,13 +22,13 @@ When you use the Software to access another person's computer, you may see or re
 
 ## 2. Definitions
 
-"Device" is a computer on which the Software is installed. "Device Identity" (node ID) is the public key the Software generates for each installation; it does not contain your name, your hardware serial numbers or your location. "Host" is the device being accessed and "Guest" the device accessing it. "Session" is any connection between them. "Account Key" is the key with which a paid license is activated. "Relay" is a server that forwards encrypted traffic when two devices cannot connect directly.
+"Device" is a computer on which the Software is installed. "Device Identity" (node ID) is the public key the Software generates for each installation; it does not contain your name, your hardware serial numbers or your location. "Host" is the device being accessed and "Guest" the device accessing it. "Session" is any connection between them. "Relay" is a server that forwards encrypted traffic when two devices cannot connect directly.
 
 ## 3. What the Software does not do
 
 - It does not collect or send to us the content of sessions: picture, sound, keystrokes, mouse movement, files, clipboard, chat messages or command-line input and output.
 - It does not use advertising identifiers, analytics or usage tracking, and sends no telemetry or crash reports.
-- It does not ask for your name, phone number or postal address to use the free plan.
+- It does not ask for your name, phone number or postal address, and has no accounts or registration.
 - It does not use cookies. The Software stores its interface preferences (such as theme and language) only on your device.
 - It does not sell personal data or use it for profiling or marketing.
 
@@ -64,33 +64,27 @@ When you use the Software to access another person's computer, you may see or re
 
 **Legal basis:** our legitimate interest, and yours, in keeping the Software secure and up to date (GDPR Art. 6(1)(f)); performance of the license agreement (152-FZ Art. 6(1)(5)).
 
-### 4.4. Paid licenses
+### 4.4. Donations
 
-**Data:** the Account Key; the identifier, plan and end date of the license; the Device Identities of the devices on which the license is activated (up to four); the time each device was activated and last checked the license; the signature each request carries; the IP address from which the request arrives (processed by the server to answer the request and not stored by the license server's own application).
+The Software is free. If you choose to support it, the buttons in its About screen open a page of GitHub Sponsors (GitHub, Inc., USA) or Buy Me a Coffee in your browser. The Software sends nothing about you or your device to these pages or to us; from the moment the page opens, the platform processes your data, including the payment, as an independent controller under its own privacy policy.
 
-**Purpose:** to activate a paid license, to check that it is valid (at start-up and about five times a day), to let you see and remove the devices attached to it, and to prevent the license from being used on more devices than paid for.
+**Data:** what the platform shows the recipient of a donation: the name or account name you chose, the amount, the currency and the date, your message if you left one, and, depending on the platform and your settings there, your e-mail address. We never receive your card details.
 
-**Who receives it:** our license server ({{servers_en}}) and its hosting provider acting on our instructions.
+**Purpose:** to receive the donation, to thank you, and to keep the accounting records the law requires.
 
-**Legal basis:** performance of the license agreement (GDPR Art. 6(1)(b); 152-FZ Art. 6(1)(5)); our legitimate interest in preventing misuse of licenses (GDPR Art. 6(1)(f)).
+**Legal basis:** our legitimate interest in receiving support for the Software (GDPR Art. 6(1)(f)); compliance with tax and accounting obligations (GDPR Art. 6(1)(c); 152-FZ Art. 6(1)(2)).
 
-### 4.5. Purchases
+### 4.5. Support and correspondence
 
-When you buy a paid license, the payment is processed by the payment provider named at the point of sale, which acts as an independent controller of your payment data under its own privacy policy. We receive from it only what we need to deliver the license and to keep the accounting records the law requires: an order number, the plan and period, the amount, the currency, your country and the e-mail address to which the Account Key is sent. We never receive your full card details.
+If you write to us, we process your e-mail address, your message and whatever you choose to include, in order to answer you. **Legal basis:** our legitimate interest in answering requests (GDPR Art. 6(1)(f)) or, where the request concerns the license agreement, performance of the contract (GDPR Art. 6(1)(b)); 152-FZ Art. 6(1)(5) and, where needed, your consent given by writing to us (152-FZ Art. 6(1)(1)). Please do not send us passwords or invite codes.
 
-**Legal basis:** performance of the contract (GDPR Art. 6(1)(b); 152-FZ Art. 6(1)(5)); compliance with tax and accounting obligations (GDPR Art. 6(1)(c); 152-FZ Art. 6(1)(2)).
-
-### 4.6. Support and correspondence
-
-If you write to us, we process your e-mail address, your message and whatever you choose to include, in order to answer you. **Legal basis:** our legitimate interest in answering requests (GDPR Art. 6(1)(f)) or, where the request concerns your license, performance of the contract (GDPR Art. 6(1)(b)); 152-FZ Art. 6(1)(5) and, where needed, your consent given by writing to us (152-FZ Art. 6(1)(1)). Please do not send us passwords, invite codes or your Account Key unless we ask for the Account Key to identify your license.
-
-### 4.7. Data that stays on your device
+### 4.6. Data that stays on your device
 
 The Software keeps the following only on your own device; we cannot access any of it:
 
 - **Diagnostic log** — technical events of the Software, written so that it contains no session content, no IP addresses, no Device Identities in clear, no invite codes, passwords, tokens, file names or keystrokes. It is rotated after 7 days or 100 MiB, whichever comes first.
 - **Audit log** of the host — who connected and what was allowed, with the other device identified only by a pseudonym; kept for 30 days and then deleted automatically. You can export or erase it in the settings.
-- **Address book** of saved devices, the device's cryptographic keys and the unattended-access password (stored in the operating system's protected key store), the license token, and the daily free-plan usage counter — kept until you delete them or uninstall the Software.
+- **Address book** of saved devices, the device's cryptographic keys and the unattended-access password (stored in the operating system's protected key store) — kept until you delete them or uninstall the Software.
 - **Recordings** of sessions, only if you start a recording — kept where you save them until you delete them.
 
 ## 5. Third-party network services used to connect
@@ -111,7 +105,7 @@ To work without central servers in the path of your sessions, the Software uses 
 
 ## 6. Recipients
 
-Personal data is disclosed only to: the other party of a session (Section 4.2); the network services in Section 5; the hosting provider of our servers, as our processor; the payment provider (Section 4.5); our professional advisers under a duty of confidentiality; and public authorities where the law obliges us to disclose data. We do not sell or rent personal data.
+Personal data is disclosed only to: the other party of a session (Section 4.2); the network services in Section 5; the hosting provider of our servers, as our processor; our professional advisers under a duty of confidentiality; and public authorities where the law obliges us to disclose data. We do not sell or rent personal data.
 
 ## 7. International transfers
 
@@ -121,15 +115,14 @@ The services in Section 5 are operated by companies and individuals in many coun
 
 - Session content: not stored by us at all.
 - Relay and connection data: held by the relay only in memory for the duration of a connection.
-- License data (Account Key, license, attached Device Identities, last check): for as long as the license is active, and deleted no later than twelve (12) months after it ends or is revoked; a device you remove from a license is deleted from the server at once.
-- Purchase records: for the period required by tax and accounting law (in many countries up to ten years).
+- Donation records: for the period required by tax and accounting law (in many countries up to ten years).
 - Correspondence: up to three (3) years after the last message, unless needed longer to establish or defend legal claims.
 - Server logs: our servers record errors and service events and do not log the IP addresses of users as a matter of routine; logs are rotated and normally kept no longer than thirty (30) days.
-- Data on your device: Section 4.7.
+- Data on your device: Section 4.6.
 
 ## 9. How we protect data
 
-Sessions are encrypted end to end with modern cryptography (QUIC with TLS 1.3 and keys bound to the devices' identities). License requests are signed with the device key, and license tokens are signed by the server. Secrets on the device are kept in the operating system's protected key store. Access to our servers is limited to the people who operate them. No system is perfectly secure; if a personal data breach is likely to put your rights at risk, we will inform you and the competent authority as the law requires.
+Sessions are encrypted end to end with modern cryptography (QUIC with TLS 1.3 and keys bound to the devices' identities). Secrets on the device are kept in the operating system's protected key store. Access to our servers is limited to the people who operate them. No system is perfectly secure; if a personal data breach is likely to put your rights at risk, we will inform you and the competent authority as the law requires.
 
 ## 10. When you access someone else's computer
 
@@ -145,16 +138,16 @@ Under the GDPR and 152-FZ you have the right to:
 - receive the data you provided in a structured, machine-readable format (portability);
 - object to processing based on our legitimate interests;
 - withdraw any consent you gave, without affecting the lawfulness of processing before the withdrawal;
-- not be subject to a decision based solely on automated processing that produces legal effects for you — we make no such decisions (the automatic license check only decides whether the free-plan limit applies);
+- not be subject to a decision based solely on automated processing that produces legal effects for you — we make no such decisions;
 - lodge a complaint with a supervisory authority: in the European Union, the data protection authority of your country of residence or work; in the Russian Federation, Roskomnadzor; you may also go to court.
 
-To exercise a right, write to {{email}}. Because we do not know our users' names, please include what lets us find your data: the Account Key or the order number of your paid license. If you use only the free plan, our servers hold no data linked to you. We will answer within one month (under 152-FZ, within ten working days, which may be extended by five working days with a reasoned notice) and may need to confirm your identity first. Exercising your rights is free of charge.
+To exercise a right, write to {{email}}. Because we do not know our users' names, please include what lets us find your data: the address you wrote to us from, or the name and date of your donation. If you only use the Software, our servers hold no data linked to you. We will answer within one month (under 152-FZ, within ten working days, which may be extended by five working days with a reasoned notice) and may need to confirm your identity first. Exercising your rights is free of charge.
 
-You can also act directly in the Software: remove a device from your license, erase the audit log, delete saved devices and recordings, renew your invite code, or uninstall the Software and delete its data folder (on Windows the uninstaller offers to do so).
+You can also act directly in the Software: erase the audit log, delete saved devices and recordings, renew your invite code, or uninstall the Software and delete its data folder (on Windows the uninstaller offers to do so).
 
 ## 12. Is providing data required?
 
-Providing the technical data in Sections 4.1–4.3 is necessary for the Software to work: without it no connection or update is possible. Providing the data in Section 4.4 is necessary only to use a paid license; the free plan sends nothing to our license server.
+Providing the technical data in Sections 4.1–4.3 is necessary for the Software to work: without it no connection or update is possible. A donation (Section 4.4) is voluntary, and the Software works in full without one.
 
 ## 13. Children
 

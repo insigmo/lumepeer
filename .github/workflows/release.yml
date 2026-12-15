@@ -436,15 +436,11 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Our own servers, compiled in as defaults (ADR 0177): the relay
-          # every session falls back to instead of n0's public fleet, and the
-          # license broker with the key its tokens verify against. Repository
-          # variables, not secrets — the public key is public, and the URLs
-          # are in every binary anyway. Unset, the build keeps n0's relays
-          # and has licensing switched off, exactly as before.
+          # Our own relay, compiled in as the default every session falls back
+          # to instead of n0's public fleet (ADR 0177). A repository variable,
+          # not a secret: the URL is in every binary anyway. Unset, the build
+          # keeps n0's relays.
           LUMEPEER_DEFAULT_RELAY_URL: ${{ vars.LUMEPEER_RELAY_URL }}
-          LUMEPEER_BROKER_URL: ${{ vars.LUMEPEER_BROKER_URL }}
-          LUMEPEER_BROKER_PUBLIC_KEY: ${{ vars.LUMEPEER_BROKER_PUBLIC_KEY }}
           # The signCommand reads its credentials from the environment Tauri
           # runs it in.
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}

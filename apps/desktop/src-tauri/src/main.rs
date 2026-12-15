@@ -16,6 +16,8 @@ mod access_settings;
 mod autostart;
 mod bootstrap;
 mod commands;
+// The donate button: the two pages it may open (ADR 0186).
+mod donate;
 // The channel between the session host and this client (ADR 0169 §4).
 mod host_panel;
 // The session host installs this machine's updates (ADR 0169 §8).
@@ -23,7 +25,6 @@ mod host_panel;
 mod host_update;
 // When the operator's own keyboard belongs to the remote machine (ADR 0090).
 mod keyboard_grab;
-mod license;
 mod logging;
 // The macOS permissions screen: Screen Recording, Accessibility, Microphone.
 mod mac_permissions;
@@ -107,8 +108,6 @@ pub struct AppState {
     /// of closing it — and with no tray there would be nothing left to bring
     /// it back from.
     pub tray: bool,
-    /// The license sessions are admitted under (ADR 0163).
-    pub license: std::sync::Arc<license::License>,
 }
 
 /// The platform's host-role guard, or a placeholder where there is none.
@@ -468,9 +467,8 @@ fn setup_app(
         network::ActorPolicy::hosting(settings.obfuscated())
     } else {
         network::ActorPolicy::not_hosting(settings.obfuscated())
-    }
-    .with_license_key(lumepeer_runtime::license_client::LicenseConfig::from_env().verifying_key);
-    let (network, device) = runtime
+    };
+    let network = runtime
         .block_on(bootstrap::spawn_actor(
             app.handle().clone(),
             settings,
@@ -521,16 +519,6 @@ fn setup_app(
         let app = app.handle().clone();
         std::thread::spawn(move || host_panel::stay_attached(&panel, &app));
     }
-    // Before the state, so the cached license is in force by the time a guest
-    // can knock, while the first check runs in the background (ADR 0163,
-    // ADR 0173).
-    let license = license::License::load(app.handle(), device);
-    license::spawn_checks(
-        &runtime,
-        std::sync::Arc::clone(&license),
-        network.clone(),
-        host_panel.clone(),
-    );
     app.manage(AppState {
         network,
         update_url,
@@ -539,7 +527,6 @@ fn setup_app(
         hosting: may_host,
         host_panel,
         tray,
-        license,
     });
     // Managed separately from `AppState` because it needs an `AppHandle` of
     // its own to reach the actor from the grab's drain task, and `AppState`
@@ -673,10 +660,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::report_decoder_codecs,
         commands::network_status,
         commands::connection_stats,
-        commands::license_status,
-        commands::license_activate,
-        commands::license_deactivate,
-        commands::free_plan_status,
+        commands::donate_open,
         commands::invite_create,
         commands::invite_current,
         commands::invite_connect,

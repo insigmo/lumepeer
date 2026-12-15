@@ -1,6 +1,6 @@
 # ADR 0006 — Broker decisions left open by §12
 
-Status: accepted
+Status: superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-08-13
 
 ## Context

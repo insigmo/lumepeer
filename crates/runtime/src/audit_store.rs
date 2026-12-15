@@ -399,9 +399,6 @@ fn event_columns(event: &AuditEvent) -> (&'static str, String) {
         AuditEvent::ConsentGranted { role } => ("consent_granted", role_tag(role).to_owned()),
         AuditEvent::ConsentRevoked => ("consent_revoked", String::new()),
         AuditEvent::ConsentRejectedQueueFull => ("consent_rejected_queue_full", String::new()),
-        AuditEvent::ConsentRejectedGuestLimit { limit } => {
-            ("consent_rejected_guest_limit", limit.to_string())
-        }
         AuditEvent::InputToggled { enabled } => ("input_toggled", on_off(enabled).to_owned()),
         AuditEvent::RecordingToggled { enabled } => {
             ("recording_toggled", on_off(enabled).to_owned())
@@ -433,12 +430,11 @@ fn event_columns(event: &AuditEvent) -> (&'static str, String) {
 }
 
 /// Every `kind` [`event_columns`] can produce, for the UI's filter.
-pub const EVENT_KINDS: [&str; 15] = [
+pub const EVENT_KINDS: [&str; 14] = [
     "consent_requested",
     "consent_granted",
     "consent_revoked",
     "consent_rejected_queue_full",
-    "consent_rejected_guest_limit",
     "input_toggled",
     "recording_toggled",
     "file_action",
@@ -717,7 +713,6 @@ mod tests {
             },
             AuditEvent::ConsentRevoked,
             AuditEvent::ConsentRejectedQueueFull,
-            AuditEvent::ConsentRejectedGuestLimit { limit: 1 },
             AuditEvent::InputToggled { enabled: true },
             AuditEvent::RecordingToggled { enabled: true },
             AuditEvent::FileAction { action: "offer" },

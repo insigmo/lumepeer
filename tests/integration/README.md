@@ -11,7 +11,7 @@ Phase 1 covers:
 | File | Rows it covers |
 |---|---|
 | `consent_cycle.rs` | The phase 1 acceptance criterion: two local instances complete `Hello`/`HelloAck` -> `ConsentRequest` -> `ConsentGrant` -> `ConsentRevoke`, and each session gets its own CSPRNG id. |
-| `limits.rs` | §8.2 concurrent-guest ceilings for Trial/Pro and Team, the single-controller rule, and the §8.1 consent-queue overflow. |
+| `limits.rs` | §8.2 the single-controller rule with any number of guests, and the §8.1 consent-queue overflow. |
 | `protocol_negative.rs` | §18: protocol major mismatch refused before consent, oversized frame refused on its length prefix. |
 
 The endpoints bind with iroh's `Minimal` preset, so no relay and no address

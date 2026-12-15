@@ -364,48 +364,6 @@ pub const HOST_CHECK_SETTLE_MS: u64 = 2_000;
 /// lock everybody else out. Raised from 8 with that change: the slots are a
 /// task and a buffer each, and a larger set is a flood that has to be larger.
 pub const MAX_INFLIGHT_HANDSHAKES: usize = 32;
-/// Cumulative active session time the broker grants a trial license (§12.3).
-/// Counted by the broker from heartbeats; the client no longer counts it
-/// (ADR 0172), and no install is put on the trial plan (ADR 0163).
-pub const TRIAL_SESSION_LIMIT_SECS: u64 = 30 * 60;
-/// Session time a device on the free plan gets per local calendar day
-/// (ADR 0172): counted while at least one session of any role or kind runs,
-/// two at once counting once.
-pub const FREE_DAILY_LIMIT_SECS: u64 = 2 * 60 * 60;
-/// How long before [`FREE_DAILY_LIMIT_SECS`] runs out both sides of a session
-/// it will end are told so (ADR 0172).
-pub const FREE_LIMIT_WARNING_SECS: u64 = 5 * 60;
-/// How often a running count of free-plan time is written down while a
-/// session runs (ADR 0172): what a crash can lose, and how stale another
-/// process on the same machine may find it.
-pub const FREE_USAGE_COMMIT_SECS: u64 = 10;
-/// Thresholds before license expiry at which `LicenseWarn` is sent (§9.1).
-pub const LICENSE_WARN_BEFORE_SECS: [u64; 2] = [300, 60];
-/// How often a running app checks its license with the broker: five times a
-/// day, the first time in the background right after start (ADR 0173).
-pub const LICENSE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60 / 5;
-/// How long a paid license keeps working after the last successful check,
-/// when the broker cannot be reached (ADR 0173). A token is issued for exactly
-/// this long, so it never runs out before the grace does, and a token shown to
-/// the other side of a session is honoured only this long after it was issued.
-pub const LICENSE_OFFLINE_GRACE_SECS: u64 = 3 * 24 * 60 * 60;
-/// Days before a license's own end at which the app says so, each once
-/// (ADR 0173).
-pub const LICENSE_EXPIRY_WARN_DAYS: [u64; 3] = [30, 5, 1];
-/// Devices a license holds at once, each by its node ID (ADR 0173). Whatever
-/// the plan: a fifth is refused, never let in by pushing another one out.
-pub const MAX_DEVICES_PER_LICENSE: usize = 4;
-/// How far a signed broker request's clock may be from the broker's
-/// (ADR 0173).
-pub const LICENSE_REQUEST_MAX_SKEW_SECS: u64 = 5 * 60;
-/// Concurrent guest connections allowed on the free plan, the one an install
-/// without a license token runs on (ADR 0163).
-pub const MAX_CONCURRENT_GUESTS_FREE: u8 = 1;
-/// Concurrent guest connections allowed on the trial plan (§8.2).
-pub const MAX_CONCURRENT_GUESTS_TRIAL: u8 = 1;
-/// Concurrent guest connections allowed on the Team plan, controller
-/// included in the ceiling (§8.2).
-pub const MAX_CONCURRENT_GUESTS_TEAM: u8 = 5;
 /// TTL of a short-link entry (§7).
 pub const SHORT_LINK_TTL_SECS: u64 = 600;
 /// Width of the opaque short-link identifier (§7).
@@ -719,8 +677,6 @@ pub const SIGNAL_MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const SHORT_LINK_CREATE_RATE_PER_MIN: u32 = 10;
 /// Short-link resolution rate limit per IP (§7).
 pub const SHORT_LINK_RESOLVE_RATE_PER_MIN: u32 = 30;
-/// Hard cutoff for an already active session after a wall-clock rollback (§12.3).
-pub const CLOCK_ROLLBACK_ACTIVE_SESSION_CUTOFF_SECS: u64 = 10 * 60;
 /// Encoder frame rate for a host whose display cannot say how often it
 /// refreshes (§11; ADR 0136).
 ///
@@ -1153,9 +1109,9 @@ pub const MAX_TERMINALS_PER_SESSION: usize = 4;
 /// Most terminal sessions a host runs at once, beside the one session that
 /// may be in control of it (ADR 0131).
 ///
-/// A terminal session is not counted against the plan's guest limit and does
-/// not hold the controller role, so this is the only bound on how many guests
-/// can be starting processes on this machine at the same time. Each of them
+/// A terminal session does not hold the controller role, so this is the only
+/// bound on how many guests can be starting processes on this machine at the
+/// same time. Each of them
 /// still went through consent, and each is still held to
 /// [`MAX_TERMINALS_PER_SESSION`] shells.
 pub const MAX_TERMINAL_SESSIONS: usize = 4;

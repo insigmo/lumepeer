@@ -1,6 +1,6 @@
 # ADR 0177 — Our own relay and license broker from one command
 
-Status: accepted
+Status: accepted for the relay; the broker superseded by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-12-03
 
 Batch 09 of `docs/release-readiness/`, items 4 and 6 (own relay; licence

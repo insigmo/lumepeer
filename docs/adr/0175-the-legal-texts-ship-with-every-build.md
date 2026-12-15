@@ -1,6 +1,6 @@
 # ADR 0175 — The legal texts ship with every build
 
-Status: accepted
+Status: accepted; plans and licences amended by [ADR 0186](0186-lumepeer-is-free-with-voluntary-donations.md)
 Date: 2026-12-03
 
 Batch 09 of `docs/release-readiness/`, items 1 and 2: the owner's decisions of

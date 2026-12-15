@@ -80,13 +80,12 @@ fn machine_id() -> String {
     String::new()
 }
 
-/// Binds the endpoint and spawns the actor; its handle, and the node key the
-/// license layer signs as this device with (ADR 0173).
+/// Binds the endpoint and spawns the actor.
 pub async fn spawn_actor(
     app: tauri::AppHandle,
     settings: &lumepeer_runtime::config::Settings,
     policy: ActorPolicy,
-) -> Result<(ActorHandle, SigningKey), NetError> {
+) -> Result<ActorHandle, NetError> {
     // Where every store lives this run: the profile, or — for an elevated
     // Windows client — a directory only administrators can write (ADR 0123).
     let Placement {
@@ -99,7 +98,6 @@ pub async fn spawn_actor(
     } = placement::choose(profile(&app), &open_keystore)?;
     let secret_key = load_or_create(store.as_ref())?;
     let identity = SigningKey::from_bytes(&secret_key.to_bytes());
-    let device = identity.clone();
     let relay = settings.relay_url();
     let relay_cache = relay_cache_path(&app);
     let portal_grant = portal_grant_path(&app);
@@ -137,7 +135,6 @@ pub async fn spawn_actor(
         keystore: store,
         remembered_password_keystore,
         audit,
-        free_usage: free_usage(&app),
     };
 
     let handle = spawn_actor_with(
@@ -174,7 +171,7 @@ pub async fn spawn_actor(
         }
     });
 
-    Ok((handle, device))
+    Ok(handle)
 }
 
 /// Opens the audit log and starts its daily retention sweep (§15; ADR 0041).
@@ -237,24 +234,6 @@ fn profile(app: &tauri::AppHandle) -> Profile {
         audit: local.map(|dir| dir.join("audit.db")),
         guest_key_hint: guest_key_hint_path(app),
     }
-}
-
-/// Where the free plan's day is counted (ADR 0172): this client's own count in
-/// the profile, beside the remembered-hosts list, and on Windows the one the
-/// `LocalSystem` hosts keep for the machine, which this client reads.
-fn free_usage(app: &tauri::AppHandle) -> lumepeer_runtime::free_usage::FreeUsageFiles {
-    use tauri::Manager as _;
-
-    let own = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|dir| dir.join(lumepeer_runtime::free_usage::FREE_USAGE_FILE));
-    #[cfg(target_os = "windows")]
-    let others = vec![lumepeer_service::program_data::machine_free_usage_file()];
-    #[cfg(not(target_os = "windows"))]
-    let others = Vec::new();
-    lumepeer_runtime::free_usage::FreeUsageFiles::new(own, others)
 }
 
 /// Where the hosts that knew this computer as a guest by a key it no longer

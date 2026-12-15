@@ -1129,8 +1129,8 @@ impl CaptureController {
         }
     }
 
-    /// Drops every viewer and stops capture: revoke, screen lock, user switch
-    /// or license expiry (§8.1, §18).
+    /// Drops every viewer and stops capture: revoke, screen lock or user
+    /// switch (§8.1, §18).
     pub fn stop(&mut self) {
         self.viewers.clear();
         if self.capturing {

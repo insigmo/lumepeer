@@ -25,7 +25,7 @@ Peer-to-peer and account-free: devices find each other by invite code and connec
 
 Six windows, each a Tauri webview with its own chrome (`decorations: false`, custom title bar; traffic lights on macOS):
 
-- **Main window** (`index.html`): own invite code, connect by code, saved hosts with presence, settings (theme, language, unattended access, updates, licensing).
+- **Main window** (`index.html`): own invite code, connect by code, saved hosts with presence, settings (theme, language, unattended access, updates, donations).
 - **View window** (`view.html`): the remote screen with a floating toolbar (input, clipboard, chat, files, terminal, recording, quality, fullscreen) and stats overlay.
 - **Host bar** (`hostbar.html`): small always-on-top card over the host's desktop listing connected guests, docked to a screen edge, collapsible to a tab.
 - **Agent bar** (`agentbar.html`): a strip telling whoever sits at the host that remote access is active.

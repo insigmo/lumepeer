@@ -22,7 +22,6 @@ use crate::consent::{
 };
 use crate::constants::RECONNECT_WINDOW_SECS;
 use crate::error::{CoreError, Result};
-use crate::license::Plan;
 use crate::protocol::InputEventPayload;
 
 /// States of a single guest session (§8.1).
@@ -91,8 +90,7 @@ struct ActiveSession {
     session_id: [u8; 16],
     role: Role,
     /// What the guest came for (ADR 0131). A [`SessionKind::Terminal`]
-    /// session is not the controller and holds no place under the plan's
-    /// guest limit, whatever its role says.
+    /// session is not the controller, whatever its role says.
     kind: SessionKind,
     grants: Grants,
     /// Allowlist captured when consent was granted. §8.2: a later policy edit
@@ -179,7 +177,6 @@ impl TunnelTarget {
 /// a session from `AwaitingConsent` to `Active` (§2.3, §8.1).
 #[derive(Debug)]
 pub struct SessionManager {
-    plan: Plan,
     queue: ConsentQueue,
     limiter: ConsentRateLimiter,
     policy: ControlPolicy,
@@ -193,34 +190,15 @@ impl Default for SessionManager {
 }
 
 impl SessionManager {
-    /// Creates a manager on the free plan; the license layer replaces the
-    /// plan once a token is validated (§12, ADR 0163).
+    /// Creates a manager with no sessions and a policy that allows nothing.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_plan(Plan::Free)
-    }
-
-    /// Creates a manager for an explicit plan.
-    #[must_use]
-    pub fn with_plan(plan: Plan) -> Self {
         Self {
-            plan,
             queue: ConsentQueue::new(),
             limiter: ConsentRateLimiter::new(),
             policy: ControlPolicy::deny_all(),
             sessions: HashMap::new(),
         }
-    }
-
-    /// Plan currently in force.
-    #[must_use]
-    pub const fn plan(&self) -> Plan {
-        self.plan
-    }
-
-    /// Replaces the plan, e.g. after a license refresh (§12.2).
-    pub const fn set_plan(&mut self, plan: Plan) {
-        self.plan = plan;
     }
 
     /// Replaces the `ControlLimited` policy (§8.2).
@@ -283,10 +261,8 @@ impl SessionManager {
     /// `Active`.
     ///
     /// # Errors
-    /// - [`CoreError::ConcurrentGuestLimit`] if the plan ceiling would be
-    ///   exceeded (§8.2).
-    /// - [`CoreError::ControllerAlreadyGranted`] if another peer already holds
-    ///   a controller role; the old controller must be revoked first (§8.2).
+    /// [`CoreError::ControllerAlreadyGranted`] if another peer already holds a
+    /// controller role; the old controller must be revoked first (§8.2).
     pub fn grant(&mut self, peer: NodeId, role: Role) -> Result<()> {
         self.grant_as(peer, role, SessionKind::Screen)
     }
@@ -294,45 +270,37 @@ impl SessionManager {
     /// Grants `role` to `peer` for what it came for, moving it to `Active`
     /// (ADR 0131).
     ///
-    /// A [`SessionKind::Screen`] session is held to the plan's guest limit and
-    /// to the single controller of §8.2, exactly as before. A
-    /// [`SessionKind::Terminal`] one is held to neither: it starts with
+    /// A [`SessionKind::Screen`] session is held to the single controller of
+    /// §8.2; any number may watch (ADR 0186). A [`SessionKind::Terminal`] one
+    /// is not held to it: it starts with
     /// [`Grants::for_terminal`], which has no picture and no input in it, so
     /// it takes nothing from the guest in control. It is held to
     /// [`MAX_TERMINAL_SESSIONS`] instead.
     ///
     /// # Errors
-    /// - [`CoreError::ConcurrentGuestLimit`] and
-    ///   [`CoreError::ControllerAlreadyGranted`], for a screen session, as in
+    /// - [`CoreError::ControllerAlreadyGranted`], for a screen session, as in
     ///   [`Self::grant`].
     /// - [`CoreError::TerminalSessionLimit`] if that many other terminal
     ///   sessions are already running.
     pub fn grant_as(&mut self, peer: NodeId, role: Role, kind: SessionKind) -> Result<()> {
-        // A re-grant of the session this peer already holds is not a new
-        // guest. One of the other kind is: it takes a place of this kind,
-        // which is exactly what the count below has to see.
-        let already_active = self
-            .sessions
-            .get(&peer)
-            .is_some_and(|session| session.kind == kind);
-        let others = self
-            .sessions
-            .iter()
-            .filter(|(holder, session)| **holder != peer && session.kind == kind)
-            .count();
         match kind {
             SessionKind::Screen => {
-                if let Some(limit) = self.plan.max_concurrent_guests()
-                    && !already_active
-                    && others >= usize::from(limit)
-                {
-                    return Err(CoreError::ConcurrentGuestLimit { limit });
-                }
                 if role.is_controller() && self.controller().is_some_and(|holder| holder != peer) {
                     return Err(CoreError::ControllerAlreadyGranted);
                 }
             }
             SessionKind::Terminal => {
+                // A re-grant of the terminal session this peer already holds
+                // is not a new one; a screen session turned terminal is.
+                let already_active = self
+                    .sessions
+                    .get(&peer)
+                    .is_some_and(|session| session.kind == kind);
+                let others = self
+                    .sessions
+                    .iter()
+                    .filter(|(holder, session)| **holder != peer && session.kind == kind)
+                    .count();
                 if !already_active && others >= MAX_TERMINAL_SESSIONS {
                     return Err(CoreError::TerminalSessionLimit {
                         limit: MAX_TERMINAL_SESSIONS,
@@ -692,8 +660,8 @@ impl SessionManager {
         self.sessions.get(peer).map(|s| s.kind)
     }
 
-    /// Ends every session and drops the queue: screen lock, user switch,
-    /// license expiry (§8.1, §18).
+    /// Ends every session and drops the queue: screen lock, user switch
+    /// (§8.1, §18).
     pub fn end_all(&mut self) {
         self.queue.clear();
         self.sessions.clear();
@@ -774,28 +742,19 @@ mod tests {
         SessionState::Ended,
     ];
 
+    /// ADR 0186: no limit on guests at once, whoever controls among them.
     #[test]
-    fn trial_and_free_admit_exactly_one_guest() {
-        for plan in [Plan::Trial, Plan::Free] {
-            let mut manager = SessionManager::with_plan(plan);
-            manager.grant(peer(1), Role::ViewOnly).unwrap();
-            let second = manager.grant(peer(2), Role::ViewOnly);
-            assert!(matches!(
-                second,
-                Err(CoreError::ConcurrentGuestLimit { limit: 1 })
-            ));
-            assert_eq!(manager.active_guest_count(), 1);
-        }
-    }
-
-    /// ADR 0173: a paid host has no limit on concurrent guests.
-    #[test]
-    fn pro_admits_more_than_one_guest() {
-        let mut manager = SessionManager::with_plan(Plan::Pro);
-        for n in 1..=3 {
+    fn any_number_of_guests_is_admitted_with_one_controller() {
+        let mut manager = SessionManager::new();
+        manager.grant(peer(1), Role::FullControl).unwrap();
+        for n in 2..=9 {
             manager.grant(peer(n), Role::ViewOnly).unwrap();
         }
-        assert_eq!(manager.active_guest_count(), 3);
+        assert_eq!(manager.active_guest_count(), 9);
+        assert!(matches!(
+            manager.grant(peer(10), Role::FullControl),
+            Err(CoreError::ControllerAlreadyGranted)
+        ));
     }
 
     /// docs/bugs/03-connection-list.md, task 2: a peer that completed a
@@ -825,23 +784,8 @@ mod tests {
     }
 
     #[test]
-    fn team_counts_the_controller_inside_the_ceiling_of_five() {
-        let mut manager = SessionManager::with_plan(Plan::Team);
-        manager.grant(peer(1), Role::FullControl).unwrap();
-        for n in 2..=5 {
-            manager.grant(peer(n), Role::ViewOnly).unwrap();
-        }
-        assert_eq!(manager.active_guest_count(), 5);
-        let sixth = manager.grant(peer(6), Role::ViewOnly);
-        assert!(matches!(
-            sixth,
-            Err(CoreError::ConcurrentGuestLimit { limit: 5 })
-        ));
-    }
-
-    #[test]
     fn a_second_controller_needs_the_first_revoked() {
-        let mut manager = SessionManager::with_plan(Plan::Team);
+        let mut manager = SessionManager::new();
         manager.grant(peer(1), Role::ControlLimited).unwrap();
         let clash = manager.grant(peer(2), Role::FullControl);
         assert!(matches!(clash, Err(CoreError::ControllerAlreadyGranted)));
@@ -895,7 +839,7 @@ mod tests {
 
     #[test]
     fn only_a_session_that_can_inject_keeps_the_host_awake() {
-        let mut manager = SessionManager::with_plan(Plan::Team);
+        let mut manager = SessionManager::new();
         assert!(!manager.someone_may_inject());
         manager.grant(peer(1), Role::ViewOnly).unwrap();
         assert!(
@@ -1135,8 +1079,7 @@ mod tests {
             .unwrap();
         assert!(manager.reboot_allows(&peer(1)));
 
-        // A lesser role never carries it, however long the session runs. One
-        // manager each: the default plan allows a single concurrent guest.
+        // A lesser role never carries it, however long the session runs.
         for (index, role) in [Role::ViewOnly, Role::ControlLimited]
             .into_iter()
             .enumerate()
@@ -1233,28 +1176,19 @@ mod tests {
         assert!(!lesser.terminal_allows(&peer(3)));
     }
 
-    /// ADR 0131: one guest in control, and terminal sessions beside it —
-    /// on the plans that admit a single guest, where it matters most.
+    /// ADR 0131: one guest in control, and terminal sessions beside it.
     #[test]
-    fn terminal_sessions_sit_beside_the_controller_and_outside_the_plan() {
-        for plan in [Plan::Trial, Plan::Free] {
-            let mut manager = SessionManager::with_plan(plan);
-            manager.grant(peer(1), Role::FullControl).unwrap();
-            for n in 2..=3 {
-                manager
-                    .grant_as(peer(n), Role::FullControl, SessionKind::Terminal)
-                    .unwrap();
-            }
-            assert_eq!(manager.controller(), Some(peer(1)));
-            assert_eq!(manager.kind(&peer(2)), Some(SessionKind::Terminal));
-            assert!(manager.terminal_allows(&peer(2)));
-
-            // The screen is still one guest's, and the plan still one guest's.
-            assert!(matches!(
-                manager.grant(peer(9), Role::ViewOnly),
-                Err(CoreError::ConcurrentGuestLimit { limit: 1 })
-            ));
+    fn terminal_sessions_sit_beside_the_controller() {
+        let mut manager = SessionManager::new();
+        manager.grant(peer(1), Role::FullControl).unwrap();
+        for n in 2..=3 {
+            manager
+                .grant_as(peer(n), Role::FullControl, SessionKind::Terminal)
+                .unwrap();
         }
+        assert_eq!(manager.controller(), Some(peer(1)));
+        assert_eq!(manager.kind(&peer(2)), Some(SessionKind::Terminal));
+        assert!(manager.terminal_allows(&peer(2)));
     }
 
     /// ADR 0131: a terminal session holds a shell and nothing that reaches
@@ -1322,24 +1256,26 @@ mod tests {
         manager
             .grant_as(peer(1), Role::FullControl, SessionKind::Terminal)
             .unwrap();
-        // And the screen is still there for one guest.
+        // And the screen is still there for a guest.
         manager.grant(peer(100), Role::FullControl).unwrap();
     }
 
     /// ADR 0131: a guest that held a terminal and asks for the screen is a
-    /// new screen guest, held to the plan like one.
+    /// new screen guest, held to the single controller like one.
     #[test]
     fn a_terminal_session_asking_for_the_screen_counts_as_a_screen_guest() {
-        let mut manager = SessionManager::with_plan(Plan::Free);
+        let mut manager = SessionManager::new();
         manager.grant(peer(1), Role::FullControl).unwrap();
         manager
             .grant_as(peer(2), Role::FullControl, SessionKind::Terminal)
             .unwrap();
         assert!(matches!(
-            manager.grant(peer(2), Role::ViewOnly),
-            Err(CoreError::ConcurrentGuestLimit { limit: 1 })
+            manager.grant(peer(2), Role::FullControl),
+            Err(CoreError::ControllerAlreadyGranted)
         ));
         assert_eq!(manager.kind(&peer(2)), Some(SessionKind::Terminal));
+        manager.grant(peer(2), Role::ViewOnly).unwrap();
+        assert_eq!(manager.kind(&peer(2)), Some(SessionKind::Screen));
     }
 
     /// ADR 0131: the host's dialog is told what the guest came for.
