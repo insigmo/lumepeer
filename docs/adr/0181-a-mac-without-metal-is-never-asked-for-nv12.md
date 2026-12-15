@@ -1,6 +1,6 @@
 # ADR 0181 — A Mac without Metal is never asked for NV12
 
-Status: accepted
+Status: superseded by [ADR 0185](0185-a-mac-without-metal-is-captured-without-screencapturekit.md)
 Date: 2026-12-08
 
 Amends [ADR 0157](0157-a-host-without-a-gpu-keeps-its-picture-sharp.md) (decision 5:

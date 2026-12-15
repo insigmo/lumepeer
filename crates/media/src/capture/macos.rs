@@ -8,12 +8,17 @@
 //! the same blake3 comparison `capture::linux_x11` uses, since a duplicate must
 //! never reach the encoder (§11.1).
 //!
+//! A Mac without a Metal device (a VM) is the exception: there every `SCStream`
+//! aborts `WindowServer`, which logs the user out, so the picture comes from a
+//! `CGDisplayStream` instead and no `SCStream` is ever opened (ADR 0185).
+//!
 //! Screen Recording permission is mandatory and is never worked around. The
 //! first `SCShareableContent` request in a process is what makes macOS show the
 //! system prompt; until the user grants it, that request fails with
 //! `SCStreamErrorUserDeclined` and [`ScreenCapturer::start`] returns
 //! [`MediaError::PermissionDenied`] with an actionable message. There is no
-//! retry loop and no fallback capture path: an ungranted prompt ends the
+//! retry loop and no capture path around it (the `CGDisplayStream` above is
+//! opened only after the same request succeeded): an ungranted prompt ends the
 //! attempt (§18, and the "no hidden capture, no bypassing OS permission
 //! prompts" rule of §2).
 //!
@@ -59,12 +64,23 @@ mod screen_capture_kit {
     use objc2::runtime::{AnyObject, ProtocolObject};
     use objc2::{AnyThread, DefinedClass, define_class, msg_send};
     use objc2_app_kit::NSCursor;
-    use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+    use objc2_core_foundation::{
+        CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize,
+    };
     use objc2_core_graphics::{
         CGBitmapContextCreate, CGColorSpace, CGContext, CGDirectDisplayID, CGDisplayBounds,
-        CGEvent, CGEventTapLocation, CGEventType, CGImageAlphaInfo, CGImageByteOrderInfo,
-        CGKeyCode, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
-        CGRequestPostEventAccess, CGScrollEventUnit, kCGDisplayStreamYCbCrMatrix_ITU_R_601_4,
+        CGDisplayCopyDisplayMode, CGDisplayMode, CGError, CGEvent, CGEventTapLocation, CGEventType,
+        CGImageAlphaInfo, CGImageByteOrderInfo, CGKeyCode, CGMainDisplayID, CGMouseButton,
+        CGPreflightPostEventAccess, CGRequestPostEventAccess, CGScrollEventUnit,
+        kCGDisplayStreamYCbCrMatrix_ITU_R_601_4,
+    };
+    #[allow(
+        deprecated,
+        reason = "CGDisplayStream is the one capture a window server without Metal survives (ADR 0185)"
+    )]
+    use objc2_core_graphics::{
+        CGDisplayStream, CGDisplayStreamFrameStatus, CGDisplayStreamUpdate,
+        kCGDisplayStreamMinimumFrameTime, kCGDisplayStreamQueueDepth, kCGDisplayStreamShowCursor,
     };
     use objc2_core_media::{CMSampleBuffer, CMTime};
     use objc2_core_video::{
@@ -75,6 +91,7 @@ mod screen_capture_kit {
         CVPixelBufferUnlockBaseAddress,
     };
     use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
+    use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
     use objc2_screen_capture_kit::{
         SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
         SCStreamDelegate, SCStreamOutput, SCStreamOutputType, SCWindow,
@@ -121,9 +138,9 @@ mod screen_capture_kit {
 
     /// `kCVPixelFormatType_32BGRA`, packed little-endian BGRA: what a picture
     /// stream falls back to where the window server will not start one in
-    /// [`PIXEL_FORMAT_NV12`] (ADR 0157), or that has no Metal device (ADR
-    /// 0181), and what the audio stream names, which reads no picture but
-    /// must name a format.
+    /// [`PIXEL_FORMAT_NV12`] (ADR 0157), what a Mac without Metal is captured
+    /// in (ADR 0181, ADR 0185), and what the audio stream names, which reads
+    /// no picture but must name a format.
     const PIXEL_FORMAT_32BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 
     /// `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`: NV12 in BT.601's
@@ -133,9 +150,7 @@ mod screen_capture_kit {
     /// CPU, after the capture had copied and hashed 4 bytes a pixel. Where the
     /// window server makes NV12 itself the picture is the 1.5 bytes a pixel
     /// `VideoToolbox` takes as it is. A Mac with no Metal (the VM on `beta`)
-    /// refuses to start such a stream ("Start stream failed", 1003), and the
-    /// BGRA stream started right after that refusal aborts `WindowServer`,
-    /// which logs the user out (ADR 0181): such a Mac is never asked for NV12,
+    /// cannot make one, and is not captured with `ScreenCaptureKit` at all,
     /// see [`has_metal`].
     const PIXEL_FORMAT_NV12: u32 = u32::from_be_bytes(*b"420v");
 
@@ -148,10 +163,13 @@ mod screen_capture_kit {
 
     /// Whether this Mac has a Metal device, asked once per process.
     ///
-    /// Without one the window server composites in software, cannot make an
-    /// NV12 stream, and aborts on the BGRA stream that follows the refused
-    /// one: every first connection to such a Mac logged its user out, and
-    /// the restarted app forgot [`NV12_REFUSED`] and did it again (ADR 0181).
+    /// Without one the window server composites in software, and aborts within
+    /// a frame or two of any `SCStream`, whatever its format: it composites
+    /// the stream's picture a second time, beside the screen's own, and the
+    /// software compositor does not survive that. macOS then logs the user
+    /// out. So without one this backend opens no `SCStream`: the picture is a
+    /// `CGDisplayStream` ([`open_display_stream`]) and there is no desktop
+    /// audio (ADR 0185).
     fn has_metal() -> bool {
         static HAS_METAL: OnceLock<bool> = OnceLock::new();
         *HAS_METAL.get_or_init(|| {
@@ -161,7 +179,7 @@ mod screen_capture_kit {
             let present = device.is_some();
             if !present {
                 tracing::info!(
-                    "no Metal device: the window server composites in software, capturing BGRA (ADR 0181)"
+                    "no Metal device: the window server would not survive a ScreenCaptureKit stream, capturing with CGDisplayStream and without desktop audio (ADR 0185)"
                 );
             }
             present
@@ -486,6 +504,15 @@ mod screen_capture_kit {
             }
         }
 
+        /// Copies one picture of a `CGDisplayStream` out and publishes it if
+        /// the screen changed.
+        fn accept_surface(&self, surface: &IOSurfaceRef) {
+            match copy_surface(surface, self.started_at) {
+                Ok(frame) => self.publish(frame),
+                Err(e) => tracing::debug!("dropping a CGDisplayStream frame: {e}"),
+            }
+        }
+
         fn publish(&self, frame: Frame) {
             let hash = *blake3::hash(&frame.data).as_bytes();
             {
@@ -606,14 +633,63 @@ mod screen_capture_kit {
         frame
     }
 
+    /// Copies the BGRA surface a `CGDisplayStream` delivered into a tightly
+    /// packed frame. Copied for the same reason as [`copy_picture`]'s: the
+    /// surface goes back to the stream when its callback returns.
+    fn copy_surface(surface: &IOSurfaceRef, started_at: Instant) -> Result<Frame> {
+        // SAFETY: `surface` is the live surface of the callback being served,
+        // and a null seed is allowed. The unlock below runs on every path out,
+        // with the identical options.
+        let status = unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+        if status != 0 {
+            return Err(MediaError::CaptureUnavailable(format!(
+                "locking the captured surface failed: {status:#x}"
+            )));
+        }
+        // SAFETY: the surface is locked for reading, and it describes itself
+        // as `height` rows of `bytes_per_row` bytes from its base address.
+        let frame = unsafe {
+            pack_bgra(
+                surface.base_address().as_ptr().cast(),
+                surface.width(),
+                surface.height(),
+                surface.bytes_per_row(),
+                started_at,
+            )
+        };
+        // SAFETY: balances the successful lock above, with the same options.
+        let _ = unsafe { surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+        frame
+    }
+
     /// Reads a packed BGRA pixel buffer whose base address the caller has
     /// already locked.
     fn read_locked_bgra(pixels: &CVPixelBuffer, started_at: Instant) -> Result<Frame> {
-        let width = CVPixelBufferGetWidth(pixels);
-        let height = CVPixelBufferGetHeight(pixels);
-        let stride = CVPixelBufferGetBytesPerRow(pixels);
-        let base = CVPixelBufferGetBaseAddress(pixels).cast::<u8>();
+        // SAFETY: the caller holds the lock, and CoreVideo reports the image
+        // as this many rows of this many bytes from its base address.
+        unsafe {
+            pack_bgra(
+                CVPixelBufferGetBaseAddress(pixels).cast::<u8>(),
+                CVPixelBufferGetWidth(pixels),
+                CVPixelBufferGetHeight(pixels),
+                CVPixelBufferGetBytesPerRow(pixels),
+                started_at,
+            )
+        }
+    }
 
+    /// A tightly packed BGRA frame out of `height` rows of `stride` bytes.
+    ///
+    /// # Safety
+    /// `base` is null, or points at `height * stride` bytes that stay
+    /// readable and unchanged for the call.
+    unsafe fn pack_bgra(
+        base: *const u8,
+        width: usize,
+        height: usize,
+        stride: usize,
+        started_at: Instant,
+    ) -> Result<Frame> {
         if base.is_null() || width == 0 || height == 0 {
             return Err(MediaError::CaptureUnavailable(
                 "the captured pixel buffer is empty".to_owned(),
@@ -635,13 +711,11 @@ mod screen_capture_kit {
 
         let mut data = Vec::with_capacity(total);
         for row in 0..height {
-            // SAFETY: `base` is the locked base address of an image CoreVideo
-            // reports as `height` rows of `stride` bytes, so the whole buffer
-            // is `height * stride` bytes long. `row < height` and
-            // `row_bytes <= stride` (checked above), so
-            // `row * stride + row_bytes <= height * stride`: both the offset
-            // and the slice stay inside the buffer. The slice is only read,
-            // and only before the unlock in `copy_picture`.
+            // SAFETY: the caller vouches for `height * stride` readable bytes
+            // at `base`. `row < height` and `row_bytes <= stride` (checked
+            // above), so `row * stride + row_bytes <= height * stride`: both
+            // the offset and the slice stay inside them. The slice is only
+            // read, and only during this call.
             let source = unsafe { std::slice::from_raw_parts(base.add(row * stride), row_bytes) };
             data.extend_from_slice(source);
         }
@@ -1233,12 +1307,44 @@ mod screen_capture_kit {
         }
     }
 
+    /// What delivers the picture, and everything that has to stay alive
+    /// alongside it.
+    enum PictureStream {
+        ScreenCaptureKit {
+            stream: Retained<SCStream>,
+            /// The delegate. `SCStream` holds it weakly, the way Cocoa
+            /// delegates always are, so dropping this would silently stop
+            /// every callback.
+            _sink: Retained<FrameSink>,
+        },
+        /// On a Mac without Metal (ADR 0185). It retains its own callback.
+        Display(CFRetained<CGDisplayStream>),
+    }
+
+    impl PictureStream {
+        /// Stops the stream. A failed stop still drops it, which releases it;
+        /// there is nothing left for the caller to do about it, so the result
+        /// is deliberately discarded rather than logged as an error.
+        fn stop(self) {
+            match self {
+                Self::ScreenCaptureKit { stream, .. } => {
+                    let _ = wait_for_completion("the stream stop", |handler| {
+                        // SAFETY: as in `open_stream`; the handler outlives
+                        // the call.
+                        unsafe { stream.stopCaptureWithCompletionHandler(Some(handler)) };
+                    });
+                }
+                Self::Display(stream) => {
+                    #[allow(deprecated, reason = "see `open_display_stream`")]
+                    let _ = CGDisplayStream::stop(Some(&stream));
+                }
+            }
+        }
+    }
+
     /// A running stream and everything that has to stay alive alongside it.
     struct Active {
-        stream: Retained<SCStream>,
-        /// The delegate. `SCStream` holds it weakly, the way Cocoa delegates
-        /// always are, so dropping this would silently stop every callback.
-        _sink: Retained<FrameSink>,
+        stream: PictureStream,
         shared: Arc<Shared>,
         /// The captured display, for where the pointer is on it.
         display: CGDirectDisplayID,
@@ -1343,7 +1449,9 @@ mod screen_capture_kit {
     }
 
     // SAFETY: the objc2 bindings do not claim thread-safety for any
-    // ScreenCaptureKit class, so `Retained<SCStream>` is not `Send` by default.
+    // ScreenCaptureKit class, so `Retained<SCStream>` is not `Send` by default,
+    // nor for `CGDisplayStream`, which is likewise served on the dispatch queue
+    // it was given and started and stopped from whichever thread owns it.
     // The framework is nonetheless free-threaded by construction: every one of
     // its APIs is asynchronous, it delivers frames on a dispatch queue the
     // caller nominates rather than the main queue, and none of the classes used
@@ -1477,6 +1585,154 @@ mod screen_capture_kit {
         Ok(stream)
     }
 
+    /// `display`'s size in its own pixels, or `None` when it has no mode.
+    fn display_pixels(display: CGDirectDisplayID) -> Option<(usize, usize)> {
+        let mode = CGDisplayCopyDisplayMode(display)?;
+        let width = CGDisplayMode::pixel_width(Some(&mode));
+        let height = CGDisplayMode::pixel_height(Some(&mode));
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
+    /// Starts a `CGDisplayStream` of `display` delivering to `shared` on
+    /// `queue`: the picture of a Mac without Metal (ADR 0185).
+    ///
+    /// It copies the picture the window server already composited for the
+    /// screen, where an `SCStream` always filters windows and so has it
+    /// composited again, which is what aborts a software compositor. For the
+    /// same reason the stream asks for nothing that would need a pass of its
+    /// own: BGRA, no cursor, and exactly the display's own pixels, because the
+    /// software window server fills a scaled picture with black.
+    ///
+    /// The caller has been through [`shareable_content`], so the Screen
+    /// Recording permission is granted by the time this runs.
+    #[allow(
+        deprecated,
+        reason = "Apple's replacement, ScreenCaptureKit, is what aborts this window server"
+    )]
+    fn open_display_stream(
+        display: CGDirectDisplayID,
+        shared: &Arc<Shared>,
+        queue: &DispatchQueue,
+    ) -> Result<CFRetained<CGDisplayStream>> {
+        let (width, height) = display_pixels(display).ok_or_else(|| {
+            MediaError::CaptureUnavailable("the display has no current mode".to_owned())
+        })?;
+
+        let frame_time = CFNumber::new_f64(1.0 / f64::from(ENCODE_DEFAULT_FPS));
+        let depth = CFNumber::new_isize(STREAM_QUEUE_DEPTH);
+        // SAFETY: reading the framework's `CFString` constants.
+        let keys: [&CFString; 3] = unsafe {
+            [
+                kCGDisplayStreamShowCursor,
+                kCGDisplayStreamMinimumFrameTime,
+                kCGDisplayStreamQueueDepth,
+            ]
+        };
+        let values: [&CFType; 3] = [CFBoolean::new(false), &frame_time, &depth];
+        let properties = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+
+        let shared = Arc::clone(shared);
+        let handler = RcBlock::new(
+            move |status: CGDisplayStreamFrameStatus,
+                  _time: u64,
+                  surface: *mut IOSurfaceRef,
+                  _update: *const CGDisplayStreamUpdate| {
+                match status {
+                    CGDisplayStreamFrameStatus::FrameComplete => {
+                        // SAFETY: null, or the frame's surface, valid for this
+                        // call.
+                        if let Some(surface) = unsafe { surface.as_ref() } {
+                            shared.accept_surface(surface);
+                        }
+                    }
+                    CGDisplayStreamFrameStatus::Stopped => {
+                        shared.record_stop("the display stream stopped".to_owned());
+                    }
+                    _ => {}
+                }
+            },
+        );
+        // SAFETY: the properties are the documented keys with values of their
+        // documented types, the queue is a serial one, and the stream copies
+        // the handler, which captures only an `Arc` of `Send + Sync` state.
+        let stream = unsafe {
+            CGDisplayStream::with_dispatch_queue(
+                display,
+                width,
+                height,
+                PIXEL_FORMAT_32BGRA.cast_signed(),
+                Some(properties.as_opaque()),
+                queue,
+                RcBlock::as_ptr(&handler),
+            )
+        }
+        .ok_or_else(|| {
+            MediaError::CaptureUnavailable("the display stream could not be created".to_owned())
+        })?;
+        let status = CGDisplayStream::start(Some(&stream));
+        if status != CGError::Success {
+            return Err(MediaError::CaptureUnavailable(format!(
+                "starting the display stream failed: CGError {}",
+                status.0
+            )));
+        }
+        Ok(stream)
+    }
+
+    /// Starts an `SCStream` of `display` delivering to `shared` on `queue`.
+    /// Never on a Mac without Metal (ADR 0185).
+    fn open_screen_capture_kit(
+        display: &SCDisplay,
+        shared: &Arc<Shared>,
+        queue: &DispatchQueue,
+    ) -> Result<PictureStream> {
+        // SAFETY: `display` came from a snapshot just fetched, the exclusion
+        // list is a live empty array, and the `alloc`/`init` pair below
+        // follows ObjC's ownership rules through `Allocated`/`Retained`.
+        let (filter, width, height) = unsafe {
+            let excluded: Retained<NSArray<SCWindow>> = NSArray::new();
+            let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &excluded,
+            );
+            (filter, display.width(), display.height())
+        };
+        let sink = FrameSink::new(Arc::clone(shared));
+
+        // NV12 first, BGRA where the window server will not start that
+        // (ADR 0157). Only a stream that failed to start is retried: a
+        // refused permission is the same answer in any format.
+        let mut formats = vec![PIXEL_FORMAT_32BGRA];
+        if !NV12_REFUSED.load(Ordering::Relaxed) {
+            formats.insert(0, PIXEL_FORMAT_NV12);
+        }
+        for pixel_format in formats {
+            let config = stream_configuration(width, height, pixel_format);
+            match open_stream(&filter, &config, &sink, queue) {
+                Ok(stream) => {
+                    return Ok(PictureStream::ScreenCaptureKit {
+                        stream,
+                        _sink: sink,
+                    });
+                }
+                Err(MediaError::CaptureUnavailable(reason))
+                    if pixel_format == PIXEL_FORMAT_NV12 =>
+                {
+                    tracing::info!(
+                        %reason,
+                        "ScreenCaptureKit would not start an NV12 stream here; capturing BGRA (ADR 0157)"
+                    );
+                    NV12_REFUSED.store(true, Ordering::Relaxed);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(MediaError::CaptureUnavailable(
+            "ScreenCaptureKit started no stream".to_owned(),
+        ))
+    }
+
     impl ScreenCapturer for MacosCapturer {
         fn start(&mut self, target: CaptureTarget) -> Result<()> {
             // Starting twice must not leave an orphaned stream running: that
@@ -1486,21 +1742,10 @@ mod screen_capture_kit {
             let content = shareable_content()?;
             let display = select_display(&content, target)?;
 
-            // SAFETY: `display` came from the snapshot just fetched, the
-            // exclusion list is a live empty array, and the `alloc`/`init`
-            // pair below follows ObjC's ownership rules through
-            // `Allocated`/`Retained`.
-            let (filter, display_id, width, height) = unsafe {
-                let width = display.width();
-                let height = display.height();
-                let excluded: Retained<NSArray<SCWindow>> = NSArray::new();
-                let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &display,
-                    &excluded,
-                );
-                (filter, display.displayID(), width, height)
-            };
+            // SAFETY: `display` came from the snapshot just fetched, and the
+            // getters only read it.
+            let (display_id, width, height) =
+                unsafe { (display.displayID(), display.width(), display.height()) };
             if width <= 0 || height <= 0 {
                 return Err(MediaError::CaptureUnavailable(format!(
                     "ScreenCaptureKit reports a {width}x{height} display"
@@ -1508,48 +1753,17 @@ mod screen_capture_kit {
             }
 
             let shared = Arc::new(Shared::new());
-            let sink = FrameSink::new(Arc::clone(&shared));
             let queue = DispatchQueue::new("dev.lumepeer.capture.macos", None);
-
-            // NV12 first, BGRA where the window server will not start that
-            // (ADR 0157). Only a stream that failed to start is retried: a
-            // refused permission is the same answer in any format. A Mac with
-            // no Metal is not asked for NV12 at all (ADR 0181).
-            let mut formats = vec![PIXEL_FORMAT_32BGRA];
-            if !NV12_REFUSED.load(Ordering::Relaxed) && has_metal() {
-                formats.insert(0, PIXEL_FORMAT_NV12);
-            }
-            let mut stream = None;
-            for pixel_format in formats {
-                let config = stream_configuration(width, height, pixel_format);
-                match open_stream(&filter, &config, &sink, &queue) {
-                    Ok(started) => {
-                        stream = Some(started);
-                        break;
-                    }
-                    Err(MediaError::CaptureUnavailable(reason))
-                        if pixel_format == PIXEL_FORMAT_NV12 =>
-                    {
-                        tracing::info!(
-                            %reason,
-                            "ScreenCaptureKit would not start an NV12 stream here; capturing BGRA (ADR 0157)"
-                        );
-                        NV12_REFUSED.store(true, Ordering::Relaxed);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            let Some(stream) = stream else {
-                return Err(MediaError::CaptureUnavailable(
-                    "ScreenCaptureKit started no stream".to_owned(),
-                ));
+            let stream = if has_metal() {
+                open_screen_capture_kit(&display, &shared, &queue)?
+            } else {
+                PictureStream::Display(open_display_stream(display_id, &shared, &queue)?)
             };
 
             self.target = target;
             CAPTURED_DISPLAY.store(display_id, Ordering::Relaxed);
             self.active = Some(Active {
                 stream,
-                _sink: sink,
                 shared,
                 display: display_id,
                 size: display_size(display_id),
@@ -1589,17 +1803,9 @@ mod screen_capture_kit {
         }
 
         fn stop(&mut self) {
-            let Some(active) = self.active.take() else {
-                return;
-            };
-            let stream = active.stream;
-            // A failed stop still drops the stream, which releases it; there is
-            // nothing left for the caller to do about it, so the result is
-            // deliberately discarded rather than logged as an error.
-            let _ = wait_for_completion("the stream stop", |handler| {
-                // SAFETY: as in `start`; the handler outlives the call.
-                unsafe { stream.stopCaptureWithCompletionHandler(Some(handler)) };
-            });
+            if let Some(active) = self.active.take() {
+                active.stream.stop();
+            }
         }
 
         /// `next_frame` waits up to a frame interval for the stream's next
@@ -1997,10 +2203,20 @@ mod screen_capture_kit {
             // would be capture with no active session behind it (§8.1).
             self.stop();
 
+            // Desktop audio exists only as an `SCStream`, and without Metal
+            // that logs the user out (ADR 0185): the session stays video-only.
+            if !has_metal() {
+                return Err(MediaError::CaptureUnavailable(
+                    "this Mac has no Metal device, so its window server would not survive a \
+                     ScreenCaptureKit audio stream"
+                        .to_owned(),
+                ));
+            }
+
             let content = shareable_content()?;
             let display = select_display(&content, CaptureTarget::PrimaryDisplay)?;
 
-            // SAFETY: as in `MacosCapturer::start` — `display` came from the
+            // SAFETY: as in `open_screen_capture_kit` — `display` came from the
             // snapshot just fetched, the exclusion list is a live empty
             // array, and the alloc/init pairs follow ObjC's ownership rules
             // through Allocated/Retained. The setters only write the
@@ -2051,7 +2267,7 @@ mod screen_capture_kit {
             let sink = FrameSink::new(Arc::clone(&shared));
             let queue = DispatchQueue::new("dev.lumepeer.capture.macos.audio", None);
 
-            // SAFETY: as in `MacosCapturer::start`.
+            // SAFETY: as in `open_stream`.
             let stream = unsafe {
                 let stream = SCStream::initWithFilter_configuration_delegate(
                     SCStream::alloc(),
@@ -2122,9 +2338,9 @@ mod screen_capture_kit {
             // A failed stop still drops the stream, which releases it; there
             // is nothing left for the caller to do about it, so the result is
             // deliberately discarded rather than logged as an error, matching
-            // `MacosCapturer::stop`.
+            // `PictureStream::stop`.
             let _ = wait_for_completion("the audio stream stop", |handler| {
-                // SAFETY: as in `MacosCapturer::stop`.
+                // SAFETY: as in `PictureStream::stop`.
                 unsafe { stream.stopCaptureWithCompletionHandler(Some(handler)) };
             });
         }
@@ -2519,6 +2735,54 @@ mod screen_capture_kit {
         #[test]
         fn bgra_four_char_code_matches_core_video() {
             assert_eq!(PIXEL_FORMAT_32BGRA, 0x4247_5241);
+        }
+
+        /// Rows are copied without their padding, and a stride shorter than a
+        /// row is refused rather than read past the end (ADR 0185: both the
+        /// `CVPixelBuffer` and the `IOSurface` path go through here).
+        #[test]
+        fn packing_drops_the_row_padding_and_refuses_a_short_stride() {
+            let (width, height, stride) = (2_usize, 2_usize, 12_usize);
+            let source: Vec<u8> = (0..24).collect();
+            // SAFETY: `source` is `height * stride` bytes and outlives the calls.
+            let frame =
+                unsafe { pack_bgra(source.as_ptr(), width, height, stride, Instant::now()) }
+                    .unwrap();
+            assert_eq!((frame.width, frame.height), (2, 2));
+            assert_eq!(
+                frame.data,
+                [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19]
+            );
+            // SAFETY: as above; the call returns before it reads anything.
+            let short = unsafe { pack_bgra(source.as_ptr(), width, height, 7, Instant::now()) };
+            assert!(short.is_err());
+        }
+
+        /// The capture itself, on the machine running the test. Ignored: it
+        /// needs a window server and the Screen Recording permission. On a Mac
+        /// without Metal this is the run that used to abort `WindowServer`
+        /// (ADR 0185), so run it at the login screen, where nobody has a
+        /// session to lose.
+        #[test]
+        #[ignore = "needs a screen and the Screen Recording permission"]
+        fn the_screen_is_captured_and_captured_again() {
+            for _ in 0..3 {
+                let mut capturer = MacosCapturer::new();
+                capturer.start(CaptureTarget::PrimaryDisplay).unwrap();
+                let mut frames = 0;
+                let until = Instant::now() + Duration::from_secs(4);
+                while Instant::now() < until {
+                    if let Some(frame) = capturer.next_frame().unwrap() {
+                        assert!(frame.data.iter().any(|byte| *byte != 0 && *byte != u8::MAX));
+                        frames += 1;
+                    }
+                }
+                capturer.stop();
+                println!("{frames} pictures");
+                assert!(frames > 0);
+            }
+            #[cfg(feature = "audio-capture-screencapturekit")]
+            assert_eq!(MacosAudioCapturer::new().start().is_ok(), has_metal());
         }
 
         /// A buffer in ScreenCaptureKit's own audio format — two planar

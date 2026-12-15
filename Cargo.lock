@@ -3690,7 +3690,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-aom-sys"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "cc",
  "cmake",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-broker"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "anyhow",
  "axum",
@@ -3717,7 +3717,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "argon2",
  "blake3",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-decoder-worker"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "anyhow",
  "libc",
@@ -3751,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-desktop"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "clipboard-win",
  "data-encoding",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guestkeys"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "lumepeer-core",
  "tracing",
@@ -3804,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-host"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "ed25519-dalek",
  "lumepeer-core",
@@ -3820,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-integration-tests"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "ashpd",
  "blake3",
@@ -3861,6 +3861,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation",
+ "objc2-io-surface",
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
  "opus",
@@ -3874,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -3912,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-runtime"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -3946,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-service"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "rand",
  "rustix",
@@ -3957,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "nix",
  "portable-pty",
@@ -3967,7 +3968,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal-worker"
-version = "0.0.183"
+version = "0.0.185"
 dependencies = [
  "lumepeer-terminal",
  "windows 0.62.2",
@@ -4728,6 +4729,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
  "dispatch2",
  "objc2",
  "objc2-core-foundation",
@@ -4843,6 +4845,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.2",
+ "libc",
  "objc2",
  "objc2-core-foundation",
 ]

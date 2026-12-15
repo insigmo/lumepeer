@@ -27,6 +27,7 @@ capture-screencapturekit = [
     "dep:objc2-core-graphics",
     "dep:objc2-core-media",
     "dep:objc2-core-video",
+    "dep:objc2-io-surface",
     "dep:objc2-screen-capture-kit",
     "dep:objc2-app-kit",
     "dep:block2",
@@ -276,8 +277,14 @@ objc2-core-graphics = { version = "0.3.2", optional = true, default-features = f
     "CGContext",
     "CGImage",
     # `kCGDisplayStreamYCbCrMatrix_ITU_R_601_4`, the matrix the NV12 picture
-    # stream is asked to convert with (ADR 0157).
+    # stream is asked to convert with (ADR 0157), and `CGDisplayStream`
+    # itself, the picture of a Mac without Metal (ADR 0185). The four below it
+    # are what its constructor, its callback and its start take.
     "CGDisplayStream",
+    "CGError",
+    "block2",
+    "dispatch2",
+    "objc2-io-surface",
     # `CGPreflightScreenCaptureAccess`/`CGRequestScreenCaptureAccess`, for
     # the app's permissions screen (`capture::macos_permissions`).
     "CGWindow",
@@ -315,6 +322,15 @@ objc2-core-video = { version = "0.3.2", optional = true, default-features = fals
     "CVImageBuffer",
     "CVPixelBuffer",
     "CVReturn",
+] }
+# The surface a `CGDisplayStream` hands its pictures over in (ADR 0185).
+# Already in the graph at this version through the desktop app's tree.
+objc2-io-surface = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "IOSurfaceRef",
+    "IOSurfaceTypes",
+    "libc",
+    "objc2-core-foundation",
 ] }
 objc2-screen-capture-kit = { version = "0.3.2", optional = true, default-features = false, features = [
     "std",
