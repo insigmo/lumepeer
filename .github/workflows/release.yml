@@ -509,55 +509,7 @@ jobs:
       # Collects what goes on the release page under the names it is published
       # with, for `publish` to upload once the tag exists.
       - name: Stage the bundles
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          BUNDLE_DIR: target/${{ matrix.target }}/release/bundle
-        run: |
-          set -euo pipefail
-
-          # The bundle formats a release carries. The .zip archives sitting
-          # next to them are updater leftovers: nothing on a release page or in
-          # latest.json refers to them.
-          PATTERNS=('*.deb' '*.rpm' '*.AppImage' '*.msi' '*-setup.exe' '*.dmg' '*.app.tar.gz')
-          FIND_ARGS=()
-          for PATTERN in "${PATTERNS[@]}"; do
-            FIND_ARGS+=(-o -name "${PATTERN}" -o -name "${PATTERN}.sig")
-          done
-
-          # `-maxdepth 2` keeps this to bundle/<format>/<file>, which is where
-          # every bundle lands, and out of the Lumepeer.app directory tree.
-          FILES=()
-          while IFS= read -r FILE; do
-            FILES+=("${FILE}")
-          done < <(find "${BUNDLE_DIR}" -mindepth 2 -maxdepth 2 -type f \( "${FIND_ARGS[@]:1}" \) | sort)
-
-          if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "::error::no bundles under ${BUNDLE_DIR}" >&2
-            exit 1
-          fi
-
-          # The macOS updater bundle is published with its arch in the name
-          # (Lumepeer_aarch64.app.tar.gz), as tauri-action named it while it
-          # uploaded: the manifest job, and every client already holding a
-          # darwin-* URL, expects that name rather than the one the CLI wrote.
-          case "${TARGET}" in
-            aarch64-apple-darwin) MAC_ARCH=aarch64 ;;
-            x86_64-apple-darwin) MAC_ARCH=x64 ;;
-            *) MAC_ARCH= ;;
-          esac
-
-          STAGE=release-upload
-          rm -rf "${STAGE}" && mkdir -p "${STAGE}"
-          for FILE in "${FILES[@]}"; do
-            NAME="$(basename "${FILE}")"
-            if [[ -n "${MAC_ARCH}" && "${NAME}" == *.app.tar.gz* ]]; then
-              BASE="${NAME%%.app.tar.gz*}"
-              NAME="${BASE}_${MAC_ARCH}${NAME#"${BASE}"}"
-            fi
-            cp "${FILE}" "${STAGE}/${NAME}"
-            echo "staged ${NAME}"
-          done
+        run: node ci/stage-bundles.mjs "${{ matrix.target }}" "target/${{ matrix.target }}/release/bundle"
       - uses: actions/upload-artifact@v7
         with:
           name: bundles-${{ matrix.target }}
