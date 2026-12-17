@@ -1,5 +1,16 @@
 # Lumepeer
 
+**Your other computer, right in front of you. Free, direct and hard to block.**
+
+* **Completely free.** No paid version, no time limits, no account.
+* **Straight from computer to computer.** Screen, sound, files and chat are encrypted end to end, and no server can read them. Public servers only help the two computers find each other, or pass the encrypted data along when no direct path exists.
+* **Hard to block.** There is no central server to switch off. Direct traffic is disguised, and if one route is closed, Lumepeer tries another.
+* **Modern codecs.** AV1 and hardware H.264 for a smooth, sharp picture, Opus for clear sound.
+
+[![Lumepeer in action: connecting, typing and a 60 FPS animation on the remote computer](docs/media/lumepeer-demo.webp)](docs/media/lumepeer-demo.mp4)
+
+[Watch the full video](docs/media/lumepeer-demo.mp4) (88 seconds, real footage, captions in Russian)
+
 Lumepeer is a simple remote desktop app for connecting to another computer and using it as if you were there.
 
 It lets you:
@@ -13,7 +24,7 @@ It lets you:
 
 The person on the remote computer always controls what the other side can access, and permissions can be changed or revoked during a session.
 
-Lumepeer works on **Windows, Linux, and macOS**. It is free, with no time limits and no paid version.
+Lumepeer works on **Windows, Linux, and macOS**.
 
 ## Install
 
