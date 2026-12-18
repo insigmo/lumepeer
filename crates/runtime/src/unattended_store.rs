@@ -3,7 +3,7 @@
 //! `lumepeer_core::unattended::UnattendedAccess` holds the credentials in
 //! memory and makes every decision about them; this is only where they are
 //! kept between runs. The store is the OS keystore
-//! (`lumepeer_net::keystore`), never `config/*.toml` — `CLAUDE.md` forbids
+//! (`lumepeer_net::keystore`), never `config/*.toml` — the project rules forbid
 //! secrets in config files, and both of these are secret material: the
 //! password slot holds an Argon2id PHC string, the TOTP slot holds the shared
 //! secret an authenticator app was provisioned with.

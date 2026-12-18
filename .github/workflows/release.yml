@@ -537,7 +537,7 @@ jobs:
           merge-multiple: true
       - name: Create the release and upload the bundles
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
           # A beta is a GitHub prerelease. That is not cosmetic: the
           # /releases/latest redirect the stable manifest is fetched through
@@ -585,7 +585,7 @@ jobs:
     steps:
       - name: Assemble and publish latest.json
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -659,7 +659,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Publish the manifest to the beta channel
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
@@ -687,7 +687,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Append downloads table to release notes
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |

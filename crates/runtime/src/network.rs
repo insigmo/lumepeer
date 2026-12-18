@@ -19766,7 +19766,7 @@ pub struct ActorStores {
     pub invite_path: Option<std::path::PathBuf>,
     /// Where the unattended credentials live (§8; ADR 0033). The OS keystore
     /// in the real application, an in-memory stand-in in tests — never a
-    /// config file, which `CLAUDE.md` rules out for secrets.
+    /// config file, which the project rules forbid for secrets.
     pub keystore: Box<dyn Keystore>,
     /// Where remembered device passwords live (docs/bugs/02-connect-form.md,
     /// task 6). A second, independent keystore handle rather than a second

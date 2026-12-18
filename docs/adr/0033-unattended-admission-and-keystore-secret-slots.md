@@ -12,7 +12,7 @@ was `pub mod unattended;`.
 
 Two things had to be settled before that could change.
 
-**The rule text was wrong.** `CLAUDE.md` and `README.md` both listed "No
+**The rule text was wrong.** `README.md` listed "No
 unattended access" among the non-negotiable rules, while the code implemented
 exactly that. The module header cited an "ADR 0021" that was never written,
 which made the contradiction look like an undocumented decision.
@@ -26,7 +26,7 @@ reference is a numbering artifact. This ADR updates the rule to say what is
 actually forbidden; the dangling numbers themselves belong to the ADR-debt
 cleanup, which is tracked separately.
 
-**Secrets had nowhere to live.** `CLAUDE.md` forbids secrets in `config/*.toml`,
+**Secrets had nowhere to live.** The project rules forbid secrets in `config/*.toml`,
 and `crates/net::keystore` only knew how to store one thing: the endpoint
 identity.
 

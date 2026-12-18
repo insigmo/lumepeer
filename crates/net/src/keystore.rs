@@ -8,7 +8,7 @@
 //!
 //! The trait is a named-slot store rather than an identity-shaped one: the
 //! unattended device password (an Argon2id PHC string) and its TOTP secret
-//! live here too, because `CLAUDE.md` forbids secrets in `config/*.toml` and
+//! live here too, because the project rules forbid secrets in `config/*.toml` and
 //! this is the only place the app has that is not a config file (ADR 0033).
 //! The identity methods are thin wrappers over the slot named
 //! [`IDENTITY_ENTRY`], so every backend implements storage once.

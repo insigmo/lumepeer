@@ -15,7 +15,7 @@ also already defines `MessageKind::QualityAdjust { target_fps,
 target_bitrate_kbps }`, presumably the wire message §11 specifies for
 carrying receiver feedback back to the host — but this checkout does not
 contain the design document text (`p2p-iroh-tauri-design-v12.md` is not in
-the repo per `CLAUDE.md`), so the exact guest-side computation §11 intends
+the repo), so the exact guest-side computation §11 intends
 for `ReceiverFeedback` could not be confirmed here.
 
 Two things made wiring `QualityAdjust` as specified look wrong rather than

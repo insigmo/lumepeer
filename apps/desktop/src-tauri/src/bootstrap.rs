@@ -130,7 +130,7 @@ pub async fn spawn_actor(
             ))
         }),
         // The same keystore the identity came from: the unattended password
-        // hash and TOTP secret are secret material and `CLAUDE.md` keeps
+        // hash and TOTP secret are secret material and the project rules keep
         // secrets out of `config/*.toml` (§11.2; ADR 0033).
         keystore: store,
         remembered_password_keystore,
