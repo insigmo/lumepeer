@@ -7,9 +7,9 @@
 * **Hard to block.** There is no central server to switch off. Direct traffic is disguised, and if one route is closed, Lumepeer tries another.
 * **Modern codecs.** AV1 and hardware H.264 for a smooth, sharp picture, Opus for clear sound.
 
-![Lumepeer in action: connecting, typing, a 60 FPS animation, files, terminal and chat on the remote computer](docs/media/lumepeer-demo.webp)
+![Lumepeer in action: connecting, opening a document, a page and a 60 FPS animation from the remote desktop, then files, terminal and chat](docs/media/lumepeer-demo.webp)
 
-Real footage, captions in Russian. [Download the video](https://github.com/insigmo/lumepeer/raw/master/docs/media/lumepeer-demo.mp4) in full quality (1080p, 60 FPS, 4 MB).
+Real footage, captions in Russian. [Download the video](https://github.com/insigmo/lumepeer/raw/master/docs/media/lumepeer-demo.mp4) in full quality (1080p, 60 FPS, 6 MB).
 
 Lumepeer is a simple remote desktop app for connecting to another computer and using it as if you were there.
 
