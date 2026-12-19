@@ -183,7 +183,7 @@ under a preset.
   already did for 8 Mbit/s.
 - A slow host in Sharp shows fewer frames rather than a smaller picture.
 - Not measured live: macOS, Linux, VA-API, VideoToolbox, NVIDIA and Intel
-  hosts, and a host display faster than 60 Hz.
+  hosts, and 120 frames a second over a link that can carry 32 Mbit/s.
 
 ## Measured live
 
@@ -215,6 +215,28 @@ host for about two minutes.
 - The 3-7 frames a second short of 59 are frames the encode loop held
   (`held=` 0-12 a period) while the link was busy, not frames the encoder
   missed: encoding took 9 ms of a 17 ms frame budget.
-- `beta`'s driver also offers 100 and 120 Hz at 1920x1080. The host's display
-  mode was not changed for this run, so more than 60 frames a second remains
-  unmeasured.
+
+### The same pair at 120 Hz
+
+`beta`'s driver also offers 100 and 120 Hz at 1920x1080. For a second run its
+display was switched to 120 Hz for a few minutes (a temporary mode, not
+written to the registry) and switched back to 59 Hz afterwards.
+
+- Switched mid-session, the stream kept the rate it started with, as the
+  encode loop reads the refresh rate once: `target_fps=59`. It was worse than
+  "unchanged", though: 36 frames a second instead of 55. With frames arriving
+  every 8.3 ms and the loop wanting at least 16.9 ms between them, it takes
+  every third frame, 25 ms apart, so a mode change mid-session drops a stream
+  below the rate it had. A redial fixed it.
+- After a redial (the host's session process restarted, the guest reconnected
+  by itself): `target_kbps=32000 target_fps=120 target_scale=100`, the picture
+  still 1920x1080. Over about 90 s the host encoded 48-89 frames a second,
+  around 72 on average, so more than 60 frames a second works end to end.
+- 120 was not reached because of the link: it carried 8-26 Mbit/s, the link
+  cap from the loop's own pressure signal went down to 3-13 Mbit/s
+  (`link_cap_kbps`), loss rose to about 7 packets a second, and the loop held
+  50-160 frames per 5 s period. This is the congestion control doing what
+  decision 5 relies on.
+- The AMD encoder took 32 Mbit/s without a refusal, but its 9.2 ms average
+  per frame sits just above the 8.3 ms a frame has at 120, so on this host
+  the encoder alone would stop somewhere around 100-110 frames a second.
