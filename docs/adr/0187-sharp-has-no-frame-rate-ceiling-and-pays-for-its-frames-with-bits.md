@@ -182,9 +182,39 @@ under a preset.
   link the cap comes down within two seconds of the loop waiting on it, as it
   already did for 8 Mbit/s.
 - A slow host in Sharp shows fewer frames rather than a smaller picture.
-- Not measured live: the live run on `beta` below, and nothing on macOS,
-  Linux or a display faster than 60 Hz.
+- Not measured live: macOS, Linux, VA-API, VideoToolbox, NVIDIA and Intel
+  hosts, and a host display faster than 60 Hz.
 
 ## Measured live
 
-To be filled from the `this PC → beta` run.
+2026-12-19, v0.0.189 on both sides. Guest: this PC (Windows, 3840x2160 at
+60 Hz). Host: `beta` (Windows, AMD Radeon integrated graphics, hardware H.264
+MFT, 1920x1080 at 59 Hz). Direct QUIC path over the internet, no relay.
+Quality set to Sharp; a page animating at 60 frames a second in Chrome on the
+host for about two minutes.
+
+| Measure | Value |
+|---|---|
+| Picture (guest stats) | 1920x1080, H.264 |
+| Host target (`encode loop` report) | `target_kbps=15733 target_fps=59 target_scale=100 preset=true speed_cap=100` |
+| Frames a second encoded on the host, 5 s periods | 52-56, mostly 54-56 |
+| Frames a second on the guest | 56-57 |
+| Bitrate on the guest | 15.1-16.0 Mbit/s (one 18.2 reading at the start) |
+| Frame size, average | 32-35 KB |
+| Host encode time | 9.1 ms average, 12-14 ms peak |
+| Round trip | 119-137 ms |
+| Lost packets | about 1.5 a second (213 over the run), no relay fallback |
+
+- 15733 is the rule at work: the host display runs at 59 Hz, so the
+  reference 8000 kbit/s at 30 becomes 8000 x 59 / 30. 59 Hz is the ceiling
+  Desktop Duplication gave; nothing in the app capped it lower.
+- Average frames of 32-35 KB match the 33 KB a frame of the old 1080p30 on
+  8 Mbit/s carried, which is what the bitrate scaling is for.
+- The AMD encoder took the bitrate: the host log has no warning and no
+  refused bitrate change for the session.
+- The 3-7 frames a second short of 59 are frames the encode loop held
+  (`held=` 0-12 a period) while the link was busy, not frames the encoder
+  missed: encoding took 9 ms of a 17 ms frame budget.
+- `beta`'s driver also offers 100 and 120 Hz at 1920x1080. The host's display
+  mode was not changed for this run, so more than 60 frames a second remains
+  unmeasured.
