@@ -133,4 +133,22 @@ On this PC (NVIDIA hardware MFTs), `the_sharp_preset_is_taken_at_its_rates`:
 
 ## Measured live
 
-To be filled from the `this PC → beta` run.
+v0.0.190 on both ends, this PC (guest) → `beta` (host, AMD hardware H.264,
+display at 59 Hz), `quality`, a 60 fps canvas animation in a Chrome window on
+`beta`, 2026-12-19 21:07 (`beta` time), Direct path:
+
+- The host asked for every frame the display has: `target_fps=59`,
+  `target_kbps=15733`, `preset=true`, `speed_cap=100`, no encoder refusal, no
+  warning.
+- Encoded 34–50 fps, 8.5–17 Mbit/s; encode 10.2–10.4 ms average, 13 ms max;
+  capture 5–6 ms average, which is now the wait for the display's next present.
+- The link was the limit, and a worse one than in the ADR 0187 run of the same
+  afternoon: RTT 115–141 ms, about 10 lost packets a second (against about 1.5
+  then), `link_cap_kbps` 4.8–11.5 Mbit/s at times, and 40–116 frames held per
+  five seconds by ADR 0139's hold. The guest's overlay showed 42 fps, a queue
+  delay of 76 ms (164 ms at most) and 118 lost packets.
+
+So on this pair the frame rate swings with the link's losses, not with the
+host: the case the Context names, a reliable stream that stalls on every lost
+packet. The mid-session display change and a display faster than 120 Hz were
+not exercised live.
