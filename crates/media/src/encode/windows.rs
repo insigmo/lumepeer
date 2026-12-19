@@ -2847,7 +2847,7 @@ mod tests {
     /// ```
     ///
     /// For each codec and rate: the bitrate the preset pins, a live change to
-    /// `SHARP_MAX_BITRATE_KBPS`, what one second of frames arriving at that
+    /// 153.6 Mbit/s (a 4K picture at 144, ADR 0188), what one second of frames arriving at that
     /// rate cost, and the bytes of an average frame against the 33 KB a
     /// frame of 1080p at 30 and 8 Mbit/s is budgeted.
     #[test]
@@ -2855,14 +2855,16 @@ mod tests {
     #[expect(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
-        reason = "a fixed 1920x1080 picture, at most 144 frames and a few megabytes: every value \
+        reason = "a fixed 1920x1080 picture, at most 240 frames and a few megabytes: every value \
                   is far inside each type's exact range"
     )]
     fn the_sharp_preset_is_taken_at_its_rates() {
-        use lumepeer_core::constants::{ENCODE_DEFAULT_BITRATE_KBPS, SHARP_MAX_BITRATE_KBPS};
+        use lumepeer_core::constants::ENCODE_DEFAULT_BITRATE_KBPS;
 
         use crate::abr::sharp_bitrate_kbps;
 
+        /// What `quality` pins for a 4K picture at 144 (ADR 0188).
+        const HIGH_KBPS: u32 = 153_600;
         const WIDTH: usize = 1920;
         const HEIGHT: usize = 1080;
 
@@ -2898,7 +2900,7 @@ mod tests {
         };
 
         for codec in [VideoCodec::H264, VideoCodec::Av1] {
-            for fps in [60_u8, 120, 144] {
+            for fps in [60_u8, 120, 144, 240] {
                 let kbps = sharp_bitrate_kbps(
                     ENCODE_DEFAULT_BITRATE_KBPS,
                     WIDTH as u32,
@@ -2910,9 +2912,12 @@ mod tests {
                     bitrate_kbps: kbps,
                     codec,
                 };
-                let Ok(mut encoder) = MediaFoundationEncoder::new(config) else {
-                    eprintln!("{codec:?}: no hardware encoder MFT on this machine");
-                    break;
+                let mut encoder = match MediaFoundationEncoder::new(config) {
+                    Ok(encoder) => encoder,
+                    Err(error) => {
+                        eprintln!("{codec:?} 1080p at {fps:>3} fps: no encoder: {error}");
+                        continue;
+                    }
                 };
                 // The intra frame is left out: it is the steady state this is
                 // about.
@@ -2929,10 +2934,10 @@ mod tests {
                     }
                 }
                 let seconds = (frames - 1) as f64 / frames as f64;
-                let live = encoder.set_bitrate(SHARP_MAX_BITRATE_KBPS);
+                let live = encoder.set_bitrate(HIGH_KBPS);
                 eprintln!(
                     "{codec:?} 1080p at {fps:>3} fps: pinned {kbps} kbit/s, spent {:.0} kbit/s, \
-                     {:.0} B/frame (reference 33333), live change to {SHARP_MAX_BITRATE_KBPS}: {}",
+                     {:.0} B/frame (reference 33333), live change to {HIGH_KBPS}: {}",
                     bytes as f64 * 8.0 / 1000.0 / seconds,
                     bytes as f64 / (frames - 1) as f64,
                     if live.is_ok() { "taken" } else { "refused" },

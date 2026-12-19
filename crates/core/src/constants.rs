@@ -37,12 +37,6 @@ const _: () = assert!(
     (ABR_MAX_BITRATE_KBPS as usize) * 1_000 / 8 <= MAX_MEDIA_FRAME_BYTES,
     "MAX_MEDIA_FRAME_BYTES cannot hold one second at ABR_MAX_BITRATE_KBPS"
 );
-/// The same bound for the `quality` preset, which may spend more than the
-/// adaptive ladder ever does (§11; ADR 0187).
-const _: () = assert!(
-    (SHARP_MAX_BITRATE_KBPS as usize) * 1_000 / 8 <= MAX_MEDIA_FRAME_BYTES,
-    "MAX_MEDIA_FRAME_BYTES cannot hold one second at SHARP_MAX_BITRATE_KBPS"
-);
 /// Largest picture, in pixels, the host encodes for a guest that has not said
 /// what size it wants (§11, §15; ADR 0018, ADR 0060).
 ///
@@ -688,14 +682,15 @@ pub const SHORT_LINK_RESOLVE_RATE_PER_MIN: u32 = 30;
 ///
 /// 60, not the 30 it was: 30 was a ceiling on every session, fast host or
 /// not, and 60 Hz is what nearly every panel runs at. A host that can report
-/// its refresh rate runs at that instead, up to [`ENCODE_MAX_FPS`].
+/// its refresh rate runs at that instead, whatever it is (ADR 0188).
 pub const ENCODE_DEFAULT_FPS: u8 = 60;
-/// Highest frame rate a session runs at, whatever the host's display does
-/// (§11; ADR 0136).
+/// Highest frame rate a guest may name for a preset on the wire (§11;
+/// ADR 0136, ADR 0188).
 ///
-/// The owner's ceiling. Desktop Duplication and `ScreenCaptureKit` deliver no
-/// more than the display presents anyway, so this only binds a panel faster
-/// than 144 Hz.
+/// No longer a ceiling on any session: a host runs at its display's own rate
+/// (ADR 0188), and `quality` asks for all of it whatever figure it names. The
+/// bound stays on the wire because hosts up to v0.0.189 refuse a preset that
+/// names more, and a guest has to keep being understood by them.
 pub const ENCODE_MAX_FPS: u8 = 144;
 /// Highest frame rate the software AV1 encoder runs at (§11; ADR 0141,
 /// ADR 0162).
@@ -796,17 +791,6 @@ pub const SHARP_REFERENCE_PIXELS: u64 = 1920 * 1080;
 /// Frame rate of the picture [`SHARP_REFERENCE_PIXELS`] describes (§11;
 /// ADR 0187).
 pub const SHARP_REFERENCE_FPS: u8 = 30;
-/// Highest bitrate the `quality` preset is given, however large and fast the
-/// picture (§11; ADR 0187).
-///
-/// 64 Mbit/s is the reference budget of every frame up to a 4K picture at 60
-/// frames a second (exactly 64 Mbit/s) and of every 1080p picture up to
-/// [`ENCODE_MAX_FPS`] (38.4 Mbit/s at 144), and one second of it still fits
-/// [`MAX_MEDIA_FRAME_BYTES`], the bound every encoded frame is checked
-/// against. Above it — 1440p past 135 frames a second, 4K past 60 — frames
-/// get fewer bits than the reference. A link that cannot carry it is what
-/// `LinkPressure` answers, as it does for every preset (ADR 0144).
-pub const SHARP_MAX_BITRATE_KBPS: u32 = 64_000;
 /// Receiver feedback interval sent by the guest (§11).
 pub const ABR_FEEDBACK_INTERVAL_MS: u32 = 500;
 /// How long the host keeps treating a guest's last

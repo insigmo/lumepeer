@@ -959,7 +959,9 @@ mod screen_capture_kit {
             config.setQueueDepth(STREAM_QUEUE_DEPTH);
             config.setShowsCursor(false);
             config.setCapturesAudio(false);
-            config.setMinimumFrameInterval(CMTime::new(1, i32::from(ENCODE_DEFAULT_FPS)));
+            // Zero: every frame the display presents, at whatever rate it
+            // refreshes (ADR 0188). The encode loop paces itself.
+            config.setMinimumFrameInterval(CMTime::new(0, 1));
             config
         }
     }
@@ -1618,7 +1620,9 @@ mod screen_capture_kit {
             MediaError::CaptureUnavailable("the display has no current mode".to_owned())
         })?;
 
-        let frame_time = CFNumber::new_f64(1.0 / f64::from(ENCODE_DEFAULT_FPS));
+        // Zero: no throttling, every update the display presents at whatever
+        // rate it refreshes (ADR 0188). The encode loop paces itself.
+        let frame_time = CFNumber::new_f64(0.0);
         let depth = CFNumber::new_isize(STREAM_QUEUE_DEPTH);
         // SAFETY: reading the framework's `CFString` constants.
         let keys: [&CFString; 3] = unsafe {

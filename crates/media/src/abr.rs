@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 use lumepeer_core::constants::{
     ABR_ADJUST_MAX_RATE_PER_SEC, ABR_FPS_STEP, ABR_GOODPUT_SHORTFALL_PERCENT, ABR_MAX_BITRATE_KBPS,
     ABR_MIN_BITRATE_KBPS, ABR_MIN_FPS, ABR_MIN_SCALE_PERCENT, ABR_SCALE_STEP_PERCENT,
-    ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_DEFAULT_FPS, ENCODE_MAX_FPS, SHARP_MAX_BITRATE_KBPS,
-    SHARP_REFERENCE_FPS, SHARP_REFERENCE_PIXELS,
+    ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_DEFAULT_FPS, SHARP_REFERENCE_FPS, SHARP_REFERENCE_PIXELS,
 };
 
 /// Loss above which the controller halves the bitrate outright.
@@ -120,7 +119,10 @@ pub fn pinned_target(manual_cap: Option<u32>, fps: u8, bitrate_kbps: u32) -> Opt
 /// other frame as one of those got: the figure grows with the pixels and the
 /// frames, so a 1080p picture at 60 gets twice it and one at 120 four times.
 /// Never below `reference_kbps`, so no picture is given less than the preset
-/// gave it before, and never above [`SHARP_MAX_BITRATE_KBPS`].
+/// gave it before, and with no ceiling above (ADR 0188): the picture is
+/// bounded by `MAX_STREAM_PIXELS` and the frames by the display, so every
+/// frame keeps the reference budget however large and fast the stream. What
+/// the link cannot carry, `LinkPressure` takes back (ADR 0144).
 #[must_use]
 pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8) -> u32 {
     let scaled = u64::from(reference_kbps) * u64::from(width) * u64::from(height) * u64::from(fps)
@@ -128,11 +130,11 @@ pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8)
     u32::try_from(scaled)
         .unwrap_or(u32::MAX)
         .max(reference_kbps)
-        .min(SHARP_MAX_BITRATE_KBPS)
 }
 
 /// The frame rate a session runs at when nothing holds it back: the host
-/// display's own refresh rate, up to [`ENCODE_MAX_FPS`] (§11; ADR 0136).
+/// display's own refresh rate, whatever it is (§11; ADR 0136, ADR 0188).
+/// Only the width of the figure bounds it: a panel past 255 Hz runs at 255.
 ///
 /// The encoder is told this figure, and that is why it cannot simply be the
 /// ceiling for everyone: a hardware encoder divides its bitrate by the frame
@@ -147,9 +149,7 @@ pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8)
 pub fn ceiling_fps(refresh_hz: Option<u32>) -> u8 {
     refresh_hz
         .filter(|&hz| hz >= u32::from(ABR_MIN_FPS))
-        .map_or(ENCODE_DEFAULT_FPS, |hz| {
-            u8::try_from(hz.min(u32::from(ENCODE_MAX_FPS))).unwrap_or(ENCODE_MAX_FPS)
-        })
+        .map_or(ENCODE_DEFAULT_FPS, |hz| u8::try_from(hz).unwrap_or(u8::MAX))
 }
 
 /// Which way the last feedback pushed the target.
@@ -197,6 +197,21 @@ impl AbrController {
             last_adjust: None,
             max_fps,
         }
+    }
+
+    /// The display under the session now refreshes at `max_fps` — its
+    /// [`ceiling_fps`] — rather than at the rate the controller was built
+    /// for (ADR 0188). Recovery stops there from now on, and a target above
+    /// it comes down to it at once; a target below it climbs back as any
+    /// recovery does. The moved target, or `None` when it stays.
+    pub fn set_max_fps(&mut self, max_fps: u8) -> Option<QualityTarget> {
+        let was = self.max_fps;
+        let before = self.target.fps;
+        self.max_fps = max_fps;
+        if before > max_fps || before == was {
+            self.target.fps = max_fps;
+        }
+        (self.target.fps != before).then_some(self.target)
     }
 
     /// Current bitrate target.
@@ -915,8 +930,8 @@ mod tests {
     /// (ADR 0187).
     #[test]
     fn a_named_preset_pins_the_bitrate_and_frame_rate_too() {
-        for fps in [30, ENCODE_DEFAULT_FPS, ENCODE_MAX_FPS] {
-            for kbps in [ENCODE_DEFAULT_BITRATE_KBPS, SHARP_MAX_BITRATE_KBPS] {
+        for fps in [30, ENCODE_DEFAULT_FPS, 144, u8::MAX] {
+            for kbps in [ENCODE_DEFAULT_BITRATE_KBPS, 64_000, 480_000] {
                 let pinned = pinned_target(Some(50), fps, kbps).expect("a named preset pins");
                 assert_eq!(pinned.bitrate_kbps, kbps);
                 assert_eq!(pinned.fps, fps);
@@ -936,9 +951,12 @@ mod tests {
             (1920, 1080, 144, 38_400),
             (2560, 1440, 60, 28_444),
             (3840, 2160, 30, 32_000),
-            (3840, 2160, 60, SHARP_MAX_BITRATE_KBPS),
-            (3840, 2160, 144, SHARP_MAX_BITRATE_KBPS),
-            (5120, 2880, ENCODE_MAX_FPS, SHARP_MAX_BITRATE_KBPS),
+            (1920, 1080, 240, 64_000),
+            (3840, 2160, 60, 64_000),
+            // No ceiling any more (ADR 0188): the 4K and 5K frames keep the
+            // reference budget at every rate.
+            (3840, 2160, 144, 153_600),
+            (5120, 2880, u8::MAX, 483_555),
         ] {
             assert_eq!(
                 sharp_bitrate_kbps(reference, width, height, fps),
@@ -973,18 +991,19 @@ mod tests {
         );
     }
 
-    /// ADR 0136: the display's refresh rate is the ceiling, the owner's cap
-    /// is the ceiling above that, and a display that cannot say gets the
-    /// default rather than a guess.
+    /// ADR 0188: the display's refresh rate is the ceiling and nothing sits
+    /// above it but the width of the figure; a display that cannot say gets
+    /// the default rather than a guess.
     #[test]
-    fn the_ceiling_is_the_display_refresh_up_to_the_owners_cap() {
+    fn the_ceiling_is_the_display_refresh_and_nothing_else() {
         for (refresh_hz, expected) in [
             (Some(30), 30),
             (Some(60), 60),
             (Some(75), 75),
-            (Some(144), ENCODE_MAX_FPS),
-            (Some(165), ENCODE_MAX_FPS),
-            (Some(360), ENCODE_MAX_FPS),
+            (Some(144), 144),
+            (Some(165), 165),
+            (Some(240), 240),
+            (Some(360), u8::MAX),
             (None, ENCODE_DEFAULT_FPS),
             // Windows' "hardware default" answers; no panel refreshes this slowly.
             (Some(0), ENCODE_DEFAULT_FPS),
@@ -998,8 +1017,8 @@ mod tests {
     /// back to 144 — not to the default the ladder used to stop at.
     #[test]
     fn a_session_starts_at_and_recovers_to_its_own_ceiling() {
-        let mut abr = AbrController::with_max_fps(ENCODE_MAX_FPS);
-        assert_eq!(abr.target().fps, ENCODE_MAX_FPS);
+        let mut abr = AbrController::with_max_fps(144);
+        assert_eq!(abr.target().fps, 144);
         for _ in 0..256 {
             allow_another_decision(&mut abr);
             abr.on_feedback(feedback(1.0));
@@ -1009,7 +1028,36 @@ mod tests {
             allow_another_decision(&mut abr);
             abr.on_feedback(feedback(0.0));
         }
-        assert_eq!(abr.target().fps, ENCODE_MAX_FPS);
+        assert_eq!(abr.target().fps, 144);
+    }
+
+    /// ADR 0188: the display changing its rate under a running session moves
+    /// the ceiling. A target at the old ceiling follows it up or down, one
+    /// above the new ceiling comes down to it, and one the link already holds
+    /// below both stays where it is and recovers to the new ceiling.
+    #[test]
+    fn a_new_display_rate_moves_the_ceiling_under_a_running_session() {
+        let mut abr = AbrController::with_max_fps(60);
+        assert_eq!(abr.set_max_fps(120).map(|t| t.fps), Some(120));
+        assert_eq!(abr.set_max_fps(120), None);
+        assert_eq!(abr.set_max_fps(59).map(|t| t.fps), Some(59));
+
+        let mut abr = AbrController::with_max_fps(120);
+        for _ in 0..256 {
+            if abr.target().fps < 60 {
+                break;
+            }
+            allow_another_decision(&mut abr);
+            abr.on_feedback(feedback(1.0));
+        }
+        let held = abr.target().fps;
+        assert!(held < 60, "the link held the rate at {held}");
+        assert_eq!(abr.set_max_fps(60), None);
+        for _ in 0..256 {
+            allow_another_decision(&mut abr);
+            abr.on_feedback(feedback(0.0));
+        }
+        assert_eq!(abr.target().fps, 60);
     }
 
     #[test]

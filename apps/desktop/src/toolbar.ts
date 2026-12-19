@@ -265,7 +265,7 @@ const MIN_SCALE_PERCENT = 50;
 const PERFORMANCE_TARGET_HEIGHT = 720;
 
 /**
- * The frame rate each preset asks the host for (ADR 0136, ADR 0187).
+ * The frame rate each preset asks the host for (ADR 0136, ADR 0187, ADR 0188).
  *
  * The other half of the same tradeoff. `balance` and `performance` hold the
  * bitrate still, so every extra frame is fewer bits for each one: `balance`
@@ -274,7 +274,10 @@ const PERFORMANCE_TARGET_HEIGHT = 720;
  * importable across the IPC boundary. `quality` asks for the most there is
  * too, and keeps every frame sharp by spending more bits rather than sending
  * fewer frames (ADR 0187). The host holds each under its own display's
- * refresh rate, so 144 from a 60 Hz host is 60.
+ * refresh rate, so 144 from a 60 Hz host is 60; and since ADR 0188 a host
+ * gives `quality` every frame its display presents, 240 on a 240 Hz panel,
+ * whatever figure it names. 144 stays on the wire because hosts up to
+ * v0.0.189 refuse a preset that names more.
  */
 const PRESET_FPS: Record<QualityPreset, number> = {
   performance: 144,

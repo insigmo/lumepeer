@@ -1456,35 +1456,33 @@ pub(crate) fn spawn_encode_loop_with(
         // and a writer outliving the encoder would keep the session's stream
         // open with nothing behind it.
         let _writer_task = AbortOnDrop(spawn_media_writer(writer, frames_rx, tag.clone()));
-        // As fast as the host's display refreshes, up to ENCODE_MAX_FPS, and
-        // the encoder is told the same figure — it budgets each frame by it
-        // (ADR 0136). Asked once: a display-mode or monitor change mid-session
-        // keeps the rate the session started with until the next redial. On
-        // a blocking thread because on X11 the question is a new connection
-        // to the server.
-        let shared = Arc::clone(&capture);
-        let display_mode =
-            tokio::task::spawn_blocking(move || lock_capture(&shared).current_display_mode())
-                .await
-                .ok()
-                .flatten();
-        let max_fps = ceiling_fps(display_mode.map(|mode| mode.refresh_hz));
+        // As fast as the host's display refreshes, and the encoder is told
+        // the same figure — it budgets each frame by it (ADR 0136, ADR 0188).
+        // Asked again every `DISPLAY_RATE_RECHECK` while the loop runs, so a
+        // mode changed mid-session is followed within seconds rather than at
+        // the next redial.
+        let mut display_hz = display_refresh_hz(&capture).await;
+        let max_fps = ceiling_fps(display_hz);
         // Built for the rate of a preset the guest has already named. Built
         // for the display's rate instead, it was rebuilt for the preset's a
         // frame later: two keyframes where one does, and on a slow link's
         // first seconds the second alone held the first picture back for
         // seconds (ADR 0144).
         let built_fps = if control.manual_cap().is_some() {
-            control.fps_cap().map_or(max_fps, |fps| fps.min(max_fps))
+            named_fps(&control, max_fps)
         } else {
             max_fps
         };
-        let mut encoder = match build_encoder(EncoderConfig {
-            codec,
-            fps: built_fps,
-            ..EncoderConfig::default()
-        }) {
-            Ok(encoder) => encoder,
+        let asked_fps = built_fps;
+        let (mut encoder, built_fps) = match build_at_most(
+            &build_encoder,
+            EncoderConfig {
+                codec,
+                fps: built_fps,
+                ..EncoderConfig::default()
+            },
+        ) {
+            Ok(built) => built,
             Err(error) => {
                 // §18: no silent degradation. The log alone was not enough —
                 // it left the guest waiting out the whole reconnect window for
@@ -1501,11 +1499,14 @@ pub(crate) fn spawn_encode_loop_with(
         // (ADR 0141); the encoder has already held its own budget there.
         // Everything paced off `max_fps` below — the ladder, a preset's rate
         // — inherits the same ceiling.
-        let max_fps = if encoder.kind() == EncoderKind::SoftwareAv1 {
-            max_fps.min(SOFTWARE_AV1_MAX_FPS)
-        } else {
-            max_fps
-        };
+        let mut max_fps = encoder_ceiling(encoder.kind(), max_fps);
+        // The fastest rate this host's encoder has been seen to refuse, less
+        // one step: the display ceiling never goes above it (ADR 0188).
+        let mut encoder_max = u8::MAX;
+        if built_fps < asked_fps {
+            encoder_max = built_fps;
+            max_fps = built_fps;
+        }
         // A loop that replaces another starts on a capture that is already
         // running and only reports changes, so on a still screen its guest
         // would wait for something to move before seeing anything. Take the
@@ -1529,6 +1530,10 @@ pub(crate) fn spawn_encode_loop_with(
         let mut target = abr.target();
         control.publish(target);
         let mut interval = frame_interval(target.fps);
+        // When the display's rate was last asked, and where the adaptive
+        // target went when the answer moved its ceiling (ADR 0188).
+        let mut display_checked = Instant::now();
+        let mut ceiling_moved: Option<QualityTarget> = None;
         // When the guest last told this side what it actually received. A
         // guest that reports is the authority on its own link; without one —
         // an older peer, or one that has gone quiet — the only congestion
@@ -1583,12 +1588,16 @@ pub(crate) fn spawn_encode_loop_with(
         // The cursor at the scale the guest draws it: the picture's, which the
         // reductions below can make smaller than the screen (ADR 0138).
         let mut cursor = PictureCursor::default();
-        // When the last picture was captured. The next one is not taken
-        // before a frame interval after it, and that is the whole of the
-        // pacing: a screen that has been still is captured the moment it
-        // changes, not at the next tick of a clock that started when it was
-        // last looked at (ADR 0139).
-        let mut last_capture: Option<Instant> = None;
+        // When the next picture is due, and that is the whole of the pacing
+        // (ADR 0188). Each is due a frame interval after the previous one was
+        // *due*, not after it was taken: paced from the capture, the time a
+        // capture waits for the display's next present pushed every later one
+        // back, and a loop asking for every frame of a 120 Hz display drifted
+        // off its presents and skipped some. A loop that has fallen a whole
+        // interval behind starts the schedule afresh, so a screen that has
+        // been still is still captured the moment it changes (ADR 0139).
+        // `None` while the display paces the loop itself.
+        let mut next_due: Option<Instant> = None;
         let acks = control.acks();
         // Whether this host's encoder makes the frame rate, and how much of
         // the captured picture it is handed while it does not (ADR 0144).
@@ -1598,10 +1607,34 @@ pub(crate) fn spawn_encode_loop_with(
         let mut link = LinkPressure::default();
 
         loop {
-            if let Some(at) = last_capture {
-                sleep_for_the_rest_of(interval, at).await;
+            if let Some(due) = next_due {
+                sleep_until(due).await;
             }
             let tick_started = Instant::now();
+            // The display may have changed its rate under the session: the
+            // ceiling follows it, and so does whatever is paced off it — a
+            // preset's rate through `named_fps` below, the adaptive target
+            // through `ceiling_moved` (ADR 0188). A display that cannot say
+            // this time keeps the rate it had.
+            if tick_started.saturating_duration_since(display_checked) >= DISPLAY_RATE_RECHECK {
+                display_checked = tick_started;
+                let hz = display_refresh_hz(&capture).await;
+                if hz.is_some() && hz != display_hz {
+                    let ceiling = encoder_ceiling(encoder.kind(), ceiling_fps(hz)).min(encoder_max);
+                    tracing::info!(
+                        peer = %tag,
+                        from_hz = ?display_hz,
+                        to_hz = ?hz,
+                        max_fps = ceiling,
+                        "the host display changed its refresh rate"
+                    );
+                    display_hz = hz;
+                    if ceiling != max_fps {
+                        max_fps = ceiling;
+                        ceiling_moved = abr.set_max_fps(ceiling);
+                    }
+                }
+            }
             if let Some(report) = encode_stats.due(tick_started) {
                 log_encode_report(
                     &tag,
@@ -1876,7 +1909,12 @@ pub(crate) fn spawn_encode_loop_with(
                     return;
                 }
             };
-            last_capture = Some(Instant::now());
+            // A loop that asks for every frame the display presents is paced
+            // by the display: the capture waits for the next present, and a
+            // clock of its own on top could only miss some (ADR 0188).
+            let unpaced =
+                waits_for_change && display_hz.is_some_and(|hz| u32::from(target.fps) >= hz);
+            next_due = next_capture_due(next_due, Instant::now(), interval, unpaced);
 
             // Two reductions, in this order and for different reasons. The
             // target is whatever the guest's preset pinned, or whatever the
@@ -2128,7 +2166,7 @@ pub(crate) fn spawn_encode_loop_with(
             // The preset names its frame rate too (ADR 0136): the most this
             // host delivers for `performance`, fewer and sharper frames for
             // the presets that ask for them — never more than the host has.
-            let preset_fps = control.fps_cap().map_or(max_fps, |fps| fps.min(max_fps));
+            let preset_fps = named_fps(&control, max_fps);
             // `quality` spends more bits instead of fewer frames: as many on
             // each frame as a 1080p one at 30 got, for the picture actually
             // encoded (ADR 0187). The other presets hold the default.
@@ -2138,9 +2176,12 @@ pub(crate) fn spawn_encode_loop_with(
                     sharp_bitrate_kbps(reference, timing.size.0, timing.size.1, preset_fps)
                 });
             let preset = pinned_target(control.manual_cap(), preset_fps, preset_kbps);
+            let moved = ceiling_moved.take();
             let settled = match preset {
                 Some(pinned) => (pinned != target).then_some(pinned),
-                None => measured.and_then(|feedback| abr.on_feedback(feedback)),
+                None => measured
+                    .and_then(|feedback| abr.on_feedback(feedback))
+                    .or(moved),
             };
             if let Some(next) = settled {
                 // Under whatever the link holds the bitrate to (ADR 0144).
@@ -2172,15 +2213,27 @@ pub(crate) fn spawn_encode_loop_with(
                 // spend half its bitrate (ADR 0136). Only a preset rebuilds
                 // it — one intra frame, which a preset change asks for anyway
                 // — where the ladder's 5 fps steps would pay one a second.
-                if preset.is_some() && next.fps != encoder_fps {
-                    match build_encoder(EncoderConfig {
-                        codec,
-                        fps: next.fps,
-                        bitrate_kbps: next_kbps,
-                    }) {
-                        Ok(rebuilt) => {
+                // The display changing its rate rebuilds it too (ADR 0188).
+                if (preset.is_some() || moved.is_some()) && next.fps != encoder_fps {
+                    match build_at_most(
+                        &build_encoder,
+                        EncoderConfig {
+                            codec,
+                            fps: next.fps,
+                            bitrate_kbps: next_kbps,
+                        },
+                    ) {
+                        Ok((rebuilt, fps)) => {
                             encoder = rebuilt;
-                            encoder_fps = next.fps;
+                            encoder_fps = fps;
+                            // Refused at the rate asked for and taken at a
+                            // slower one: that is this encoder's ceiling from
+                            // now on, for the preset and the ladder alike.
+                            if fps < next.fps {
+                                encoder_max = fps;
+                                max_fps = max_fps.min(fps);
+                                ceiling_moved = abr.set_max_fps(max_fps);
+                            }
                         }
                         Err(error) => tracing::warn!(
                             peer = %tag,
@@ -2202,6 +2255,102 @@ pub(crate) fn spawn_encode_loop_with(
             }
         }
     })
+}
+
+/// How often a running encode loop asks the display for its refresh rate
+/// again (ADR 0188): a mode changed mid-session is followed this soon.
+const DISPLAY_RATE_RECHECK: Duration = Duration::from_secs(2);
+
+/// The host display's refresh rate, or `None` when it cannot say. On a
+/// blocking thread because on X11 the question is a new connection to the
+/// server.
+async fn display_refresh_hz(capture: &SharedCapture) -> Option<u32> {
+    let shared = Arc::clone(capture);
+    tokio::task::spawn_blocking(move || lock_capture(&shared).current_display_mode())
+        .await
+        .ok()
+        .flatten()
+        .map(|mode| mode.refresh_hz)
+}
+
+/// The most frames a second an encoder of `kind` is paced at under a display
+/// ceiling of `max_fps`: software AV1 runs at 30 at most, whatever the display
+/// could do (ADR 0141), and everything paced off the ceiling — the ladder, a
+/// preset's rate — inherits that.
+fn encoder_ceiling(kind: EncoderKind, max_fps: u8) -> u8 {
+    if kind == EncoderKind::SoftwareAv1 {
+        max_fps.min(SOFTWARE_AV1_MAX_FPS)
+    } else {
+        max_fps
+    }
+}
+
+/// The rates an encoder is tried at, fastest first, when it refuses the one
+/// asked for (ADR 0188). With no ceiling above the display, a fast panel asks
+/// for rates an encoder may not take: the Media Foundation H.264 encoders on
+/// the reference machine refuse 1080p at 240 and take it at 144.
+const ENCODER_FALLBACK_FPS: [u8; 3] = [144, 120, 60];
+
+/// Builds an encoder for `config`, or, when it is refused, for the fastest of
+/// [`ENCODER_FALLBACK_FPS`] below the rate asked for that is taken (ADR 0188).
+/// The encoder and the rate it was built for; the first refusal when none is.
+fn build_at_most(
+    build: &impl Fn(EncoderConfig) -> lumepeer_media::Result<Box<dyn VideoEncoder>>,
+    config: EncoderConfig,
+) -> lumepeer_media::Result<(Box<dyn VideoEncoder>, u8)> {
+    match build(config) {
+        Ok(encoder) => Ok((encoder, config.fps)),
+        Err(refused) => ENCODER_FALLBACK_FPS
+            .into_iter()
+            .filter(|&fps| fps < config.fps)
+            .find_map(|fps| {
+                build(EncoderConfig { fps, ..config })
+                    .ok()
+                    .map(|e| (e, fps))
+            })
+            .ok_or(refused),
+    }
+}
+
+/// The frame rate a named preset runs at under a `max_fps` ceiling: the one
+/// it names, never above the ceiling (ADR 0136), and the whole ceiling for
+/// `quality`, which asks for every frame the display presents whatever figure
+/// it names on the wire (ADR 0188).
+fn named_fps(control: &EncodeControl, max_fps: u8) -> u8 {
+    if control.sharp_kbps().is_some() {
+        return max_fps;
+    }
+    control.fps_cap().map_or(max_fps, |fps| fps.min(max_fps))
+}
+
+/// When the picture after one captured at `captured_at` is due (ADR 0188).
+///
+/// `None` when the display paces the loop (`unpaced`). Otherwise a frame
+/// `interval` after the `previous` due time, so the wait a capture spends on
+/// the display's next present does not push every later picture back; and an
+/// interval after `captured_at` once the loop has fallen a whole interval
+/// behind its schedule, or has none yet.
+fn next_capture_due(
+    previous: Option<Instant>,
+    captured_at: Instant,
+    interval: Duration,
+    unpaced: bool,
+) -> Option<Instant> {
+    if unpaced {
+        return None;
+    }
+    let on_schedule = previous
+        .map(|due| due + interval)
+        .filter(|&next| next > captured_at);
+    Some(on_schedule.unwrap_or(captured_at + interval))
+}
+
+/// Sleeps until `due`, on a blocking thread for the reason
+/// [`sleep_for_the_rest_of`] gives.
+async fn sleep_until(due: Instant) {
+    if let Some(remaining) = due.checked_duration_since(Instant::now()) {
+        let _ = tokio::task::spawn_blocking(move || std::thread::sleep(remaining)).await;
+    }
 }
 
 /// The box a `quality` picture is fitted into (ADR 0187): the guest's own,
@@ -4110,6 +4259,51 @@ mod tests {
         assert_eq!(sharp_box((1920, 1080), (7680, 4320)), (1920, 1080));
     }
 
+    /// ADR 0188: pictures are due on a schedule of their own, so a capture
+    /// that waited for the display does not push the next one back; a loop a
+    /// whole interval behind starts afresh; one the display paces has none.
+    #[test]
+    fn pictures_are_due_on_a_schedule_not_after_each_capture() {
+        let interval = Duration::from_millis(10);
+        let start = Instant::now();
+        assert_eq!(
+            next_capture_due(None, start, interval, false),
+            Some(start + interval)
+        );
+        assert_eq!(
+            next_capture_due(
+                Some(start),
+                start + Duration::from_millis(3),
+                interval,
+                false
+            ),
+            Some(start + interval)
+        );
+        let late = start + Duration::from_millis(25);
+        assert_eq!(
+            next_capture_due(Some(start), late, interval, false),
+            Some(late + interval)
+        );
+        assert_eq!(next_capture_due(Some(start), start, interval, true), None);
+    }
+
+    /// ADR 0188: `quality` takes the whole display ceiling whatever figure
+    /// it named; the other presets keep their own, under the ceiling.
+    #[test]
+    fn sharp_asks_for_every_frame_the_display_has() {
+        let control = EncodeControl::new(iroh::SecretKey::generate().public(), None);
+        control.set_manual_cap(Some(100));
+        control.set_fps_cap(Some(144));
+        assert_eq!(named_fps(&control, 240), 144);
+        assert_eq!(named_fps(&control, 60), 60);
+        control.set_sharp_kbps(Some(8_000));
+        assert_eq!(named_fps(&control, 240), 240);
+        assert_eq!(named_fps(&control, 59), 59);
+        control.set_sharp_kbps(None);
+        control.set_fps_cap(Some(30));
+        assert_eq!(named_fps(&control, 240), 30);
+    }
+
     #[test]
     fn manual_cap_starts_unset_and_is_read_back_after_being_set() {
         let control = EncodeControl::new(iroh::SecretKey::generate().public(), None);
@@ -5067,6 +5261,43 @@ mod tests {
             bytes.len(),
             VIEW_RESPONSE_HEADER_BYTES,
             "no stale pixels ride along"
+        );
+    }
+
+    /// ADR 0188: an encoder refused at the rate a fast display asks for is
+    /// built at the fastest fallback it takes; one taken at once keeps the
+    /// rate; one refused at every rate gives back the first refusal.
+    #[test]
+    fn an_encoder_refused_at_a_fast_rate_is_built_at_the_fastest_it_takes() {
+        let config = EncoderConfig {
+            fps: 240,
+            ..EncoderConfig::default()
+        };
+        let up_to = |most: u8| {
+            move |config: EncoderConfig| -> lumepeer_media::Result<Box<dyn VideoEncoder>> {
+                if config.fps <= most {
+                    Ok(Box::new(RefusingEncoder))
+                } else {
+                    Err(MediaError::Encode(format!("{} fps refused", config.fps)))
+                }
+            }
+        };
+        assert_eq!(
+            build_at_most(&up_to(u8::MAX), config).map(|b| b.1).ok(),
+            Some(240)
+        );
+        assert_eq!(
+            build_at_most(&up_to(144), config).map(|b| b.1).ok(),
+            Some(144)
+        );
+        assert_eq!(
+            build_at_most(&up_to(130), config).map(|b| b.1).ok(),
+            Some(120)
+        );
+        let refused = build_at_most(&up_to(30), config).map(|b| b.1);
+        assert!(
+            matches!(&refused, Err(MediaError::Encode(why)) if why == "240 fps refused"),
+            "{refused:?}"
         );
     }
 
