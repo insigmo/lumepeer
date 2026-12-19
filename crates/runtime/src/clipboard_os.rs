@@ -739,8 +739,12 @@ fn run(
             had_baseline = false;
             continue;
         }
-        let files = clipboard.read_file_paths();
+        // Text first, files second. A copy that sets both and lands between
+        // the two reads is then seen as the old text and the new files, which
+        // reports the files; the other order saw no files and the new text,
+        // and sent this machine's paths as text (§15).
         let text = clipboard.read_text();
+        let files = clipboard.read_file_paths();
         if !had_baseline {
             // First look after a grant turned on. Whatever is on the clipboard
             // predates the decision, so it is the starting point, not news.
@@ -823,6 +827,19 @@ pub mod testing {
         /// Every file list written to it, in order (docs/bugs/
         /// 14-clipboard-files.md #3).
         pub file_writes: Vec<Vec<PathBuf>>,
+        /// A copy that lands right after the next read, as `(files, text)`:
+        /// one that sets both at once and falls between the two reads of a
+        /// single poll.
+        pub land_after_next_read: Option<(Option<Vec<PathBuf>>, Option<String>)>,
+    }
+
+    impl TestClipboardState {
+        fn land_pending_copy(&mut self) {
+            if let Some((files, text)) = self.land_after_next_read.take() {
+                self.files = files;
+                self.text = text;
+            }
+        }
     }
 
     /// A test clipboard's shared state.
@@ -835,7 +852,9 @@ pub mod testing {
         fn read_text(&mut self) -> Option<String> {
             let mut state = self.0.lock().unwrap();
             state.reads += 1;
-            state.text.clone()
+            let text = state.text.clone();
+            state.land_pending_copy();
+            text
         }
 
         fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
@@ -846,7 +865,10 @@ pub mod testing {
         }
 
         fn read_file_paths(&mut self) -> Option<Vec<PathBuf>> {
-            self.0.lock().unwrap().files.clone()
+            let mut state = self.0.lock().unwrap();
+            let files = state.files.clone();
+            state.land_pending_copy();
+            files
         }
 
         fn write_file_paths(&mut self, paths: &[PathBuf]) -> Result<(), ClipboardError> {
@@ -988,6 +1010,33 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(change, ClipboardChange::Files(_)));
+        tokio::time::sleep(Duration::from_millis(CLIPBOARD_POLL_INTERVAL_MS * 3)).await;
+        assert!(
+            rx.try_recv().is_err(),
+            "the paths were sent as text as well as files"
+        );
+        drop(worker);
+    }
+
+    /// The same rule when the copy lands between the two reads of one poll.
+    /// Read files first, such a poll saw no files and the new text, and sent
+    /// the paths as text: the one thing the rule above exists to prevent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_landing_between_the_two_reads_of_a_poll_is_still_files() {
+        let (factory, state) = fake();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let worker = spawn(factory, tx);
+        worker.set_watching(true);
+        tokio::time::sleep(Duration::from_millis(CLIPBOARD_POLL_INTERVAL_MS * 3)).await;
+
+        let path = PathBuf::from("/home/someone/secret/report.pdf");
+        state.lock().unwrap().land_after_next_read =
+            Some((Some(vec![path.clone()]), Some(path.display().to_string())));
+        let change = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(change, ClipboardChange::Files(vec![path]));
         tokio::time::sleep(Duration::from_millis(CLIPBOARD_POLL_INTERVAL_MS * 3)).await;
         assert!(
             rx.try_recv().is_err(),
