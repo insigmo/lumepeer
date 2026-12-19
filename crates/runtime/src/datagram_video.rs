@@ -46,6 +46,9 @@ const PARITY_WINDOW_PACKETS: u64 = 100;
 const LOG_PERIOD: Duration = Duration::from_secs(5);
 /// A gap between two pictures this long is a freeze a person sees.
 const FREEZE_GAP: Duration = Duration::from_millis(100);
+/// How often one frame is cut again after the connection refused its
+/// datagrams as too large, before it is given up like a lost one.
+const MAX_RECUTS: u32 = 3;
 
 /// Aborts the task it holds when dropped, so a helper task ends with the
 /// pass that started it.
@@ -257,43 +260,61 @@ impl DatagramSender {
         let permille = self
             .parity
             .update(Instant::now(), self.connection.path_snapshot());
-        let Some(max) = self.connection.max_datagram_size() else {
+        let Some(mut max) = self.connection.max_datagram_size() else {
             return Err("the peer stopped taking datagrams".to_owned());
         };
-        let datagrams = packetise(
-            self.frames,
-            frame.keyframe,
-            frame.timestamp_us,
-            &frame.data,
-            max,
-            frame_parity_permille(permille, frame.keyframe),
-        );
-        if datagrams.is_none() {
-            // The guest gives it up and asks for a keyframe; nothing else
-            // can be done with a frame that does not fit.
-            tracing::warn!(
-                peer = %self.tag,
-                bytes = frame.data.len(),
+        let mut recuts = 0;
+        'cut: loop {
+            let Some(datagrams) = packetise(
+                self.frames,
+                frame.keyframe,
+                frame.timestamp_us,
+                &frame.data,
                 max,
-                "a frame could not be cut into datagrams"
-            );
-        }
-        for datagram in datagrams.unwrap_or_default() {
-            match self.connection.send_datagram_wait(datagram).await {
-                Ok(()) => self.window_datagrams += 1,
-                // The path's MTU fell under this frame (a move to the relay):
-                // the rest of it is given up like a lost one, and the next
-                // frame is cut for the new size.
-                Err(iroh::endpoint::SendDatagramError::TooLarge) => {
-                    tracing::info!(
-                        peer = %self.tag,
-                        max_datagram = ?self.connection.max_datagram_size(),
-                        "the path's datagrams shrank under a frame"
-                    );
-                    break;
+                frame_parity_permille(permille, frame.keyframe),
+            ) else {
+                // The guest gives it up and asks for a keyframe; nothing else
+                // can be done with a frame that does not fit.
+                tracing::warn!(
+                    peer = %self.tag,
+                    bytes = frame.data.len(),
+                    max,
+                    "a frame could not be cut into datagrams"
+                );
+                break;
+            };
+            for datagram in datagrams {
+                match self.connection.send_datagram_wait(datagram).await {
+                    Ok(()) => self.window_datagrams += 1,
+                    // The connection's datagrams shrank under this frame: a
+                    // path opened under it — `noq` sizes datagrams for the
+                    // smallest MTU of all paths, and a new path starts at the
+                    // protocol's minimum — or the path moved to the relay.
+                    // The whole frame is cut again for the size it takes now,
+                    // and the guest puts the smaller cut together in place of
+                    // the first.
+                    Err(iroh::endpoint::SendDatagramError::TooLarge) => {
+                        let now = self.connection.max_datagram_size();
+                        tracing::info!(
+                            peer = %self.tag,
+                            max_datagram = ?now,
+                            "the path's datagrams shrank under a frame"
+                        );
+                        recuts += 1;
+                        match now {
+                            Some(now) if recuts <= MAX_RECUTS => {
+                                max = now;
+                                continue 'cut;
+                            }
+                            // Given up like a lost frame; the next one is cut
+                            // for the new size.
+                            _ => break 'cut,
+                        }
+                    }
+                    Err(error) => return Err(error.to_string()),
                 }
-                Err(error) => return Err(error.to_string()),
             }
+            break;
         }
         if frame.keyframe {
             self.video

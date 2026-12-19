@@ -10,10 +10,11 @@
 //! started arriving and [`REORDER_BUDGET`] more brought nothing.
 //!
 //! Every datagram is untrusted input. The header is checked against itself
-//! and against the frame's first datagram before anything is stored, and what
-//! a guest holds is bounded by [`MAX_FRAMES_AHEAD`] frames and
-//! [`MAX_REASSEMBLY_BYTES`], so a host that sends garbage costs its own
-//! guest a picture and nothing else.
+//! and against the frame's first datagram before anything is stored (only a
+//! smaller cut of the same frame, sent again after the datagrams shrank, may
+//! replace it), and what a guest holds is bounded by [`MAX_FRAMES_AHEAD`]
+//! frames and [`MAX_REASSEMBLY_BYTES`], so a host that sends garbage costs
+//! its own guest a picture and nothing else.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -330,6 +331,23 @@ struct Assembly {
 }
 
 impl Assembly {
+    /// An empty frame for the cut `header` belongs to, first seen at
+    /// `first_seen`.
+    fn new(header: &Header, shard_bytes: usize, first_seen: Instant) -> Self {
+        Self {
+            keyframe: header.keyframe,
+            timestamp_us: header.timestamp_us,
+            length: header.length,
+            shard_bytes,
+            blocks: header.blocks,
+            first_seen,
+            last_seen: first_seen,
+            pending: BTreeMap::new(),
+            decoded: vec![None; header.blocks],
+            done: 0,
+        }
+    }
+
     fn complete(&self) -> bool {
         self.done == self.blocks
     }
@@ -422,24 +440,25 @@ impl Reassembler {
             return;
         }
 
-        let assembly = self.frames.entry(header.frame).or_insert_with(|| Assembly {
-            keyframe: header.keyframe,
-            timestamp_us: header.timestamp_us,
-            length: header.length,
-            shard_bytes: shard.len(),
-            blocks: header.blocks,
-            first_seen: now,
-            last_seen: now,
-            pending: BTreeMap::new(),
-            decoded: vec![None; header.blocks],
-            done: 0,
-        });
+        let assembly = self
+            .frames
+            .entry(header.frame)
+            .or_insert_with(|| Assembly::new(&header, shard.len(), now));
         if assembly.keyframe != header.keyframe
             || assembly.timestamp_us != header.timestamp_us
             || assembly.length != header.length
-            || assembly.shard_bytes != shard.len()
-            || assembly.blocks != header.blocks
         {
+            self.stats.rejected += 1;
+            return;
+        }
+        if shard.len() < assembly.shard_bytes && !assembly.complete() {
+            // The host cut this frame again, smaller: the connection's
+            // datagrams shrank under it. The new cut replaces what the first
+            // one brought, and the first one's stragglers are refused below.
+            self.bytes = self.bytes.saturating_sub(assembly.held());
+            *assembly = Assembly::new(&header, shard.len(), assembly.first_seen);
+        }
+        if assembly.shard_bytes != shard.len() || assembly.blocks != header.blocks {
             self.stats.rejected += 1;
             return;
         }
@@ -783,6 +802,38 @@ mod tests {
         assert!(reassembler.poll(due).is_empty());
     }
 
+    /// The host cuts a frame again when the connection's datagrams shrink
+    /// under it: the smaller cut replaces what the first one brought, and the
+    /// first one's stragglers do not undo it.
+    #[test]
+    fn a_frame_cut_again_smaller_replaces_the_first_cut() {
+        let start = Instant::now();
+        let mut reassembler = Reassembler::new(1);
+        let data = frame_bytes(20_000, 4);
+        let first = packetise(1, true, 1000, &data, 1414, 100).unwrap_or_default();
+        let second = packetise(1, true, 1000, &data, 1162, 100).unwrap_or_default();
+        for datagram in &first[..5] {
+            reassembler.push(datagram, start);
+        }
+        for datagram in &second {
+            reassembler.push(datagram, start);
+        }
+        let rejected = reassembler.stats().rejected;
+        reassembler.push(&first[5], start);
+        assert_eq!(reassembler.stats().rejected, rejected + 1);
+        let out = reassembler.poll(start);
+        assert_eq!(frames(&out), vec![(1, 20_000)]);
+        assert_eq!(
+            out[0],
+            Delivery::Frame {
+                id: 1,
+                keyframe: true,
+                timestamp_us: 1000,
+                data,
+            }
+        );
+        assert_eq!(reassembler.stats().lost, 0);
+    }
     #[test]
     fn a_frame_with_nothing_after_it_is_given_up_after_the_stall_budget() {
         let start = Instant::now();

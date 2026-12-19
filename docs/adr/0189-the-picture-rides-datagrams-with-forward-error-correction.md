@@ -190,3 +190,24 @@ Not settled by this run, and the next steps if the owner keeps the path:
 a burst-sized parity floor (a minimum number of parity shards per block
 rather than only a share), recovery without a keyframe (intra refresh or
 reference invalidation), and an A/B run on a link without beta's outages.
+
+## A frame cut again when the datagrams shrink under it (2026-12-19)
+
+The first CI run of this ADR on Linux failed
+`a_guest_that_offers_gets_the_picture_as_datagrams` with one frame lost on
+loopback. Reproduced locally under parallel load (about one run in 400): `noq`
+measures a datagram against the smallest MTU of all the connection's paths, and
+a path that iroh opens under a live connection — one per extra local address,
+so a runner with several interfaces opens them in the first frames — starts
+at QUIC's 1200-byte minimum. A frame already cut for 1414-byte datagrams was
+refused part way (`TooLarge`, the limit at 1162), the host gave the rest of it
+up, and the guest declared it lost. A real session sees the same each time
+holepunching opens a path.
+
+The host now cuts the whole frame again for the size the connection takes, up
+to three times, and the guest puts a smaller cut of a frame it has not
+completed together in place of the first, refusing the first cut's stragglers.
+Only a smaller cut may replace one, so a host cannot make its guest start a
+frame over for ever. Under the same load: 0 failures in 1280 runs, two of them
+re-cuts. A guest from before this change refuses the second cut and loses the
+frame, as before.
