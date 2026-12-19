@@ -467,9 +467,14 @@ describe('the floating session toolbar', () => {
     // ADR 0136: at the bitrate a preset holds, frames and sharpness are one
     // budget, and each preset spends it its own way.
     it('trades frames for sharpness in preset order', () => {
-      expect(fpsFor('quality')).toBe(30);
       expect(fpsFor('balance')).toBe(60);
       expect(fpsFor('performance')).toBe(144);
+    });
+
+    // ADR 0187: `quality` has no ceiling of its own. It asks for as many
+    // frames as the host's display makes and pays for them with bits.
+    it('asks for every frame the host has under quality', () => {
+      expect(fpsFor('quality')).toBe(144);
     });
   });
 
@@ -618,7 +623,7 @@ describe('the floating session toolbar', () => {
         select.dispatchEvent(new Event('change'));
       }
       // 900 of a 1080-tall screen: halfway between 720p and the screen.
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false));
     } finally {
       stop();
     }
@@ -850,7 +855,7 @@ describe('the floating session toolbar', () => {
     );
     try {
       await vi.waitFor(() =>
-        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 30),
+        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true),
       );
     } finally {
       stop();
@@ -869,7 +874,7 @@ describe('the floating session toolbar', () => {
     );
     try {
       await vi.waitFor(() =>
-        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 30),
+        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true),
       );
     } finally {
       stop();
@@ -897,7 +902,7 @@ describe('the floating session toolbar', () => {
         select.value = 'balance';
         select.dispatchEvent(new Event('change'));
       }
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false));
       commands.viewSetScale.mockClear();
 
       container.querySelector<HTMLButtonElement>('[data-testid="toolbar-monitors"]')?.click();
@@ -912,7 +917,7 @@ describe('the floating session toolbar', () => {
       // A 1280x720 screen has nothing for `balance` to cap: the same preset
       // now means no cap at all, rather than a ceiling the old screen's size
       // happened to imply.
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 60));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 60, false));
     } finally {
       stop();
     }

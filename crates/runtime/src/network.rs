@@ -26,23 +26,23 @@ use lumepeer_core::consent::{
     Admission, ConsentRateLimiter, Grants, IndependentGrant, Role, SessionKind,
 };
 use lumepeer_core::constants::{
-    ABR_MIN_FPS, ABR_MIN_SCALE_PERCENT, CONNECT_ATTEMPT_TIMEOUT_SECS,
+    ABR_MIN_BITRATE_KBPS, ABR_MIN_FPS, ABR_MIN_SCALE_PERCENT, CONNECT_ATTEMPT_TIMEOUT_SECS,
     CONNECT_RETRY_BACKOFF_CEILING_SECS, CONNECT_RETRY_BACKOFF_SECS, CONTROL_HANDSHAKE_TIMEOUT_SECS,
     DIAL_ATTEMPTS, DIAL_RETRY_BACKOFF_JITTER_MS, DIAL_RETRY_BACKOFF_MS,
-    DISPLAY_MODE_CONFIRM_TIMEOUT_SECS, ENCODE_MAX_FPS, FILE_OFFER_LEGACY_MAX_BYTES,
-    FILE_OFFER_MAX_BYTES, FILE_RESUME_ATTEMPTS, FILE_TRANSFER_START_TIMEOUT_SECS,
-    HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS, HOST_RESTART_REDIAL_SECS,
-    INCOMING_ACCEPT_TIMEOUT_SECS, KEYFRAME_MIN_INTERVAL_MS, MAX_CONCURRENT_FILE_TRANSFERS,
-    MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES, MAX_FILE_OPS_IN_FLIGHT,
-    MAX_INFLIGHT_HANDSHAKES, MAX_PENDING_FILE_OFFERS, MAX_STREAM_PIXELS, MAX_TERMINALS_PER_SESSION,
-    MAX_TUNNEL_STREAMS_PER_SESSION, PING_INTERVAL_SECS, PRESENCE_ATTEMPT_TIMEOUT_SECS,
-    PRESENCE_PROBES_AT_ONCE, REBOOT_WAIT_CEILING_SECS, REBOOT_WAIT_RETRY_SECS, REBOOT_WARNING_SECS,
-    RECONNECT_WINDOW_SECS, RESTART_CLOSE_FLUSH_MS, RESUME_ATTEMPT_TIMEOUT_SECS, RESUME_ATTEMPTS,
-    RESUME_RETRY_SECS, RTT_EWMA_ALPHA, RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS,
-    SAVED_HOST_FIRST_REFRESH_SECS, SAVED_HOST_LOOKUP_TIMEOUT_SECS, SAVED_HOST_REFRESH_SECS,
-    SAVED_HOSTS_PER_REFRESH, STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX,
-    TERMINAL_OUTPUT_MAX_BYTES, TERMINAL_SCROLLBACK_BYTES, TRANSPORT_PROBE_ATTEMPTS,
-    TUNNEL_IDLE_TIMEOUT_SECS,
+    DISPLAY_MODE_CONFIRM_TIMEOUT_SECS, ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_MAX_FPS,
+    FILE_OFFER_LEGACY_MAX_BYTES, FILE_OFFER_MAX_BYTES, FILE_RESUME_ATTEMPTS,
+    FILE_TRANSFER_START_TIMEOUT_SECS, HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS,
+    HOST_RESTART_REDIAL_SECS, INCOMING_ACCEPT_TIMEOUT_SECS, KEYFRAME_MIN_INTERVAL_MS,
+    MAX_CONCURRENT_FILE_TRANSFERS, MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES,
+    MAX_FILE_OPS_IN_FLIGHT, MAX_INFLIGHT_HANDSHAKES, MAX_PENDING_FILE_OFFERS, MAX_STREAM_PIXELS,
+    MAX_TERMINALS_PER_SESSION, MAX_TUNNEL_STREAMS_PER_SESSION, PING_INTERVAL_SECS,
+    PRESENCE_ATTEMPT_TIMEOUT_SECS, PRESENCE_PROBES_AT_ONCE, REBOOT_WAIT_CEILING_SECS,
+    REBOOT_WAIT_RETRY_SECS, REBOOT_WARNING_SECS, RECONNECT_WINDOW_SECS, RESTART_CLOSE_FLUSH_MS,
+    RESUME_ATTEMPT_TIMEOUT_SECS, RESUME_ATTEMPTS, RESUME_RETRY_SECS, RTT_EWMA_ALPHA,
+    RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS, SAVED_HOST_FIRST_REFRESH_SECS,
+    SAVED_HOST_LOOKUP_TIMEOUT_SECS, SAVED_HOST_REFRESH_SECS, SAVED_HOSTS_PER_REFRESH,
+    STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_OUTPUT_MAX_BYTES,
+    TERMINAL_SCROLLBACK_BYTES, TRANSPORT_PROBE_ATTEMPTS, TUNNEL_IDLE_TIMEOUT_SECS,
 };
 use lumepeer_core::protocol::{
     ClipboardFileEntry, CursorShapeData, DirEntry, DirListRefusal, DisplayModeInfo,
@@ -1655,11 +1655,13 @@ enum ActorCommand {
     },
     /// Guest side: ask the watched host to cap the picture at a percentage of
     /// its own captured size (§11; D7, docs/bugs/13-stream-resolution.md), at
-    /// the frame rate the same preset names (ADR 0136).
+    /// the frame rate the same preset names (ADR 0136), and whether it is the
+    /// `quality` preset (ADR 0187).
     StreamScaleRequest {
         label: String,
         scale_percent: u32,
         fps: u8,
+        sharp: bool,
         reply: oneshot::Sender<Result<(), ActorError>>,
     },
     /// Guest side: tell the watched host the picture size this window will
@@ -2800,7 +2802,9 @@ impl ActorHandle {
     /// Guest side: asks the watched host to cap the picture at
     /// `scale_percent` of its own captured size (§11; D7,
     /// docs/bugs/13-stream-resolution.md), and to send `fps` frames a second
-    /// at most (ADR 0136). Nothing comes back on this call other than whether
+    /// at most (ADR 0136). `sharp` is the `quality` preset: a picture the
+    /// host never reduces, at a bitrate that grows with it (ADR 0187).
+    /// Nothing comes back on this call other than whether
     /// the request could be sent — the picture itself simply changes once the
     /// host applies it.
     ///
@@ -2815,6 +2819,7 @@ impl ActorHandle {
         label: String,
         scale_percent: u32,
         fps: u8,
+        sharp: bool,
     ) -> Result<(), ActorError> {
         let (reply, rx) = oneshot::channel();
         self.tx
@@ -2822,6 +2827,7 @@ impl ActorHandle {
                 label,
                 scale_percent,
                 fps,
+                sharp,
                 reply,
             })
             .await
@@ -4934,8 +4940,9 @@ struct ViewState {
 /// Guest side: see [`ViewState::asked`].
 #[derive(Debug, Default, Clone, Copy)]
 struct PictureAsks {
-    /// The preset, as a scale percentage and a frame rate.
-    preset: Option<(u32, u8)>,
+    /// The preset, as a scale percentage, a frame rate and whether it is
+    /// `quality` (ADR 0187).
+    preset: Option<(u32, u8, bool)>,
     /// The box the window draws the picture into.
     size: Option<(u32, u32)>,
     /// The encoder the window picked.
@@ -6267,10 +6274,10 @@ struct PendingReboot {
     generation: u64,
 }
 
-/// Tests only: [`StreamCaps`] as a preset scale, its frame rate and a window
-/// size.
+/// Tests only: [`StreamCaps`] as a preset scale, its frame rate, a window
+/// size and the `quality` preset's reference bitrate.
 #[cfg(test)]
-type StreamCapsView = (Option<u32>, Option<u8>, Option<(u32, u32)>);
+type StreamCapsView = (Option<u32>, Option<u8>, Option<(u32, u32)>, Option<u32>);
 
 /// Host side: what a guest asked of its picture (§11; ADR 0060, ADR 0064,
 /// ADR 0119).
@@ -6280,6 +6287,9 @@ struct StreamCaps {
     scale: Option<u32>,
     /// The preset's frame rate (ADR 0136).
     fps: Option<u8>,
+    /// The `quality` preset's reference bitrate, when that is the preset
+    /// (ADR 0187).
+    sharp_kbps: Option<u32>,
     /// The box the guest's window draws the picture into.
     size: Option<(u32, u32)>,
     /// The encoder the guest picked, if it picked one (ADR 0143).
@@ -7181,7 +7191,11 @@ impl Actor {
     /// because `QualityAdjust` has carried no bound since it was defined. A
     /// figure above what this host's display delivers is not an error — the
     /// encode loop clamps it to its own ceiling.
-    fn on_preset_frame_rate(&mut self, peer: NodeId, fps: u8) {
+    ///
+    /// A `reference_kbps` other than 0 is the `quality` preset (ADR 0187),
+    /// held to a range rather than refused: it is an untrusted peer's number,
+    /// and the encode loop caps what it grows to anyway.
+    fn on_preset_frame_rate(&mut self, peer: NodeId, fps: u8, reference_kbps: u32) {
         let tag = self.label_of(&peer);
         if !(ABR_MIN_FPS..=ENCODE_MAX_FPS).contains(&fps) {
             tracing::warn!(peer = %tag, fps, "preset frame rate outside the range; ignored");
@@ -7194,11 +7208,16 @@ impl Actor {
             tracing::warn!(peer = %tag, "preset frame rate without a live view grant; ignored");
             return;
         }
-        self.stream_caps.entry(peer).or_default().fps = Some(fps);
+        let sharp_kbps = (reference_kbps != 0)
+            .then(|| reference_kbps.clamp(ABR_MIN_BITRATE_KBPS, ENCODE_DEFAULT_BITRATE_KBPS));
+        let caps = self.stream_caps.entry(peer).or_default();
+        caps.fps = Some(fps);
+        caps.sharp_kbps = sharp_kbps;
         // No keyframe: a different frame rate changes when pictures are
         // taken, not what the next one references.
         if let Some(session) = self.media.get(&peer) {
             session.control.set_fps_cap(Some(fps));
+            session.control.set_sharp_kbps(sharp_kbps);
         }
         // A frame rate is one of software AV1's conditions (ADR 0141).
         self.recheck_media_codec(peer);
@@ -10327,6 +10346,7 @@ impl Actor {
             if let Some(fps) = caps.fps {
                 control.set_fps_cap(Some(fps));
             }
+            control.set_sharp_kbps(caps.sharp_kbps);
             if let Some(size) = caps.size {
                 control.set_size_cap(Some(size));
             }
@@ -12285,8 +12305,11 @@ impl Actor {
                 self.on_stream_scale_request(peer, scale_percent);
             }
             // Host side: the frame rate of the same preset (ADR 0136).
-            MessageKind::QualityAdjust { target_fps, .. } => {
-                self.on_preset_frame_rate(peer, target_fps);
+            MessageKind::QualityAdjust {
+                target_fps,
+                target_bitrate_kbps,
+            } => {
+                self.on_preset_frame_rate(peer, target_fps, target_bitrate_kbps);
             }
             // Host side: the guest named the picture size it will draw
             // (§11; ADR 0060).
@@ -13051,7 +13074,7 @@ impl Actor {
                     .resolve(&label)
                     .ok()
                     .and_then(|peer| self.stream_caps.get(&peer))
-                    .map(|caps| (caps.scale, caps.fps, caps.size));
+                    .map(|caps| (caps.scale, caps.fps, caps.size, caps.sharp_kbps));
                 let _ = reply.send(caps);
             }
             #[cfg(test)]
@@ -13208,9 +13231,10 @@ impl Actor {
                 label,
                 scale_percent,
                 fps,
+                sharp,
                 reply,
             } => {
-                let _ = reply.send(self.on_request_stream_scale(&label, scale_percent, fps));
+                let _ = reply.send(self.on_request_stream_scale(&label, scale_percent, fps, sharp));
             }
             ActorCommand::StreamSizeRequest {
                 label,
@@ -13828,6 +13852,7 @@ impl Actor {
         label: &str,
         scale_percent: u32,
         fps: u8,
+        sharp: bool,
     ) -> Result<(), ActorError> {
         let peer = self.resolve(label)?;
         if !(ABR_MIN_SCALE_PERCENT..=STREAM_SCALE_MAX_PERCENT).contains(&scale_percent)
@@ -13838,21 +13863,27 @@ impl Actor {
         if !self.may_request_scale_to(&peer) {
             return Err(ActorError::Unsupported);
         }
-        self.send_preset(peer, scale_percent, fps);
+        self.send_preset(peer, scale_percent, fps, sharp);
         if let Some(view) = self.views.get_mut(&peer) {
-            view.asked.preset = Some((scale_percent, fps));
+            view.asked.preset = Some((scale_percent, fps, sharp));
         }
         Ok(())
     }
 
-    /// Guest side: the two messages a preset is on the wire.
-    fn send_preset(&mut self, peer: NodeId, scale_percent: u32, fps: u8) {
+    /// Guest side: the two messages a preset is on the wire. `quality` names
+    /// the bitrate of a 1080p picture at 30 frames a second, the reference
+    /// the host scales from; every other preset names none (ADR 0187).
+    fn send_preset(&mut self, peer: NodeId, scale_percent: u32, fps: u8, sharp: bool) {
         self.send_to(&peer, MessageKind::StreamScaleRequest { scale_percent });
         self.send_to(
             &peer,
             MessageKind::QualityAdjust {
                 target_fps: fps,
-                target_bitrate_kbps: 0,
+                target_bitrate_kbps: if sharp {
+                    ENCODE_DEFAULT_BITRATE_KBPS
+                } else {
+                    0
+                },
             },
         );
     }
@@ -13870,10 +13901,10 @@ impl Actor {
         let Some(asked) = self.views.get(&peer).map(|view| view.asked) else {
             return;
         };
-        if let Some((scale_percent, fps)) = asked.preset
+        if let Some((scale_percent, fps, sharp)) = asked.preset
             && self.may_request_scale_to(&peer)
         {
-            self.send_preset(peer, scale_percent, fps);
+            self.send_preset(peer, scale_percent, fps, sharp);
         }
         if let Some((width, height)) = asked.size
             && self.may_request_size_to(&peer)
@@ -23159,7 +23190,7 @@ mod tests {
             assert!(
                 matches!(
                     guest
-                        .set_stream_scale(host_label.clone(), scale_percent, ENCODE_MAX_FPS)
+                        .set_stream_scale(host_label.clone(), scale_percent, ENCODE_MAX_FPS, false)
                         .await,
                     Err(ActorError::Core(CoreError::Malformed))
                 ),
@@ -23171,7 +23202,7 @@ mod tests {
             assert!(
                 matches!(
                     guest
-                        .set_stream_scale(host_label.clone(), STREAM_SCALE_MAX_PERCENT, fps)
+                        .set_stream_scale(host_label.clone(), STREAM_SCALE_MAX_PERCENT, fps, false)
                         .await,
                     Err(ActorError::Core(CoreError::Malformed))
                 ),
@@ -23188,7 +23219,7 @@ mod tests {
         ] {
             assert!(
                 guest
-                    .set_stream_scale(host_label.clone(), scale_percent, fps)
+                    .set_stream_scale(host_label.clone(), scale_percent, fps, false)
                     .await
                     .is_ok(),
                 "scale_percent {scale_percent} / fps {fps} at the bound was refused"
@@ -23203,7 +23234,9 @@ mod tests {
     async fn a_stream_scale_request_to_an_unwatched_peer_is_refused() {
         let (guest, _guest_endpoint, _guest_capture) = actor().await;
         assert!(matches!(
-            guest.set_stream_scale("nobody".to_owned(), 100, 60).await,
+            guest
+                .set_stream_scale("nobody".to_owned(), 100, 60, false)
+                .await,
             Err(ActorError::UnknownPeer)
         ));
     }
@@ -26519,6 +26552,10 @@ mod tests {
     /// walked a software encoder's bitrate to its floor, and a film played at
     /// 50–120 kbit/s.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario: a session, its loss, and the new session that must hear the preset"
+    )]
     async fn a_new_session_in_the_old_window_is_told_the_preset_again() {
         use lumepeer_core::protocol::MessageKind;
 
@@ -26532,16 +26569,19 @@ mod tests {
             }
         }
 
-        async fn until_preset(session: &mut ControlConnection) -> (u32, u8) {
+        async fn until_preset(session: &mut ControlConnection) -> (u32, u8, u32) {
             let mut scale = None;
             loop {
                 match session.recv().await.unwrap().kind {
                     MessageKind::StreamScaleRequest { scale_percent } => {
                         scale = Some(scale_percent);
                     }
-                    MessageKind::QualityAdjust { target_fps, .. } => {
+                    MessageKind::QualityAdjust {
+                        target_fps,
+                        target_bitrate_kbps,
+                    } => {
                         if let Some(scale) = scale {
-                            return (scale, target_fps);
+                            return (scale, target_fps, target_bitrate_kbps);
                         }
                     }
                     _ => {}
@@ -26585,12 +26625,17 @@ mod tests {
         })
         .await;
         let (_window, host_label, _input, _surface) = recorder.opened().remove(0);
-        guest.set_stream_scale(host_label, 67, 144).await.unwrap();
+        // `quality`, so the repeat has to carry its reference bitrate too
+        // (ADR 0187).
+        guest
+            .set_stream_scale(host_label, 100, 144, true)
+            .await
+            .unwrap();
         assert_eq!(
             tokio::time::timeout(TIMEOUT, until_preset(&mut session))
                 .await
                 .expect("the preset never left the guest"),
-            (67, 144)
+            (100, 144, ENCODE_DEFAULT_BITRATE_KBPS)
         );
 
         guest.sever_links().await;
@@ -26617,7 +26662,7 @@ mod tests {
             tokio::time::timeout(TIMEOUT, until_preset(&mut fresh))
                 .await
                 .expect("the new session was never told the window's preset"),
-            (67, 144)
+            (100, 144, ENCODE_DEFAULT_BITRATE_KBPS)
         );
         assert_eq!(
             recorder.opened().len(),
@@ -27433,7 +27478,8 @@ mod tests {
     /// on the loop alone, and the new one ran the adaptive controller under
     /// a preset nobody had changed — the picture sharpening and softening on
     /// its own for the rest of the session. The preset's frame rate is part
-    /// of the preset and survives with it (ADR 0136).
+    /// of the preset and survives with it (ADR 0136), and so does the
+    /// `quality` preset's reference bitrate (ADR 0187).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_guest_preset_survives_a_resume() {
         // Not `session_pair`: both endpoints have to outlive the setup, or
@@ -27456,13 +27502,15 @@ mod tests {
         .await;
         let (_window, host_label, _input, _surface) = recorder.opened().remove(0);
         guest
-            .set_stream_scale(host_label.clone(), 50, 30)
+            .set_stream_scale(host_label.clone(), 100, 144, true)
             .await
             .unwrap();
         wait_until_async("the preset never reached the host", || async {
             host.media_caps(guest_label.clone())
                 .await
-                .is_some_and(|(scale, fps, _)| (scale, fps) == (Some(50), Some(30)))
+                .is_some_and(|(scale, fps, _, sharp)| {
+                    (scale, fps, sharp) == (Some(100), Some(144), Some(ENCODE_DEFAULT_BITRATE_KBPS))
+                })
         })
         .await;
 
@@ -27472,8 +27520,8 @@ mod tests {
         assert_eq!(
             host.media_caps(guest_label.clone())
                 .await
-                .map(|(scale, fps, _)| (scale, fps)),
-            Some((Some(50), Some(30))),
+                .map(|(scale, fps, _, sharp)| (scale, fps, sharp)),
+            Some((Some(100), Some(144), Some(ENCODE_DEFAULT_BITRATE_KBPS))),
             "the resumed session forgot the preset its window will not send again"
         );
     }
@@ -28834,7 +28882,7 @@ mod tests {
 
         // `balance`, at 60 fps: still AV1, and no restart into anything else.
         guest
-            .set_stream_scale(label.clone(), 100, 60)
+            .set_stream_scale(label.clone(), 100, 60, false)
             .await
             .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);

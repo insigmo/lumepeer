@@ -1,6 +1,6 @@
 # ADR 0136 — The frame rate follows the host's display up to 144, each preset names its own, and the pacing is measured in real milliseconds
 
-Status: accepted
+Status: accepted; the `quality` preset's frame rate and bitrate superseded by [ADR 0187](0187-sharp-has-no-frame-rate-ceiling-and-pays-for-its-frames-with-bits.md)
 Date: 2026-09-30
 
 The owner's report: "It feels like the picture comes at the same frame rate

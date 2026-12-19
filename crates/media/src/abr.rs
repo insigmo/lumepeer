@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use lumepeer_core::constants::{
     ABR_ADJUST_MAX_RATE_PER_SEC, ABR_FPS_STEP, ABR_GOODPUT_SHORTFALL_PERCENT, ABR_MAX_BITRATE_KBPS,
     ABR_MIN_BITRATE_KBPS, ABR_MIN_FPS, ABR_MIN_SCALE_PERCENT, ABR_SCALE_STEP_PERCENT,
-    ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_DEFAULT_FPS, ENCODE_MAX_FPS,
+    ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_DEFAULT_FPS, ENCODE_MAX_FPS, SHARP_MAX_BITRATE_KBPS,
+    SHARP_REFERENCE_FPS, SHARP_REFERENCE_PIXELS,
 };
 
 /// Loss above which the controller halves the bitrate outright.
@@ -99,13 +100,35 @@ impl Default for QualityTarget {
 /// session's [`ceiling_fps`] by the caller (ADR 0136): the preset picks the
 /// tradeoff between fewer, sharper frames and more, softer ones, because at a
 /// pinned bitrate those are the only two ways to spend it.
+///
+/// `bitrate_kbps` is [`ENCODE_DEFAULT_BITRATE_KBPS`] for `balance` and
+/// `performance`, and [`sharp_bitrate_kbps`] for `quality`, which spends more
+/// bits instead of fewer frames (ADR 0187).
 #[must_use]
-pub fn pinned_target(manual_cap: Option<u32>, fps: u8) -> Option<QualityTarget> {
+pub fn pinned_target(manual_cap: Option<u32>, fps: u8, bitrate_kbps: u32) -> Option<QualityTarget> {
     manual_cap.map(|scale_percent| QualityTarget {
+        bitrate_kbps,
         fps,
         scale_percent,
-        ..QualityTarget::default()
     })
+}
+
+/// The bitrate the `quality` preset pins for a `width`x`height` picture at
+/// `fps` frames a second (§11; ADR 0187).
+///
+/// `reference_kbps` for a 1080p picture at 30, and as many bits for every
+/// other frame as one of those got: the figure grows with the pixels and the
+/// frames, so a 1080p picture at 60 gets twice it and one at 120 four times.
+/// Never below `reference_kbps`, so no picture is given less than the preset
+/// gave it before, and never above [`SHARP_MAX_BITRATE_KBPS`].
+#[must_use]
+pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8) -> u32 {
+    let scaled = u64::from(reference_kbps) * u64::from(width) * u64::from(height) * u64::from(fps)
+        / (SHARP_REFERENCE_PIXELS * u64::from(SHARP_REFERENCE_FPS));
+    u32::try_from(scaled)
+        .unwrap_or(u32::MAX)
+        .max(reference_kbps)
+        .min(SHARP_MAX_BITRATE_KBPS)
 }
 
 /// The frame rate a session runs at when nothing holds it back: the host
@@ -346,10 +369,11 @@ const SPEED_SMOOTH_FPS: u8 = 120;
 /// picture, for a preset that asked for `asked` frames a second on a session
 /// running at `rate` (ADR 0144).
 ///
-/// The more frames a preset asks for, the more of them it keeps: `quality`'s
-/// 30 gives up a third of them before it gives up any sharpness,
-/// `performance`'s 144 gives up sharpness before any frame, and `balance`'s
-/// 60 sits between. Never above `rate` — a host whose display makes 60 is not
+/// The more frames a preset asks for, the more of them it keeps: 30 gives up
+/// a third of them before it gives up any sharpness, `performance`'s 144
+/// gives up sharpness before any frame, and `balance`'s 60 sits between.
+/// `quality` is not measured here at all: it never reduces its picture
+/// (ADR 0187). Never above `rate` — a host whose display makes 60 is not
 /// held to 144 — and never under [`ABR_MIN_FPS`].
 #[must_use]
 pub fn defended_fps(asked: u8, rate: u8) -> u8 {
@@ -878,7 +902,8 @@ mod tests {
     fn a_named_preset_is_the_whole_target() {
         for scale in [ABR_MIN_SCALE_PERCENT, 67, FULL_SCALE_PERCENT] {
             let pinned =
-                pinned_target(Some(scale), ENCODE_DEFAULT_FPS).expect("a named preset pins");
+                pinned_target(Some(scale), ENCODE_DEFAULT_FPS, ENCODE_DEFAULT_BITRATE_KBPS)
+                    .expect("a named preset pins");
             assert_eq!(pinned.scale_percent, scale);
         }
     }
@@ -886,21 +911,66 @@ mod tests {
     /// And it pins the other two knobs as well: a bitrate walking under a
     /// held scale is the same flicker by another name
     /// (docs/bugs/07-video-quality.md). The frame rate it pins is the one
-    /// the preset names, not a constant (ADR 0136).
+    /// the preset names, not a constant (ADR 0136), and so is the bitrate
+    /// (ADR 0187).
     #[test]
     fn a_named_preset_pins_the_bitrate_and_frame_rate_too() {
         for fps in [30, ENCODE_DEFAULT_FPS, ENCODE_MAX_FPS] {
-            let pinned = pinned_target(Some(50), fps).expect("a named preset pins");
-            assert_eq!(pinned.bitrate_kbps, ENCODE_DEFAULT_BITRATE_KBPS);
-            assert_eq!(pinned.fps, fps);
+            for kbps in [ENCODE_DEFAULT_BITRATE_KBPS, SHARP_MAX_BITRATE_KBPS] {
+                let pinned = pinned_target(Some(50), fps, kbps).expect("a named preset pins");
+                assert_eq!(pinned.bitrate_kbps, kbps);
+                assert_eq!(pinned.fps, fps);
+            }
         }
+    }
+
+    /// ADR 0187: the `quality` preset gives every frame the bits a 1080p
+    /// frame at 30 got, so its bitrate follows the frames and the pixels.
+    #[test]
+    fn the_sharp_bitrate_follows_the_frames_and_the_pixels() {
+        let reference = ENCODE_DEFAULT_BITRATE_KBPS;
+        for (width, height, fps, kbps) in [
+            (1920, 1080, 30, 8_000),
+            (1920, 1080, 60, 16_000),
+            (1920, 1080, 120, 32_000),
+            (1920, 1080, 144, 38_400),
+            (2560, 1440, 60, 28_444),
+            (3840, 2160, 30, 32_000),
+            (3840, 2160, 60, SHARP_MAX_BITRATE_KBPS),
+            (3840, 2160, 144, SHARP_MAX_BITRATE_KBPS),
+            (5120, 2880, ENCODE_MAX_FPS, SHARP_MAX_BITRATE_KBPS),
+        ] {
+            assert_eq!(
+                sharp_bitrate_kbps(reference, width, height, fps),
+                kbps,
+                "{width}x{height} at {fps}"
+            );
+        }
+    }
+
+    /// ADR 0187: a picture smaller than 1080p, or a session slower than 30,
+    /// is never given less than the preset gave every picture before.
+    #[test]
+    fn the_sharp_bitrate_never_falls_below_the_reference() {
+        let reference = ENCODE_DEFAULT_BITRATE_KBPS;
+        assert_eq!(sharp_bitrate_kbps(reference, 1366, 768, 30), reference);
+        assert_eq!(
+            sharp_bitrate_kbps(reference, 1920, 1080, ABR_MIN_FPS),
+            reference
+        );
+        assert_eq!(sharp_bitrate_kbps(reference, 1280, 720, 30), reference);
+        // The same screen at 144 is past the reference again.
+        assert_eq!(sharp_bitrate_kbps(reference, 1366, 768, 144), 19_427);
     }
 
     /// No preset at all: nothing is pinned and the adaptive controller is
     /// the whole answer, as it always was.
     #[test]
     fn no_preset_pins_nothing() {
-        assert_eq!(pinned_target(None, ENCODE_DEFAULT_FPS), None);
+        assert_eq!(
+            pinned_target(None, ENCODE_DEFAULT_FPS, ENCODE_DEFAULT_BITRATE_KBPS),
+            None
+        );
     }
 
     /// ADR 0136: the display's refresh rate is the ceiling, the owner's cap

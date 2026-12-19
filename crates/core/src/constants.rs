@@ -37,6 +37,12 @@ const _: () = assert!(
     (ABR_MAX_BITRATE_KBPS as usize) * 1_000 / 8 <= MAX_MEDIA_FRAME_BYTES,
     "MAX_MEDIA_FRAME_BYTES cannot hold one second at ABR_MAX_BITRATE_KBPS"
 );
+/// The same bound for the `quality` preset, which may spend more than the
+/// adaptive ladder ever does (§11; ADR 0187).
+const _: () = assert!(
+    (SHARP_MAX_BITRATE_KBPS as usize) * 1_000 / 8 <= MAX_MEDIA_FRAME_BYTES,
+    "MAX_MEDIA_FRAME_BYTES cannot hold one second at SHARP_MAX_BITRATE_KBPS"
+);
 /// Largest picture, in pixels, the host encodes for a guest that has not said
 /// what size it wants (§11, §15; ADR 0018, ADR 0060).
 ///
@@ -694,7 +700,8 @@ pub const ENCODE_MAX_FPS: u8 = 144;
 /// Highest frame rate the software AV1 encoder runs at (§11; ADR 0141,
 /// ADR 0162).
 ///
-/// The `quality` preset's rate. Measured on the reference host without a
+/// What the `quality` preset still gets on such a host, where it no longer
+/// names a rate of its own (ADR 0187). Measured on the reference host without a
 /// hardware encoder (Ryzen 7 5700U), libaom's realtime speed 10 keeps a 1080p
 /// desktop at 30 frames a second with room to spare and a 60 fps one with
 /// none, so `balance` and `performance` run at this on such a host too: with
@@ -777,6 +784,29 @@ pub const ABR_MIN_BITRATE_KBPS: u32 = 300;
 /// [`ENCODE_DEFAULT_BITRATE_KBPS`] and for the same ADR 0060 reason: 12 Mbit
 /// is a ceiling a 1080p desktop rarely needed and a 4K one hits immediately.
 pub const ABR_MAX_BITRATE_KBPS: u32 = 25_000;
+/// Pixels of the picture the `quality` preset's bitrate is measured against:
+/// 1080p (§11; ADR 0187).
+///
+/// Before ADR 0187 that preset was 1080p at [`SHARP_REFERENCE_FPS`] and
+/// [`ENCODE_DEFAULT_BITRATE_KBPS`] on the hosts most guests watch, and every
+/// frame of it is what a person calls sharp. Since then it runs at whatever
+/// the host's display delivers, and its bitrate grows with the pixels and the
+/// frames so that no frame gets fewer bits than one of that picture did.
+pub const SHARP_REFERENCE_PIXELS: u64 = 1920 * 1080;
+/// Frame rate of the picture [`SHARP_REFERENCE_PIXELS`] describes (§11;
+/// ADR 0187).
+pub const SHARP_REFERENCE_FPS: u8 = 30;
+/// Highest bitrate the `quality` preset is given, however large and fast the
+/// picture (§11; ADR 0187).
+///
+/// 64 Mbit/s is the reference budget of every frame up to a 4K picture at 60
+/// frames a second (exactly 64 Mbit/s) and of every 1080p picture up to
+/// [`ENCODE_MAX_FPS`] (38.4 Mbit/s at 144), and one second of it still fits
+/// [`MAX_MEDIA_FRAME_BYTES`], the bound every encoded frame is checked
+/// against. Above it — 1440p past 135 frames a second, 4K past 60 — frames
+/// get fewer bits than the reference. A link that cannot carry it is what
+/// `LinkPressure` answers, as it does for every preset (ADR 0144).
+pub const SHARP_MAX_BITRATE_KBPS: u32 = 64_000;
 /// Receiver feedback interval sent by the guest (§11).
 pub const ABR_FEEDBACK_INTERVAL_MS: u32 = 500;
 /// How long the host keeps treating a guest's last

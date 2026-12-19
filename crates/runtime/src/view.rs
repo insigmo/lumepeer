@@ -30,15 +30,16 @@ use lumepeer_core::NodeId;
 use lumepeer_core::consent::HostAttendance;
 use lumepeer_core::constants::{
     ABR_FEEDBACK_INTERVAL_MS, ABR_FEEDBACK_STALE_AFTER_MS, AUDIO_CHANNELS, AUDIO_MAX_FRAME_BYTES,
-    AUDIO_SAMPLE_RATE_HZ, ENCODE_REFUSALS_BEFORE_FAULT, KEYFRAME_MIN_INTERVAL_MS,
-    MAX_MEDIA_FRAME_BYTES, MEDIA_ACK_BEST_WINDOW_MS, MEDIA_QUEUE_JITTER_SLACK_MAX_MS,
-    MEDIA_QUEUE_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MIN_MS, MEDIA_REDIAL_BACKOFF_MS,
-    RECONNECT_WINDOW_SECS, SECURE_DESKTOP_CAPTURE_INTERVAL_MS, SOFTWARE_AV1_MAX_FPS,
+    AUDIO_SAMPLE_RATE_HZ, ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_REFUSALS_BEFORE_FAULT,
+    KEYFRAME_MIN_INTERVAL_MS, MAX_MEDIA_FRAME_BYTES, MAX_STREAM_PIXELS, MEDIA_ACK_BEST_WINDOW_MS,
+    MEDIA_QUEUE_JITTER_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MIN_MS,
+    MEDIA_REDIAL_BACKOFF_MS, RECONNECT_WINDOW_SECS, SECURE_DESKTOP_CAPTURE_INTERVAL_MS,
+    SOFTWARE_AV1_MAX_FPS,
 };
 use lumepeer_core::protocol::{CursorShapeData, MediaUnavailableReason};
 use lumepeer_media::abr::{
     AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkPressure, QualityTarget, ReceiverFeedback,
-    ceiling_fps, defended_fps, pinned_target,
+    ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
 };
 use lumepeer_media::audio_meter::AudioMeter;
 use lumepeer_media::capture::{CaptureController, Frame, InputInjector, PixelFormat};
@@ -115,6 +116,10 @@ pub struct EncodeControl {
     /// (ADR 0136). Pinned with the preset, and never above the session's own
     /// ceiling: a guest asking for 144 from a 60 Hz host gets 60.
     fps_cap: Arc<Mutex<Option<u8>>>,
+    /// The bitrate of a 1080p picture at 30 frames a second, when the
+    /// guest's preset is `quality` (ADR 0187). Its picture is then never
+    /// reduced, and its bitrate grows with the pixels and the frames.
+    sharp_kbps: Arc<Mutex<Option<u32>>>,
     /// The picture size the guest said it will draw, in its own device
     /// pixels, if it asked for one (§11; ADR 0060). `None` is a guest that
     /// never asked, which is the only case that still gets the
@@ -173,6 +178,7 @@ impl EncodeControl {
             target: Arc::new(Mutex::new(QualityTarget::default())),
             manual_cap: Arc::new(Mutex::new(None)),
             fps_cap: Arc::new(Mutex::new(None)),
+            sharp_kbps: Arc::new(Mutex::new(None)),
             size_cap: Arc::new(Mutex::new(None)),
             // Deny until told otherwise: the actor seeds this from the
             // session's live `secure_desktop` grant the moment it accepts the
@@ -305,6 +311,25 @@ impl EncodeControl {
             .fps_cap
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = cap;
+    }
+
+    /// The reference bitrate of the guest's `quality` preset, if that is the
+    /// preset it named (ADR 0187).
+    #[must_use]
+    pub fn sharp_kbps(&self) -> Option<u32> {
+        *self
+            .sharp_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sets the reference bitrate of the guest's `quality` preset, or clears
+    /// it for any other preset.
+    pub fn set_sharp_kbps(&self, kbps: Option<u32>) {
+        *self
+            .sharp_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = kbps;
     }
 
     /// The picture size the guest asked for right now, if any (§11; ADR 0060).
@@ -1861,12 +1886,25 @@ pub(crate) fn spawn_encode_loop_with(
             // reduction is the hard ceiling of §15 that no choice may exceed,
             // so it goes last and has the final say (ADR 0018). An encoder
             // that cannot make the frame rate is handed less than either asks
-            // for (ADR 0144).
-            let scale_percent = target.scale_percent.min(speed.cap_percent());
+            // for (ADR 0144) — except under `quality`, which is never reduced:
+            // a slow encoder makes fewer frames of it instead (ADR 0187).
+            let sharp = control.manual_cap().is_some() && control.sharp_kbps().is_some();
+            let scale_percent = if sharp {
+                target.scale_percent
+            } else {
+                target.scale_percent.min(speed.cap_percent())
+            };
             // Ignored while it is on trial, and for the rest of the session
-            // once the encoder has refused it: see [`GuestSize`].
+            // once the encoder has refused it: see [`GuestSize`]. Under
+            // `quality`, never smaller than the screen (ADR 0187).
             let size_cap = if guest_size.honoured() {
-                control.size_cap()
+                control.size_cap().map(|guest| {
+                    if sharp {
+                        sharp_box(guest, (frame.width, frame.height))
+                    } else {
+                        guest
+                    }
+                })
             } else {
                 None
             };
@@ -2007,12 +2045,14 @@ pub(crate) fn spawn_encode_loop_with(
                     / u64::from(captured_size.1.max(1)),
             )
             .unwrap_or(FULL_SCALE_PERCENT);
-            if let Some(cap) = speed.frame(
-                Instant::now(),
-                timing.scale + timing.encode,
-                picture_percent,
-                frame_interval(defended_fps(asked_fps, target.fps)),
-            ) {
+            if !sharp
+                && let Some(cap) = speed.frame(
+                    Instant::now(),
+                    timing.scale + timing.encode,
+                    picture_percent,
+                    frame_interval(defended_fps(asked_fps, target.fps)),
+                )
+            {
                 tracing::info!(
                     peer = %tag,
                     scale_percent = cap,
@@ -2089,7 +2129,15 @@ pub(crate) fn spawn_encode_loop_with(
             // host delivers for `performance`, fewer and sharper frames for
             // the presets that ask for them — never more than the host has.
             let preset_fps = control.fps_cap().map_or(max_fps, |fps| fps.min(max_fps));
-            let preset = pinned_target(control.manual_cap(), preset_fps);
+            // `quality` spends more bits instead of fewer frames: as many on
+            // each frame as a 1080p one at 30 got, for the picture actually
+            // encoded (ADR 0187). The other presets hold the default.
+            let preset_kbps = control
+                .sharp_kbps()
+                .map_or(ENCODE_DEFAULT_BITRATE_KBPS, |reference| {
+                    sharp_bitrate_kbps(reference, timing.size.0, timing.size.1, preset_fps)
+                });
+            let preset = pinned_target(control.manual_cap(), preset_fps, preset_kbps);
             let settled = match preset {
                 Some(pinned) => (pinned != target).then_some(pinned),
                 None => measured.and_then(|feedback| abr.on_feedback(feedback)),
@@ -2154,6 +2202,18 @@ pub(crate) fn spawn_encode_loop_with(
             }
         }
     })
+}
+
+/// The box a `quality` picture is fitted into (ADR 0187): the guest's own,
+/// but never smaller than the `captured` screen, so the picture is the host's
+/// own size in whatever window it is drawn. A screen past `MAX_STREAM_PIXELS`
+/// keeps the guest's box, the bound it was given on decode.
+fn sharp_box(guest: (u32, u32), captured: (u32, u32)) -> (u32, u32) {
+    let pixels = u64::from(captured.0) * u64::from(captured.1);
+    if pixels > u64::try_from(MAX_STREAM_PIXELS).unwrap_or(u64::MAX) {
+        return guest;
+    }
+    (guest.0.max(captured.0), guest.1.max(captured.1))
 }
 
 /// How long the blocking half of one encode tick spent where, and on what.
@@ -4038,6 +4098,18 @@ mod tests {
     /// D7, docs/bugs/13-stream-resolution.md task 2: the ceiling starts
     /// unset, a new value replaces it, and the loop sees exactly what was
     /// set.
+    /// ADR 0187: a `quality` picture is the host's own size in any window —
+    /// a box smaller than the screen is widened to it, a larger one is kept
+    /// (fitting never enlarges), and a screen past `MAX_STREAM_PIXELS` keeps
+    /// the guest's box.
+    #[test]
+    fn a_sharp_picture_is_never_boxed_below_the_screen() {
+        assert_eq!(sharp_box((1280, 720), (1920, 1080)), (1920, 1080));
+        assert_eq!(sharp_box((1600, 1200), (1920, 1080)), (1920, 1200));
+        assert_eq!(sharp_box((3840, 2160), (2560, 1440)), (3840, 2160));
+        assert_eq!(sharp_box((1920, 1080), (7680, 4320)), (1920, 1080));
+    }
+
     #[test]
     fn manual_cap_starts_unset_and_is_read_back_after_being_set() {
         let control = EncodeControl::new(iroh::SecretKey::generate().public(), None);

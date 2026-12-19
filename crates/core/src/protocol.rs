@@ -734,7 +734,12 @@ pub enum MessageKind {
     QualityAdjust {
         /// Requested frame rate, `ABR_MIN_FPS..=ENCODE_MAX_FPS`.
         target_fps: u8,
-        /// Requested bitrate. Not acted on; sent as 0 (ADR 0136).
+        /// 0 for a preset whose bitrate is the host's fixed default
+        /// (ADR 0136). Otherwise the bitrate a 1080p picture at 30 frames a
+        /// second is to get, which the host scales with the picture it
+        /// actually encodes and the frame rate it actually runs at, and which
+        /// also tells it never to reduce the picture: the `quality` preset
+        /// (ADR 0187). A host older than ADR 0187 ignores it.
         target_bitrate_kbps: u32,
     },
     /// Keepalive, sent every `PING_INTERVAL_SECS` (§9.1).

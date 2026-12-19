@@ -4065,6 +4065,9 @@ pub struct ViewSetScaleArgs {
     pub scale_percent: u32,
     /// The frame rate the same preset asks for (ADR 0136).
     pub fps: u8,
+    /// Whether the preset is `quality`, which the host never reduces and
+    /// gives a bitrate that grows with the picture (ADR 0187).
+    pub sharp: bool,
 }
 
 /// Guest side: caps the picture at `scale_percent` of the host's own
@@ -4086,7 +4089,7 @@ pub async fn view_set_scale(
     check_view_window(&window, &args.peer)?;
     state
         .network
-        .set_stream_scale(args.peer, args.scale_percent, args.fps)
+        .set_stream_scale(args.peer, args.scale_percent, args.fps, args.sharp)
         .await?;
     Ok(())
 }

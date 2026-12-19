@@ -129,9 +129,11 @@ export interface ToolbarCommands {
    * to sit below it, and stays free to recover only up to it.
    *
    * `fps` is the frame rate the same preset asks for; the host holds it under
-   * its own display's refresh rate (ADR 0136).
+   * its own display's refresh rate (ADR 0136). `sharp` is the `quality`
+   * preset: the host never reduces that picture and gives it a bitrate that
+   * grows with its pixels and frames (ADR 0187).
    */
-  viewSetScale(peer: string, scalePercent: number, fps: number): Promise<void>;
+  viewSetScale(peer: string, scalePercent: number, fps: number, sharp: boolean): Promise<void>;
   /**
    * Names the picture size this window will draw, in its own device pixels
    * (§11; ADR 0060).
@@ -203,11 +205,11 @@ export const tauriToolbarCommands: ToolbarCommands = {
     // what the rest of this surface already uses (`since_us`, `code_required`).
     return invoke('monitor_select', { args: { peer, monitor_id: monitorId } });
   },
-  async viewSetScale(peer, scalePercent, fps) {
+  async viewSetScale(peer, scalePercent, fps, sharp) {
     const { invoke } = await import('@tauri-apps/api/core');
     // `scale_percent`, not `scalePercent`: same snake_case boundary as
     // `monitor_id` above.
-    return invoke('view_set_scale', { args: { peer, scale_percent: scalePercent, fps } });
+    return invoke('view_set_scale', { args: { peer, scale_percent: scalePercent, fps, sharp } });
   },
   async viewSetSize(peer, width, height) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -263,19 +265,21 @@ const MIN_SCALE_PERCENT = 50;
 const PERFORMANCE_TARGET_HEIGHT = 720;
 
 /**
- * The frame rate each preset asks the host for (ADR 0136).
+ * The frame rate each preset asks the host for (ADR 0136, ADR 0187).
  *
- * The other half of the same tradeoff. A preset holds the bitrate still, so
- * every extra frame is fewer bits for each one: `quality` keeps them sharp at
- * 30, `balance` sends 60, and `performance` asks for the most there is —
+ * The other half of the same tradeoff. `balance` and `performance` hold the
+ * bitrate still, so every extra frame is fewer bits for each one: `balance`
+ * sends 60, and `performance` asks for the most there is —
  * `crates/core/src/constants.rs::ENCODE_MAX_FPS`, restated because it is not
- * importable across the IPC boundary. The host holds each under its own
- * display's refresh rate, so 144 from a 60 Hz host is 60.
+ * importable across the IPC boundary. `quality` asks for the most there is
+ * too, and keeps every frame sharp by spending more bits rather than sending
+ * fewer frames (ADR 0187). The host holds each under its own display's
+ * refresh rate, so 144 from a 60 Hz host is 60.
  */
 const PRESET_FPS: Record<QualityPreset, number> = {
   performance: 144,
   balance: 60,
-  quality: 30,
+  quality: 144,
 };
 
 /** The frame rate `preset` asks the host for (ADR 0136). */
@@ -1067,7 +1071,8 @@ export function mountToolbar(
    */
   function sendQuality(): void {
     const scale = scalePercentFor(state.quality, watchedMonitor());
-    void commands.viewSetScale(peer, scale, fpsFor(state.quality)).catch(() => {
+    const sharp = state.quality === 'quality';
+    void commands.viewSetScale(peer, scale, fpsFor(state.quality), sharp).catch(() => {
       // The host refused (grant gone, an old peer) or the session ended:
       // the selector keeps showing what was asked for, and the picture
       // simply does not change.

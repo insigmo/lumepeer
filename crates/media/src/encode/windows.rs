@@ -2836,6 +2836,111 @@ mod tests {
         }
     }
 
+    /// Whether this machine's hardware encoders take the `quality` preset's
+    /// bitrate at the frame rates it now runs at, and what they spend of it
+    /// on a moving 1080p desktop (ADR 0187):
+    ///
+    /// ```text
+    /// cargo test -p lumepeer-media --release \
+    ///   --features capture-windows,encode-mf \
+    ///   -- --ignored --nocapture the_sharp_preset_is_taken_at_its_rates
+    /// ```
+    ///
+    /// For each codec and rate: the bitrate the preset pins, a live change to
+    /// `SHARP_MAX_BITRATE_KBPS`, what one second of frames arriving at that
+    /// rate cost, and the bytes of an average frame against the 33 KB a
+    /// frame of 1080p at 30 and 8 Mbit/s is budgeted.
+    #[test]
+    #[ignore = "a measurement, not an assertion; run it by name with --nocapture"]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "a fixed 1920x1080 picture, at most 144 frames and a few megabytes: every value \
+                  is far inside each type's exact range"
+    )]
+    fn the_sharp_preset_is_taken_at_its_rates() {
+        use lumepeer_core::constants::{ENCODE_DEFAULT_BITRATE_KBPS, SHARP_MAX_BITRATE_KBPS};
+
+        use crate::abr::sharp_bitrate_kbps;
+
+        const WIDTH: usize = 1920;
+        const HEIGHT: usize = 1080;
+
+        // Blocky pseudo-noise scrolled four rows a frame: a moving desktop.
+        let palette: Vec<[u8; 4]> = {
+            let mut state = 0x2545_f491_4f6c_dd1d_u64;
+            (0..(WIDTH / 8) * (HEIGHT / 8))
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    let bytes = state.to_le_bytes();
+                    [bytes[0], bytes[1], bytes[2], 0xff]
+                })
+                .collect()
+        };
+        let frame_at = |index: u64, fps: u64| {
+            let mut data = vec![0u8; WIDTH * HEIGHT * 4];
+            for row in 0..HEIGHT {
+                let block_row = ((row + index as usize * 4) / 8) % (HEIGHT / 8);
+                for column in 0..WIDTH {
+                    data[(row * WIDTH + column) * 4..][..4]
+                        .copy_from_slice(&palette[block_row * (WIDTH / 8) + column / 8]);
+                }
+            }
+            Frame::cpu(
+                WIDTH as u32,
+                HEIGHT as u32,
+                PixelFormat::Bgra8,
+                index * 1_000_000 / fps,
+                data,
+            )
+        };
+
+        for codec in [VideoCodec::H264, VideoCodec::Av1] {
+            for fps in [60_u8, 120, 144] {
+                let kbps = sharp_bitrate_kbps(
+                    ENCODE_DEFAULT_BITRATE_KBPS,
+                    WIDTH as u32,
+                    HEIGHT as u32,
+                    fps,
+                );
+                let config = EncoderConfig {
+                    fps,
+                    bitrate_kbps: kbps,
+                    codec,
+                };
+                let Ok(mut encoder) = MediaFoundationEncoder::new(config) else {
+                    eprintln!("{codec:?}: no hardware encoder MFT on this machine");
+                    break;
+                };
+                // The intra frame is left out: it is the steady state this is
+                // about.
+                let mut bytes = 0_usize;
+                let frames = u64::from(fps);
+                for index in 0..frames {
+                    let output = encoder
+                        .encode(&frame_at(index, frames))
+                        .unwrap_or_else(|error| {
+                            panic!("{codec:?} at {fps} fps refused frame {index}: {error}")
+                        });
+                    if index > 0 {
+                        bytes += output.data.len();
+                    }
+                }
+                let seconds = (frames - 1) as f64 / frames as f64;
+                let live = encoder.set_bitrate(SHARP_MAX_BITRATE_KBPS);
+                eprintln!(
+                    "{codec:?} 1080p at {fps:>3} fps: pinned {kbps} kbit/s, spent {:.0} kbit/s, \
+                     {:.0} B/frame (reference 33333), live change to {SHARP_MAX_BITRATE_KBPS}: {}",
+                    bytes as f64 * 8.0 / 1000.0 / seconds,
+                    bytes as f64 / (frames - 1) as f64,
+                    if live.is_ok() { "taken" } else { "refused" },
+                );
+            }
+        }
+    }
+
     /// Each codec is enumerated and negotiated under its own Media Foundation
     /// subtype. The failure this guards is the copy-paste one: an AV1 request
     /// that enumerates `MFVideoFormat_H264` finds the H.264 encoder every
