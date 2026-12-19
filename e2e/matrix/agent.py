@@ -649,8 +649,61 @@ def op_set_resolution(req):
     return {"supported": False}
 
 
+def motion(arg):
+    """Starts a moving picture on this desktop for `secs` seconds and answers
+    at once: content for the encoder to work on, the same on every run
+    (media_ab.py, ADR 0189). Detached, so the query that started it ends."""
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    cmd = [pythonw if os.path.exists(pythonw) else sys.executable, os.path.abspath(__file__),
+           "--motion", str(float(arg.get("secs", 60)))]
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=flags, start_new_session=not WINDOWS)
+    return {"started": True}
+
+
+def run_motion(secs):
+    """A 1600x900 window of moving, colour-changing squares over a shifting
+    background and a running counter, about 60 frames a second, for `secs`."""
+    import math
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.title("lumepeer e2e motion")
+    w, h = 1600, 900
+    root.geometry("%dx%d+0+0" % (w, h))
+    root.attributes("-topmost", True)
+    canvas = tk.Canvas(root, width=w, height=h, highlightthickness=0)
+    canvas.pack()
+    squares = [canvas.create_rectangle(0, 0, 80, 80, outline="") for _ in range(80)]
+    label = canvas.create_text(w / 2, h / 2, font=("Segoe UI", 64, "bold"))
+    start = time.time()
+    frame = [0]
+
+    def tick():
+        t = time.time() - start
+        if t > secs:
+            root.destroy()
+            return
+        frame[0] += 1
+        n = frame[0]
+        canvas.configure(bg="#%02x%02x%02x" % (int(127 + 120 * math.sin(t)), int(127 + 120 * math.sin(t * 1.3 + 2)),
+                                               int(127 + 120 * math.sin(t * 0.7 + 4))))
+        for i, square in enumerate(squares):
+            x = (i * 97 + t * (150 + i * 7)) % w
+            y = (i * 53 + t * (90 + i * 5)) % h
+            canvas.coords(square, x, y, x + 80, y + 80)
+            canvas.itemconfigure(square, fill="#%02x%02x%02x" % ((i * 37 + n * 3) % 256, (i * 91 + n * 5) % 256,
+                                                                 (i * 13 + n * 7) % 256))
+        canvas.itemconfigure(label, text="frame %d   %.2f s" % (n, t))
+        root.after(16, tick)
+
+    tick()
+    root.mainloop()
+
+
 QUERIES = {"foreground": foreground, "hotkeys": taken_hotkeys, "focus_window": focus_window, "press_keys": press_keys,
-           "raise_exe": raise_exe, "keyboard_layout": keyboard_layout, "play_tone": play_tone}
+           "raise_exe": raise_exe, "keyboard_layout": keyboard_layout, "play_tone": play_tone, "motion": motion}
 
 
 def on_desktop(name, arg):
@@ -716,6 +769,13 @@ def op_keyboard_layout(req):
     if not WINDOWS:
         return {"switched": False, "why": "only on Windows"}
     return on_desktop("keyboard_layout", {"pids": processes_of(State.exe), "klid": req["klid"]})
+
+
+def op_motion(req):
+    arg = {"secs": float(req.get("secs", 60))}
+    # On Windows from the logged-in desktop: nothing drawn from sshd's
+    # session 0 would be on the screen that is captured.
+    return on_desktop("motion", arg) if WINDOWS else motion(arg)
 
 
 def op_play_tone(req):
@@ -873,7 +933,8 @@ def op_crashes(req):
 OPS = {"hello": op_hello, "crashes": op_crashes, "start": op_start, "stop": op_stop, "alive": op_alive,
        "foreground": op_foreground, "hotkeys": op_hotkeys, "focus_window": op_focus_window,
        "press_keys": op_press_keys, "raise_exe": op_raise_exe, "keyboard_layout": op_keyboard_layout,
-       "play_tone": op_play_tone, "set_resolution": op_set_resolution, "pilot": op_pilot, "log": op_log}
+       "play_tone": op_play_tone, "set_resolution": op_set_resolution, "pilot": op_pilot, "log": op_log,
+       "motion": op_motion}
 
 
 def main():
@@ -895,6 +956,8 @@ if __name__ == "__main__":
         with open(sys.argv[2]) as f:
             spec = json.load(f)
         spawn_windows(spec["exe"], dict(os.environ, **spec["env"]), spec["stdout"])
+    elif sys.argv[1:2] == ["--motion"]:
+        run_motion(float(sys.argv[2]))
     elif sys.argv[1:2] == ["--query"]:
         out = os.path.join(work_dir(), sys.argv[2] + ".json")
         with open(out + ".in") as f:

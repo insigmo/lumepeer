@@ -37,6 +37,7 @@ pub mod audit_store;
 pub mod clipboard_os;
 pub mod config;
 pub mod connection_history;
+pub mod datagram_video;
 pub mod disk;
 pub mod invite_store;
 pub mod media_stats;

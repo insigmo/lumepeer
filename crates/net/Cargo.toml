@@ -23,6 +23,9 @@ noq = "=1.3.0"
 # names that `noq` does not re-export (`RttEstimator`): the loss-tolerant
 # controller of ADR 0144 implements that trait. Same version `noq` resolves.
 noq-proto = "=1.3.0"
+# The buffer type QUIC datagrams are sent and received as (ADR 0189). Already
+# in the dependency tree via `noq`; the same major version it resolves to.
+bytes = "1"
 tokio.workspace = true
 serde.workspace = true
 serde-big-array.workspace = true

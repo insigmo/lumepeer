@@ -24,6 +24,8 @@
 
 use iroh::endpoint::Connection as IrohConnection;
 use lumepeer_core::NodeId;
+
+use crate::error::{NetError, Result};
 use noq::{
     AcceptBi, AcceptUni, Connection as ObfuscatedConnection, ConnectionError, OpenBi, OpenUni,
     VarInt,
@@ -159,6 +161,50 @@ impl PeerConnection {
         }
     }
 
+    /// The largest datagram the connection takes right now, or `None` when
+    /// the peer does not take datagrams at all (RFC 9221; ADR 0189).
+    ///
+    /// Follows the path's discovered MTU, so it is read again for every frame.
+    #[must_use]
+    pub fn max_datagram_size(&self) -> Option<usize> {
+        match &self.transport {
+            Transport::Iroh(connection) => connection.max_datagram_size(),
+            Transport::Obfuscated(connection) => connection.max_datagram_size(),
+        }
+    }
+
+    /// Sends one unreliable datagram, waiting for room in the send buffer
+    /// rather than dropping an older one queued there (ADR 0189): every
+    /// datagram of a frame is part of it, and the frame is only worth sending
+    /// whole.
+    ///
+    /// # Errors
+    /// `noq`'s own reason, so a caller can tell a datagram the path no
+    /// longer takes (`TooLarge`, after the MTU fell) from a connection that
+    /// is gone.
+    pub async fn send_datagram_wait(
+        &self,
+        data: Vec<u8>,
+    ) -> core::result::Result<(), noq::SendDatagramError> {
+        let data = bytes::Bytes::from(data);
+        match &self.transport {
+            Transport::Iroh(connection) => connection.send_datagram_wait(data).await,
+            Transport::Obfuscated(connection) => connection.send_datagram_wait(data).await,
+        }
+    }
+
+    /// Receives the next datagram the peer sent (ADR 0189).
+    ///
+    /// # Errors
+    /// [`NetError::Io`] once the connection has closed.
+    pub async fn read_datagram(&self) -> Result<bytes::Bytes> {
+        match &self.transport {
+            Transport::Iroh(connection) => connection.read_datagram().await,
+            Transport::Obfuscated(connection) => connection.read_datagram().await,
+        }
+        .map_err(|e| NetError::Io(e.to_string()))
+    }
+
     /// Closes the connection with an application close code (§18).
     pub fn close(&self, error_code: VarInt, reason: &[u8]) {
         match &self.transport {
@@ -245,6 +291,9 @@ pub struct PathSnapshot {
     pub cwnd: u64,
     /// Packets this path has lost since it opened.
     pub lost_packets: u64,
+    /// UDP datagrams this side has sent on this path since it opened, the
+    /// count `lost_packets` is a share of (ADR 0189).
+    pub sent_packets: u64,
     /// Times the congestion controller has backed off on this path.
     pub congestion_events: u64,
     /// The largest QUIC packet this path carries, as MTU discovery found it.
@@ -259,6 +308,7 @@ impl PathSnapshot {
             rtt: stats.rtt,
             cwnd: stats.cwnd,
             lost_packets: stats.lost_packets,
+            sent_packets: stats.udp_tx.datagrams,
             congestion_events: stats.congestion_events,
             current_mtu: stats.current_mtu,
             relay,

@@ -522,6 +522,7 @@ mod tests {
             rtt: ms(87),
             cwnd: 64_000,
             lost_packets: 3,
+            sent_packets: 300,
             congestion_events: 1,
             current_mtu: 1_400,
             relay: true,

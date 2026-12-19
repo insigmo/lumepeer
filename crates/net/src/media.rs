@@ -179,6 +179,70 @@ pub const STREAM_MIC: u8 = b'M';
 /// skips the stream, so the guest opens it without asking first.
 pub const STREAM_ACKS: u8 = b'K';
 
+/// First (and only) byte of the announcement frame on the guest's datagram
+/// stream (§11; ADR 0189). Guest to host, like [`STREAM_ACKS`]: every frame
+/// after the tag is a [`DatagramRequest`]. The guest opens it to offer to take
+/// the picture as datagrams; a host that predates it skips the stream, and
+/// the picture stays on its stream.
+pub const STREAM_DATAGRAMS: u8 = b'D';
+
+/// The one-byte frame the host writes on the picture's stream when the
+/// frames after it come as datagrams instead (ADR 0189).
+///
+/// Written only to a guest that offered, so a guest that cannot read it never
+/// sees it; and one byte is no picture payload, which starts with a 9-byte
+/// header.
+pub const DATAGRAM_SWITCH: u8 = b'D';
+
+/// What a guest says on its [`STREAM_DATAGRAMS`] stream (ADR 0189).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatagramRequest {
+    /// The guest can take the picture as datagrams of this layout version
+    /// (`video_datagram::DATAGRAM_VIDEO_VERSION`).
+    Offer {
+        /// The datagram layout the guest reads.
+        version: u8,
+    },
+    /// Frame `lost` could not be completed: the guest is waiting for an intra
+    /// frame after it.
+    Recover {
+        /// The frame given up.
+        lost: u64,
+    },
+}
+
+const DATAGRAM_OFFER: u8 = b'O';
+const DATAGRAM_RECOVER: u8 = b'R';
+
+impl DatagramRequest {
+    /// The frame this request is written as.
+    #[must_use]
+    pub fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Offer { version } => vec![DATAGRAM_OFFER, version],
+            Self::Recover { lost } => {
+                let mut out = vec![DATAGRAM_RECOVER];
+                out.extend_from_slice(&lost.to_le_bytes());
+                out
+            }
+        }
+    }
+
+    /// Parses one frame, or `None` for anything that is not a request this
+    /// build knows. Untrusted input on a network path: returns rather than
+    /// panics.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            [DATAGRAM_OFFER, version] => Some(Self::Offer { version: *version }),
+            [DATAGRAM_RECOVER, rest @ ..] => Some(Self::Recover {
+                lost: u64::from_le_bytes(rest.try_into().ok()?),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Serializes one acknowledgement: the count of video frames received so far,
 /// little endian (§11; ADR 0139).
 #[must_use]
@@ -436,5 +500,24 @@ mod tests {
         assert_eq!(decode_frame_ack(&[1, 2, 3]), None);
         assert_eq!(decode_frame_ack(&[0; 9]), None);
         assert_ne!(STREAM_ACKS, STREAM_MIC, "a host must tell the two apart");
+    }
+
+    #[test]
+    fn datagram_requests_round_trip_and_refuse_garbage() {
+        for request in [
+            DatagramRequest::Offer { version: 1 },
+            DatagramRequest::Recover { lost: 0 },
+            DatagramRequest::Recover { lost: u64::MAX },
+        ] {
+            assert_eq!(DatagramRequest::decode(&request.encode()), Some(request));
+        }
+        assert_eq!(DatagramRequest::decode(&[]), None);
+        assert_eq!(DatagramRequest::decode(b"O"), None);
+        assert_eq!(DatagramRequest::decode(b"O12"), None);
+        assert_eq!(DatagramRequest::decode(b"R1234567"), None);
+        assert_eq!(DatagramRequest::decode(b"X1"), None);
+        for tag in [STREAM_ACKS, STREAM_MIC, STREAM_AUDIO] {
+            assert_ne!(STREAM_DATAGRAMS, tag, "a host must tell the streams apart");
+        }
     }
 }

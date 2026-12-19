@@ -10385,6 +10385,7 @@ impl Actor {
             choice.builder(),
         );
         let acks = control.acks();
+        let datagram = control.datagram();
         self.media.insert(
             peer,
             MediaSession {
@@ -10408,7 +10409,7 @@ impl Actor {
         // is accepted by one pass that parks until it does; it is bounded by
         // the media session's own lifetime.
         let mic = Arc::clone(&self.audio_meters.entry(peer).or_default().mic);
-        crate::view::spawn_guest_streams(connection, tag, acks, mic);
+        crate::view::spawn_guest_streams(connection, tag, acks, datagram, mic);
     }
 
     /// Host side: tells `peer`'s guest, before the first frame, the codec its

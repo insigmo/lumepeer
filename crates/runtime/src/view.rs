@@ -51,12 +51,15 @@ use lumepeer_media::error::MediaError;
 use lumepeer_media::playout::AudioPlayer;
 use lumepeer_media::scale::{cursor_for_picture, fit_within, fit_within_budget, scale_to_percent};
 use lumepeer_net::{
-    PeerConnection, STREAM_ACKS, STREAM_MIC, accept_media_stream, decode_frame_ack,
-    encode_frame_ack, open_media_stream,
+    PeerConnection, STREAM_ACKS, STREAM_DATAGRAMS, STREAM_MIC, accept_media_stream,
+    decode_frame_ack, encode_frame_ack, open_media_stream,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::datagram_video::{
+    Arrival, DatagramSender, DatagramVideo, PictureCadence, PictureSource,
+};
 use crate::media_stats::{ArrivalStats, EncodeReport, EncodeStats, MediaStatsSnapshot};
 
 /// Microseconds in a second, for turning a frame rate into a delay.
@@ -162,6 +165,10 @@ pub struct EncodeControl {
     /// loop waits on rather than queueing frames the link cannot carry yet
     /// (ADR 0139). Fed by [`spawn_guest_streams`].
     acks: Arc<FrameAcks>,
+    /// What the guest's datagram stream asked for: the picture as datagrams,
+    /// and keyframes for frames it lost (ADR 0189). Fed by
+    /// [`spawn_guest_streams`].
+    datagram: Arc<DatagramVideo>,
 }
 
 impl EncodeControl {
@@ -169,11 +176,13 @@ impl EncodeControl {
     /// guest said it will draw the cursor itself (§11; `FEATURE_CURSOR_SHAPE`).
     #[must_use]
     pub fn new(peer: NodeId, cursors: Option<mpsc::Sender<(NodeId, CursorShapeData)>>) -> Self {
+        let keyframe = Arc::new(AtomicBool::new(false));
         Self {
             acks: Arc::new(FrameAcks::default()),
+            datagram: Arc::new(DatagramVideo::new(Arc::clone(&keyframe))),
             peer,
             cursors,
-            keyframe: Arc::new(AtomicBool::new(false)),
+            keyframe,
             feedback: Arc::new(Mutex::new(None)),
             target: Arc::new(Mutex::new(QualityTarget::default())),
             manual_cap: Arc::new(Mutex::new(None)),
@@ -196,6 +205,12 @@ impl EncodeControl {
     #[must_use]
     pub fn acks(&self) -> Arc<FrameAcks> {
         Arc::clone(&self.acks)
+    }
+
+    /// Where the guest's datagram requests go (ADR 0189).
+    #[must_use]
+    pub fn datagram(&self) -> Arc<DatagramVideo> {
+        Arc::clone(&self.datagram)
     }
 
     /// Resolves once the picture's stream is open on the media connection
@@ -1455,7 +1470,15 @@ pub(crate) fn spawn_encode_loop_with(
         // Held so the writer dies with this loop: it owns the media stream,
         // and a writer outliving the encoder would keep the session's stream
         // open with nothing behind it.
-        let _writer_task = AbortOnDrop(spawn_media_writer(writer, frames_rx, tag.clone()));
+        // It also owns the move to datagrams, once the guest offers
+        // (ADR 0189): frames are numbered there, in the order they are sent.
+        let datagrams = DatagramSender::new(connection.clone(), control.datagram(), tag.clone());
+        let _writer_task = AbortOnDrop(spawn_media_writer(
+            writer,
+            datagrams,
+            frames_rx,
+            tag.clone(),
+        ));
         // As fast as the host's display refreshes, and the encoder is told
         // the same figure — it budgets each frame by it (ADR 0136, ADR 0188).
         // Asked again every `DISPLAY_RATE_RECHECK` while the loop runs, so a
@@ -2544,14 +2567,19 @@ struct WriteJob {
 /// why the recorder rides the job rather than being consulted here: the frame
 /// the guest is sent and the frame that is recorded must be the same one, and
 /// the actor may swap the recorder at any moment.
+///
+/// The stream stays the writer's after the picture moves to datagrams
+/// (ADR 0189): nothing more is written on it, and its end is still how the
+/// guest learns the picture ended.
 fn spawn_media_writer(
     mut writer: lumepeer_net::MediaFrameWriter<iroh::endpoint::SendStream>,
+    mut datagrams: DatagramSender,
     mut jobs: mpsc::Receiver<WriteJob>,
     tag: String,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(job) = jobs.recv().await {
-            if let Err(error) = writer.write_frame(&encode_media_payload(&job.frame)).await {
+            if let Err(error) = datagrams.write(&mut writer, &job.frame).await {
                 tracing::info!(peer = %tag, %error, "media stream ended");
                 return;
             }
@@ -3199,9 +3227,13 @@ async fn dial_media(
     reason = "one pass over one received frame — count, acknowledge, report,               parse, hand to whichever side decodes — in the order it must happen"
 )]
 async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bool {
-    let Some((connection, mut reader)) = dial_media(target).await else {
+    let Some((connection, reader)) = dial_media(target).await else {
         return false;
     };
+    // The picture's stream, or the datagrams the host moves it to once this
+    // guest has offered (ADR 0189).
+    let mut source = PictureSource::new(connection.clone(), reader, target.tag.clone());
+    let mut cadence = PictureCadence::new(Instant::now());
     target.bitstream.restart_stats();
     target.bitstream.note_path(connection.path_snapshot());
     let path_source = connection.clone();
@@ -3236,8 +3268,8 @@ async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bo
     let mut last_keyframe_ask: Option<Instant> = None;
 
     loop {
-        let payload = match reader.read_frame().await {
-            Ok(payload) => payload,
+        let arrival = match source.next().await {
+            Ok(arrival) => arrival,
             Err(error) => {
                 tracing::debug!(peer = %target.tag, %error, "media stream ended");
                 return produced;
@@ -3245,24 +3277,48 @@ async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bo
         };
         // Counted on arrival, before anything is made of it: the host counts
         // what it wrote, and a frame the decoder then refuses still arrived.
-        received_tx.send_modify(|count| *count = count.saturating_add(1));
-        window.received(payload.len());
+        // On datagrams, a frame given up is settled too (ADR 0189).
+        received_tx.send_replace(source.settled());
+        let now = Instant::now();
+        cadence.log_due(now, &target.tag, &source);
+        let picture = match arrival {
+            Arrival::Payload(payload) => {
+                window.received(payload.len());
+                // A header with no picture is a frame the host's encoder
+                // skipped to hold its bitrate, which hosts before ADR 0144
+                // still sent: nothing was lost and nothing is wrong.
+                if payload.len() == MEDIA_PAYLOAD_HEADER_BYTES {
+                    None
+                } else if let Some(encoded) = decode_media_payload(&payload) {
+                    Some((encoded, payload.len()))
+                } else {
+                    tracing::warn!(peer = %target.tag, "dropping a malformed media payload");
+                    window.lost();
+                    None
+                }
+            }
+            Arrival::Frame(encoded) => {
+                let bytes = encoded.data.len();
+                window.received(bytes);
+                Some((encoded, bytes))
+            }
+            // Lost for good, or behind a loss until a keyframe: what the
+            // adaptive controller hears as loss (ADR 0189 decision 5).
+            Arrival::Unshown(count) => {
+                window.unshown(count);
+                cadence.unshown(count);
+                None
+            }
+        };
         if let Some(report) = window.due() {
             send_report(target, report);
             target.bitstream.note_path(path_source.path_snapshot());
         }
-        // A header with no picture is a frame the host's encoder skipped to
-        // hold its bitrate, which hosts before ADR 0144 still sent: nothing
-        // was lost and nothing is wrong.
-        if payload.len() == MEDIA_PAYLOAD_HEADER_BYTES {
-            continue;
-        }
-        let Some(encoded) = decode_media_payload(&payload) else {
-            tracing::warn!(peer = %target.tag, "dropping a malformed media payload");
-            window.lost();
+        let Some((encoded, wire_bytes)) = picture else {
             continue;
         };
-        target.bitstream.note_arrival(&encoded, payload.len());
+        cadence.shown(now);
+        target.bitstream.note_arrival(&encoded, wire_bytes);
 
         // The window decodes for itself, or has not said yet. Either way the
         // bitstream goes straight through: no worker process, no RGBA, no
@@ -3460,6 +3516,13 @@ impl ReceptionWindow {
     /// One payload could not be turned into a picture.
     fn lost(&mut self) {
         self.lost = self.lost.saturating_add(1);
+    }
+
+    /// `count` frames sent as datagrams will not be shown: each was sent and
+    /// lost, as far as the picture goes (ADR 0189).
+    fn unshown(&mut self, count: u64) {
+        self.frames = self.frames.saturating_add(count);
+        self.lost = self.lost.saturating_add(count);
     }
 
     /// The report for this window, if it has run its course; starts the next
@@ -4079,6 +4142,7 @@ pub fn spawn_guest_streams(
     connection: PeerConnection,
     tag: String,
     acks: Arc<FrameAcks>,
+    datagram: Arc<DatagramVideo>,
     mic: Arc<AudioMeter>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -4096,6 +4160,7 @@ pub fn spawn_guest_streams(
                 reader,
                 tag.clone(),
                 Arc::clone(&acks),
+                Arc::clone(&datagram),
                 Arc::clone(&mic),
             ));
         }
@@ -4107,11 +4172,15 @@ async fn serve_guest_stream(
     mut reader: lumepeer_net::MediaFrameReader<iroh::endpoint::RecvStream>,
     tag: String,
     acks: Arc<FrameAcks>,
+    datagram: Arc<DatagramVideo>,
     mic: Arc<AudioMeter>,
 ) {
     match reader.read_frame().await {
         Ok(kind) if kind == [STREAM_MIC] => play_guest_mic(reader, tag, &mic).await,
         Ok(kind) if kind == [STREAM_ACKS] => read_frame_acks(reader, &acks, &tag).await,
+        Ok(kind) if kind == [STREAM_DATAGRAMS] => {
+            crate::datagram_video::serve_datagram_requests(reader, &datagram, &tag).await;
+        }
         Ok(_) => tracing::debug!(peer = %tag, "skipping an unannounced media stream"),
         Err(error) => {
             tracing::debug!(peer = %tag, %error, "a guest stream ended before saying what it carries");
@@ -5870,6 +5939,7 @@ mod tests {
             host_side.clone(),
             "test-peer".to_owned(),
             control.acks(),
+            control.datagram(),
             Arc::default(),
         );
         let (faults, _faults_rx) = mpsc::channel(4);
@@ -5937,6 +6007,143 @@ mod tests {
             "an acknowledging guest was shown a picture {fresh:?} old, not much fresher than \
              the {queued:?} of one that does not acknowledge"
         );
+    }
+
+    /// A host's encode loop and a guest's media connection, over real QUIC
+    /// on loopback, for the datagram path (ADR 0189). `reads_requests` is
+    /// whether the host accepts what the guest opens — a host that predates
+    /// the datagram stream is one that never reads the offer.
+    async fn datagram_session(
+        reads_requests: bool,
+        bytes: usize,
+    ) -> (
+        PeerConnection,
+        lumepeer_net::MediaFrameReader<iroh::endpoint::RecvStream>,
+        Vec<AbortOnDrop>,
+        [lumepeer_net::PeerEndpoint; 2],
+    ) {
+        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let (dialed, accepted) = tokio::join!(
+            guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
+            host.accept()
+        );
+        let guest_side = dialed.unwrap();
+        let host_side = accepted.unwrap().unwrap();
+
+        let peer = guest.node_id();
+        let capture: SharedCapture = Arc::new(Mutex::new(CaptureController::new(
+            Box::new(StampingCapturer {
+                epoch: Instant::now(),
+            }),
+            lumepeer_media::capture::CaptureTarget::PrimaryDisplay,
+        )));
+        lock_capture(&capture).add_viewer(peer).unwrap();
+        let control = EncodeControl::new(peer, None);
+        let mut tasks = Vec::new();
+        if reads_requests {
+            tasks.push(AbortOnDrop(spawn_guest_streams(
+                host_side.clone(),
+                "test-peer".to_owned(),
+                control.acks(),
+                control.datagram(),
+                Arc::default(),
+            )));
+        }
+        let (faults, _faults_rx) = mpsc::channel(4);
+        tasks.push(AbortOnDrop(spawn_encode_loop_with(
+            host_side,
+            capture,
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            VideoCodec::H264,
+            peer,
+            faults,
+            control,
+            move |_| Ok(Box::new(StampEncoder { bytes })),
+        )));
+        let reader = accept_media_stream(&guest_side).await.unwrap();
+        (guest_side, reader, tasks, [host, guest])
+    }
+
+    /// ADR 0189: a guest that offers is switched to datagrams, and every
+    /// frame — each larger than one datagram — arrives whole, acknowledged
+    /// as it settles.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_that_offers_gets_the_picture_as_datagrams() {
+        let (guest_side, reader, _tasks, _endpoints) = datagram_session(true, 20_000).await;
+        let mut source = PictureSource::new(guest_side.clone(), reader, "test-peer".to_owned());
+        let (settled_tx, settled_rx) = watch::channel(0u64);
+        let _acks = AbortOnDrop(spawn_frame_acks(
+            guest_side,
+            settled_rx,
+            "test-peer".to_owned(),
+        ));
+        let mut frames = 0;
+        let mut payloads = 0;
+        while frames < 20 {
+            let arrival = tokio::time::timeout(Duration::from_secs(10), source.next())
+                .await
+                .unwrap()
+                .unwrap();
+            settled_tx.send_replace(source.settled());
+            match arrival {
+                Arrival::Frame(frame) => {
+                    assert_eq!(frame.data, vec![7; 20_000]);
+                    frames += 1;
+                }
+                Arrival::Payload(_) => payloads += 1,
+                Arrival::Unshown(count) => panic!("{count} frames lost on loopback"),
+            }
+        }
+        assert!(source.on_datagrams());
+        let stats = source.stats().unwrap();
+        // Larger than any datagram, so every frame is several, parity included.
+        assert!(stats.packets > 20 * 3, "{stats:?}");
+        assert_eq!(stats.frames, 20);
+        assert_eq!(stats.lost, 0);
+        // Frame ids continue the stream's count across the switch.
+        assert_eq!(source.settled(), payloads + 20);
+    }
+
+    /// ADR 0189 decision 6: a host that never reads the offer — one that
+    /// predates it — keeps the picture on its stream, and the guest reads it
+    /// there as it always did.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_that_never_reads_the_offer_keeps_the_picture_on_its_stream() {
+        let (guest_side, reader, _tasks, _endpoints) = datagram_session(false, 3_000).await;
+        let mut source = PictureSource::new(guest_side, reader, "test-peer".to_owned());
+        for _ in 0..10 {
+            let arrival = tokio::time::timeout(Duration::from_secs(10), source.next())
+                .await
+                .unwrap()
+                .unwrap();
+            let Arrival::Payload(payload) = arrival else {
+                panic!("not a stream payload: {arrival:?}");
+            };
+            assert_eq!(decode_media_payload(&payload).unwrap().data, vec![7; 3_000]);
+        }
+        assert!(!source.on_datagrams());
+        assert_eq!(source.settled(), 10);
+    }
+
+    /// ADR 0189 decision 6: a guest that does not offer — one that predates
+    /// the datagram path, or runs with `LUMEPEER_MEDIA_STREAM_ONLY` — never
+    /// sees the switch frame, only pictures.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_that_does_not_offer_never_sees_the_switch() {
+        let (_guest_side, mut reader, _tasks, _endpoints) = datagram_session(true, 3_000).await;
+        for _ in 0..10 {
+            let payload = tokio::time::timeout(Duration::from_secs(10), reader.read_frame())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(decode_media_payload(&payload).unwrap().data, vec![7; 3_000]);
+        }
     }
 
     /// An encoder that takes `took` over every picture, and hands back an
@@ -6158,6 +6365,7 @@ mod tests {
             host_side.clone(),
             "test-peer".to_owned(),
             control.acks(),
+            control.datagram(),
             Arc::default(),
         );
         let (faults, _faults_rx) = mpsc::channel(4);
