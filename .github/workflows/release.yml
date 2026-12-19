@@ -713,3 +713,39 @@ jobs:
           } >> "${NOTES_FILE}"
 
           gh release edit "${TAG}" --notes-file "${NOTES_FILE}"
+
+  # Every Cargo.lock change gives each job a new cache key, and the entry it
+  # replaces stays until GitHub evicts something to stay under the 10 GB the
+  # repository gets. Twice (2026-12-12 and 2026-12-15) what it evicted was the
+  # release rows' caches, so the next release built them from nothing. This
+  # keeps the newest master entry of each kind — a key less its last two
+  # parts: the environment and lockfile hashes of `rust-cache`, the image
+  # version and source hash of the libaom cache — and deletes the rest. It
+  # runs after every job that saves a cache has finished.
+  prune-caches:
+    needs: [guard, ci, build]
+    if: ${{ !cancelled() && needs.guard.outputs.proceed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          declare -A NEWEST
+          while IFS=$'\t' read -r ID KEY; do
+            KIND="${KEY%-*}"
+            KIND="${KIND%-*}"
+            if [[ -z "${NEWEST[${KIND}]:-}" ]]; then
+              NEWEST[${KIND}]="${KEY}"
+              continue
+            fi
+            echo "deleting ${KEY} (superseded by ${NEWEST[${KIND}]})"
+            gh cache delete "${ID}" --repo "${GITHUB_REPOSITORY}" || echo "::warning::could not delete ${KEY}"
+          done < <(gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master \
+                     --sort created_at --order desc --limit 500 --json id,key \
+                   | jq -r '.[] | [.id, .key] | @tsv')
+          gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage" \
+            --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1048576 | floor) MB"'

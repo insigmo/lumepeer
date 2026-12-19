@@ -158,10 +158,20 @@ jobs:
       # on this OS, not just the first.
       - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
         if: matrix.part != 'test'
+      # nextest runs every test binary's tests side by side, each in its own
+      # process; `cargo test` runs the binaries one after another, so a
+      # runner's cores sat idle while one binary's last slow tests finished.
       # Two tests at a time on macOS: its runner has three cores, and the
       # runtime suite's few hundred real-endpoint tests three at a time there
       # timed out on whichever ran slowest — a different one each run.
-      - run: cargo test --workspace --no-fail-fast ${{ runner.os == 'macOS' && '-- --test-threads=2' || '' }}
+      - uses: taiki-e/install-action@v2
+        if: matrix.part != 'clippy'
+        with:
+          tool: cargo-nextest
+      - run: cargo nextest run --workspace --no-fail-fast ${{ runner.os == 'macOS' && '--test-threads=2' || '' }}
+        if: ${{ !cancelled() && matrix.part != 'clippy' }}
+      # nextest does not run doc tests.
+      - run: cargo test --workspace --doc
         if: ${{ !cancelled() && matrix.part != 'clippy' }}
       # The encode loop's wall-clock pacing tests (ADR 0136, 0139, 0144) are
       # `#[ignore]`d in the run above, where hundreds of other tests share the
