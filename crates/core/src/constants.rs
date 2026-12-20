@@ -899,9 +899,9 @@ pub const MEDIA_QUEUE_SLACK_MAX_MS: u64 = 50;
 /// The most the allowance of [`MEDIA_QUEUE_SLACK_MAX_MS`] may widen for a link
 /// whose own delay varies (§11; ADR 0144).
 ///
-/// The allowance is twice the link's recent jitter — how much longer its
-/// acknowledgements take than its best case, on average — whenever that is
-/// more than two frame intervals. A Wi-Fi path between two homes measured
+/// The allowance is what nine in ten of the link's recent acknowledgements
+/// took over the quickest one around them (ADR 0191), whenever that is more
+/// than two frame intervals. A Wi-Fi path between two homes measured
 /// 215–311 ms a round trip within seconds on 2026-10-07, and held to 50 ms
 /// over its best case, the host stopped producing frames for every
 /// acknowledgement that came in late by chance: 5–15 frames a second on a link
@@ -916,6 +916,15 @@ pub const MEDIA_QUEUE_JITTER_SLACK_MAX_MS: u64 = 200;
 /// a session moved onto a slower path (ADR 0134) stops being held to the old
 /// path's round trip within seconds.
 pub const MEDIA_ACK_BEST_WINDOW_MS: u64 = 5_000;
+/// How far back the quickest acknowledgement is looked for when telling a
+/// queue from jitter (§11; ADR 0191).
+///
+/// Not in the design doc. A queue delays every frame behind it, so even the
+/// quickest acknowledgement of a quarter of a second is late; a path that
+/// merely varies lets one through on time. Shorter, and one Wi-Fi retry covers
+/// the whole window; longer, and a real queue stands that much longer before
+/// it counts.
+pub const MEDIA_ACK_FLOOR_WINDOW_MS: u64 = 250;
 
 /// Maximum UTF-8 byte length of one chat message (§9.2). Chat rides the
 /// control channel, so it must always stay well under
