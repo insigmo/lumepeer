@@ -39,6 +39,7 @@ import {
   paintCursor,
   paintFrame,
   pictureBox,
+  pictureOverflows,
   POINTER_BUTTON_LOGICAL_BASE,
   POINTER_BUTTON_PAN,
   remotePointer,
@@ -315,14 +316,21 @@ describe('view window: input listeners follow the live grant', () => {
     ]);
   });
 
-  it('keeps the middle button local: it pans, and never reaches the host', () => {
+  it('forwards a middle click that no pan claimed, and stops the local autoscroll', () => {
     const { canvas, input, calls } = surface();
     input.setEnabled(true);
-    canvas.dispatchEvent(
-      new MouseEvent('pointerdown', { button: POINTER_BUTTON_PAN, bubbles: true }),
-    );
+    const press = new MouseEvent('pointerdown', {
+      button: POINTER_BUTTON_PAN,
+      bubbles: true,
+      cancelable: true,
+    });
+    canvas.dispatchEvent(press);
     canvas.dispatchEvent(new MouseEvent('pointerup', { button: POINTER_BUTTON_PAN, bubbles: true }));
-    expect(calls).toEqual([]);
+    expect(press.defaultPrevented).toBe(true);
+    expect(calls).toEqual([
+      `press ${logicalOfButton(POINTER_BUTTON_PAN)} 0 0 true`,
+      `press ${logicalOfButton(POINTER_BUTTON_PAN)} 0 0 false`,
+    ]);
   });
 
   it('keeps Ctrl+wheel local: it zooms, and is not a scroll on the host', () => {
@@ -708,6 +716,13 @@ describe('view window: display modes', () => {
     expect(panned.offsetX).toBeCloseTo((1920 - 960) / 2);
     expect(panned.offsetY).toBeCloseTo(-(1080 - 720) / 2);
   });
+
+  it('says a fitted picture does not overflow and a 1:1 one does', () => {
+    expect(pictureOverflows(defaultLayout(), frame, viewport, 1)).toBe(false);
+    expect(pictureOverflows(defaultLayout(), frame, viewport, 1.25)).toBe(false);
+    const actual: ViewLayout = { mode: 'actual', scale: 1, offsetX: 0, offsetY: 0 };
+    expect(pictureOverflows(actual, frame, viewport, 1)).toBe(true);
+  });
 });
 
 describe('view window: pointer mapping', () => {
@@ -775,7 +790,7 @@ describe('view window: pointer mapping', () => {
 });
 
 describe('view window: panning', () => {
-  function panSurface(): {
+  function panSurface(overflows = true): {
     surface: HTMLElement;
     layout: ViewLayout;
     stop: () => void;
@@ -794,6 +809,7 @@ describe('view window: panning', () => {
             offsetY: state.layout.offsetY + dy,
           };
         },
+        canPan: () => overflows,
       },
       container,
     );
@@ -818,6 +834,25 @@ describe('view window: panning', () => {
       pan.surface.dispatchEvent(new MouseEvent('pointerup', {}));
       pan.surface.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 400 }));
       expect(pan.layout.offsetX).toBe(30);
+    } finally {
+      pan.stop();
+    }
+  });
+
+  it('leaves the middle button to the host while the picture fits the window', () => {
+    const pan = panSurface(false);
+    try {
+      const press = new MouseEvent('pointerdown', {
+        button: POINTER_BUTTON_PAN,
+        clientX: 10,
+        clientY: 10,
+        cancelable: true,
+      });
+      pan.surface.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(false);
+      pan.surface.dispatchEvent(new MouseEvent('pointermove', { clientX: 40, clientY: 25 }));
+      expect(pan.layout.offsetX).toBe(0);
+      expect(pan.layout.offsetY).toBe(0);
     } finally {
       pan.stop();
     }

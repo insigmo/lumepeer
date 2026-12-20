@@ -369,6 +369,22 @@ export function clampPan(
 }
 
 /**
+ * Whether the picture is larger than the window, so a pan has somewhere to go.
+ *
+ * Half a CSS pixel of slack: `fit` computes its scale from the window and can
+ * land a rounding error past the edge, which is not a picture anyone can pan.
+ */
+export function pictureOverflows(
+  layout: ViewLayout,
+  frame: { width: number; height: number },
+  viewport: { width: number; height: number },
+  devicePixelRatio: number,
+): boolean {
+  const { width, height } = displaySize(layout, frame, viewport, devicePixelRatio);
+  return width > viewport.width + 0.5 || height > viewport.height + 0.5;
+}
+
+/**
  * Applies a zoom step, switching the layout into `scaled` and keeping the
  * scale the operator was already looking at as the starting point.
  *
@@ -930,19 +946,22 @@ export class ViewInput {
   };
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    // The middle button pans locally and never reaches the host, which is
-    // what makes panning possible at all: the left button belongs to the
-    // remote machine. `defaultPrevented` covers the other pan gesture —
-    // space with the left button — which `installPan` claims in the capture
-    // phase before this listener runs.
-    if (event.button === POINTER_BUTTON_PAN || event.defaultPrevented) {
+    // A pan gesture — the middle button over a picture larger than the
+    // window, or space with the left button — is claimed by `installPan` in
+    // the capture phase before this listener runs, and stays local.
+    if (event.defaultPrevented) {
       return;
+    }
+    // A middle press that reaches the host must not also start the
+    // browser's own middle-click autoscroll here.
+    if (event.button === POINTER_BUTTON_PAN) {
+      event.preventDefault();
     }
     this.sink.press(logicalOfButton(event.button), 0, modifiersOf(event), true);
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (event.button === POINTER_BUTTON_PAN || event.defaultPrevented) {
+    if (event.defaultPrevented) {
       return;
     }
     this.sink.press(logicalOfButton(event.button), 0, modifiersOf(event), false);
@@ -1058,7 +1077,11 @@ export class ViewInput {
   }
 }
 
-/** Pointer button that pans locally instead of reaching the host: middle. */
+/**
+ * Pointer button that pans locally when the picture is larger than the
+ * window: middle. Over a picture that fits there is nothing to pan, and the
+ * press reaches the host like any other button.
+ */
 export const POINTER_BUTTON_PAN = 1;
 
 /** What a pan gesture needs to know and to change. */
@@ -1067,6 +1090,11 @@ export interface PanHost {
   layout(): ViewLayout;
   /** Moves the picture by `dx`/`dy` CSS pixels. */
   panBy(dx: number, dy: number): void;
+  /**
+   * Whether the picture is larger than the window. Only then does the middle
+   * button pan; otherwise it belongs to the host.
+   */
+  canPan(): boolean;
 }
 
 /**
@@ -1077,9 +1105,12 @@ export interface PanHost {
  * gesture that stole it would make the picture unusable for the thing it is
  * there for.
  *
- * The pointer half takes nothing from the host: the middle button is not
- * forwarded at all, and a space-drag is claimed in the capture phase so the
- * left press never reaches {@link ViewInput}. The space *key* is a different
+ * The pointer half takes nothing from the host it does not need: the middle
+ * button is claimed only while the picture is larger than the window, and
+ * otherwise reaches the host like any other button (a host's own middle
+ * click — paste on X11, open in a new tab, close a tab — would be lost
+ * otherwise). A space-drag is claimed in the capture phase so the left press
+ * never reaches {@link ViewInput}. The space *key* is a different
  * matter — it is a real key the operator pressed and it still travels, which
  * is why the middle button is the gesture the help text names first.
  *
@@ -1090,7 +1121,7 @@ export function installPan(surface: HTMLElement, host: PanHost, keyboard: EventT
   let dragging: { x: number; y: number } | null = null;
 
   const isPanGesture = (event: PointerEvent): boolean =>
-    event.button === POINTER_BUTTON_PAN || (spaceHeld && event.button === 0);
+    (event.button === POINTER_BUTTON_PAN && host.canPan()) || (spaceHeld && event.button === 0);
 
   const onKeyDown = (event: Event): void => {
     if ((event as KeyboardEvent).code === 'Space') {

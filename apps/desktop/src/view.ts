@@ -56,6 +56,7 @@ import {
   paintCursor,
   paintFrame,
   pictureBox,
+  pictureOverflows,
   recordingBadge,
   streamSizeFor,
   suppressContextMenu,
@@ -1040,6 +1041,8 @@ async function main(): Promise<void> {
           layout = { ...layout, offsetX: layout.offsetX + dx, offsetY: layout.offsetY + dy };
           applyLayout();
         },
+        canPan: () =>
+          pictureOverflows(layout, frameSize, viewportBox(), window.devicePixelRatio || 1),
       },
       document,
     );
