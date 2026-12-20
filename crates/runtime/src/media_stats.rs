@@ -290,6 +290,7 @@ pub struct EncodeStats {
     keyframes: u32,
     skipped: u32,
     held: u32,
+    held_for: Duration,
     bytes: u64,
     capture: Stage,
     scale: Stage,
@@ -308,6 +309,7 @@ impl EncodeStats {
             keyframes: 0,
             skipped: 0,
             held: 0,
+            held_for: Duration::ZERO,
             bytes: 0,
             capture: Stage::EMPTY,
             scale: Stage::EMPTY,
@@ -322,10 +324,11 @@ impl EncodeStats {
         self.skipped = self.skipped.saturating_add(1);
     }
 
-    /// A tick held back because the guest had not yet acknowledged enough of
-    /// what was already sent (ADR 0139).
-    pub const fn held(&mut self) {
+    /// A tick held back for `took` because the guest had not yet acknowledged
+    /// enough of what was already sent (ADR 0139).
+    pub const fn held(&mut self, took: Duration) {
         self.held = self.held.saturating_add(1);
+        self.held_for = self.held_for.saturating_add(took);
     }
 
     /// Capture produced a picture, after `took` (which includes waiting for
@@ -370,6 +373,12 @@ impl EncodeStats {
             keyframes: self.keyframes,
             skipped: self.skipped,
             held: self.held,
+            held_percent: saturate(
+                u64::try_from(self.held_for.as_millis())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(100)
+                    / millis,
+            ),
             width: self.width,
             height: self.height,
             capture_ms_avg: self.capture.avg_ms(),
@@ -400,6 +409,8 @@ pub struct EncodeReport {
     /// Ticks held back because the guest had not yet acknowledged enough of
     /// what was already on its way (ADR 0139).
     pub held: u32,
+    /// The time those ticks took, in percent of the period.
+    pub held_percent: u32,
     /// Size of the last picture handed to the encoder.
     pub width: u32,
     /// See [`Self::width`].
@@ -549,8 +560,8 @@ mod tests {
             );
         }
         stats.skipped();
-        stats.held();
-        stats.held();
+        stats.held(ms(400));
+        stats.held(ms(600));
         assert!(stats.due(start + ms(4_999)).is_none());
 
         let report = stats.due(start + ENCODE_STATS_PERIOD).unwrap();
@@ -559,6 +570,7 @@ mod tests {
         assert_eq!(report.keyframes, 1);
         assert_eq!(report.skipped, 1);
         assert_eq!(report.held, 2);
+        assert_eq!(report.held_percent, 20, "one second of the five");
         assert_eq!((report.width, report.height), (1920, 1080));
         assert!((report.encode_ms_avg - 9.0).abs() < 0.01);
         assert!((report.encode_ms_max - 10.0).abs() < 0.01);

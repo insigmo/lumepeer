@@ -38,8 +38,8 @@ use lumepeer_core::constants::{
 };
 use lumepeer_core::protocol::{CursorShapeData, MediaUnavailableReason};
 use lumepeer_media::abr::{
-    AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkPressure, QualityTarget, ReceiverFeedback,
-    ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
+    AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkCause, LinkMove, LinkPressure,
+    QualityTarget, ReceiverFeedback, ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
 };
 use lumepeer_media::audio_meter::AudioMeter;
 use lumepeer_media::capture::{CaptureController, Frame, InputInjector, PixelFormat};
@@ -1673,6 +1673,7 @@ pub(crate) fn spawn_encode_loop_with(
                     connection.path_snapshot(),
                     acks.best(),
                     acks.slack(interval),
+                    acks.take_report(tick_started),
                     speed.cap_percent(),
                     link.cap_kbps(),
                 );
@@ -1683,20 +1684,28 @@ pub(crate) fn spawn_encode_loop_with(
             let link_moved = if control.manual_cap().is_some() {
                 link.due(tick_started, target.bitrate_kbps, target.fps)
             } else {
-                link.release().then_some(target.bitrate_kbps)
+                link.release().then_some(LinkMove {
+                    kbps: target.bitrate_kbps,
+                    cause: LinkCause::Released,
+                    held_percent: 0,
+                    sent_kbps: 0,
+                })
             };
-            if let Some(kbps) = link_moved {
-                match encoder.set_bitrate(kbps) {
+            if let Some(moved) = link_moved {
+                match encoder.set_bitrate(moved.kbps) {
                     Ok(()) => tracing::info!(
                         peer = %tag,
-                        kbps,
+                        kbps = moved.kbps,
                         capped = link.cap_kbps().is_some(),
+                        cause = ?moved.cause,
+                        held_pct = moved.held_percent,
+                        sent_kbps = moved.sent_kbps,
                         "the link moved the picture's bitrate"
                     ),
                     Err(error) => tracing::warn!(
                         peer = %tag,
                         %error,
-                        kbps,
+                        kbps = moved.kbps,
                         "encoder refused the link's bitrate"
                     ),
                 }
@@ -1707,9 +1716,10 @@ pub(crate) fn spawn_encode_loop_with(
             // much older on every click. Wait for the guest to say what it has
             // instead, and capture what is on screen then (ADR 0139).
             if acks.hold(acks.slack(interval), ACK_HOLD_TIMEOUT).await {
-                link.held(tick_started.elapsed());
+                let waited = tick_started.elapsed();
+                link.held(waited);
                 backlog.skipped();
-                encode_stats.held();
+                encode_stats.held(waited);
                 continue;
             }
             // Is the link still on the previous frame? Then it cannot take
@@ -2155,7 +2165,8 @@ pub(crate) fn spawn_encode_loop_with(
                 bitstream.keyframe,
             );
             sent.wrote(bitstream.data.len());
-            link.sent(bitstream.data.len());
+            let frame_bytes = bitstream.data.len();
+            link.sent(frame_bytes);
             backlog.offered();
             // Recording rides the frame the guest is being sent (§17): the
             // container stores the same bitstream, written by the same task
@@ -2164,7 +2175,7 @@ pub(crate) fn spawn_encode_loop_with(
                 frame: bitstream,
                 recorder: recorder_now.clone(),
             });
-            acks.sent(Instant::now());
+            acks.sent(Instant::now(), frame_bytes);
             // The guest's own measurement wins whenever there is a fresh one;
             // the host-local stand-in only speaks for a link nobody is
             // reporting on (ADR 0015, ADR 0037).
@@ -2428,6 +2439,7 @@ fn log_encode_report(
     path: Option<lumepeer_net::PathSnapshot>,
     link_best: Option<Duration>,
     link_slack: Duration,
+    acked: Option<AckReport>,
     speed_cap_percent: u32,
     link_cap_kbps: Option<u32>,
 ) {
@@ -2445,6 +2457,9 @@ fn log_encode_report(
         keyframes = report.keyframes,
         skipped = report.skipped,
         held = report.held,
+        held_pct = report.held_percent,
+        delivered_kbps = ?acked.map(|acked| acked.kbps),
+        ack_ms = ?acked.map(|acked| acked.percentiles_ms),
         link_best_ms = ?link_best.map(|best| best.as_millis()),
         link_slack_ms = link_slack.as_millis(),
         capture_ms = %format_args!("{:.1}/{:.1}", report.capture_ms_avg, report.capture_ms_max),
@@ -2464,6 +2479,18 @@ fn log_encode_report(
         relay = ?path.map(|path| path.relay),
         "media: the last period of the encode loop (ms as avg/max)"
     );
+}
+
+/// What the guest's acknowledgements said over one period of the encode loop,
+/// for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AckReport {
+    /// How long an acknowledgement took, in milliseconds: half of them, nine
+    /// in ten, and all but one in a hundred, took no longer.
+    percentiles_ms: [u128; 3],
+    /// What the guest said it received, in kilobits a second — where the
+    /// report's own `kbps` is what the host handed to the link.
+    kbps: u64,
 }
 
 /// The pacing delay of one frame at `fps`.
@@ -2729,8 +2756,8 @@ struct AckState {
     /// Frames the guest has said it received, cumulatively.
     acked: u64,
     /// The frames not yet acknowledged, oldest first, with when each was
-    /// handed to the writer. Only kept while `live`.
-    in_flight: std::collections::VecDeque<(u64, Instant)>,
+    /// handed to the writer and its size. Only kept while `live`.
+    in_flight: std::collections::VecDeque<(u64, Instant, usize)>,
     /// How long acknowledgements took over the last
     /// [`MEDIA_ACK_BEST_WINDOW_MS`], as a monotonic queue: each entry is
     /// quicker than every one after it, so the front is the minimum.
@@ -2743,6 +2770,11 @@ struct AckState {
     /// builds moves every delay up together and barely moves this; a path
     /// whose round trip swings moves it by the swing.
     jitter: Duration,
+    /// Every delay since the log last asked, how many bytes were
+    /// acknowledged since, and when that was. Read by nothing else.
+    log_delays: Vec<Duration>,
+    log_bytes: u64,
+    log_since: Option<Instant>,
 }
 
 impl AckState {
@@ -2789,13 +2821,13 @@ impl FrameAcks {
         self.changed.notify_waiters();
     }
 
-    /// One frame was handed to the writer at `at`.
-    fn sent(&self, at: Instant) {
+    /// One frame of `bytes` was handed to the writer at `at`.
+    fn sent(&self, at: Instant, bytes: usize) {
         let mut state = self.lock();
         state.sent = state.sent.saturating_add(1);
         if state.live {
             let seq = state.sent;
-            state.in_flight.push_back((seq, at));
+            state.in_flight.push_back((seq, at, bytes));
         }
     }
 
@@ -2813,12 +2845,15 @@ impl FrameAcks {
             while state
                 .in_flight
                 .front()
-                .is_some_and(|&(seq, _)| seq <= count)
+                .is_some_and(|&(seq, _, _)| seq <= count)
             {
                 newest = state.in_flight.pop_front();
+                let bytes = newest.map_or(0, |(_, _, bytes)| bytes as u64);
+                state.log_bytes = state.log_bytes.saturating_add(bytes);
             }
-            if let Some((_, handed_over)) = newest {
+            if let Some((_, handed_over, _)) = newest {
                 let delay = at.saturating_duration_since(handed_over);
+                state.log_delays.push(delay);
                 state.note_delay(at, delay);
                 if let Some(previous) = state.last_delay.replace(delay) {
                     let swing = delay.abs_diff(previous);
@@ -2834,7 +2869,7 @@ impl FrameAcks {
     /// has been on its way no more than `slack` longer than the best case.
     fn admits(&self, now: Instant, slack: Duration) -> bool {
         let mut state = self.lock();
-        let Some(&(_, oldest)) = state.in_flight.front() else {
+        let Some(&(_, oldest, _)) = state.in_flight.front() else {
             return true;
         };
         let Some(best) = state.best(now) else {
@@ -2861,6 +2896,29 @@ impl FrameAcks {
     /// The link's best case right now, for the log.
     fn best(&self) -> Option<Duration> {
         self.lock().best(Instant::now())
+    }
+
+    /// What was acknowledged since this was last asked, for the log. `None`
+    /// when nothing was: a still screen, a guest that sends none, or a link
+    /// that carried nothing.
+    fn take_report(&self, now: Instant) -> Option<AckReport> {
+        let (mut delays, bytes, since) = {
+            let mut state = self.lock();
+            (
+                std::mem::take(&mut state.log_delays),
+                std::mem::take(&mut state.log_bytes),
+                state.log_since.replace(now),
+            )
+        };
+        delays.sort_unstable();
+        let last = delays.len().checked_sub(1)?;
+        let millis = u64::try_from(now.saturating_duration_since(since?).as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        Some(AckReport {
+            percentiles_ms: [50, 90, 99].map(|percent| delays[last * percent / 100].as_millis()),
+            kbps: bytes.saturating_mul(BITS_PER_BYTE) / millis,
+        })
     }
 
     /// How far behind its best case the link may fall at a frame interval of
@@ -5710,7 +5768,7 @@ mod tests {
         let acks = FrameAcks::default();
         let start = Instant::now();
         for _ in 0..100 {
-            acks.sent(start);
+            acks.sent(start, 0);
         }
         assert!(acks.admits(start + ms(10_000), ms(16)));
         assert!(
@@ -5727,7 +5785,7 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         assert!(
             acks.admits(start + ms(500), ms(16)),
             "nothing is held before anything has been measured"
@@ -5737,7 +5795,7 @@ mod tests {
         assert_eq!(acks.lock().best(start + ms(40)), Some(ms(40)));
         assert!(acks.admits(start + ms(41), ms(16)), "nothing is in flight");
 
-        acks.sent(start + ms(50));
+        acks.sent(start + ms(50), 0);
         assert!(acks.admits(start + ms(50 + 40 + 16), ms(16)));
         assert!(
             !acks.admits(start + ms(50 + 40 + 17), ms(16)),
@@ -5762,14 +5820,14 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
-        acks.sent(start + ms(30));
-        acks.sent(start + ms(60));
+        acks.sent(start, 0);
+        acks.sent(start + ms(30), 0);
+        acks.sent(start + ms(60), 0);
         acks.acked(3, start + ms(80));
         assert_eq!(acks.lock().best(start + ms(80)), Some(ms(20)));
         assert!(acks.lock().in_flight.is_empty());
 
-        acks.sent(start + ms(100));
+        acks.sent(start + ms(100), 0);
         acks.acked(2, start + ms(500));
         assert_eq!(
             acks.lock().in_flight.len(),
@@ -5786,10 +5844,10 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         acks.acked(1, start + ms(10));
         let later = start + ms(10 + MEDIA_ACK_BEST_WINDOW_MS + 1);
-        acks.sent(later);
+        acks.sent(later, 0);
         acks.acked(2, later + ms(90));
         assert_eq!(acks.lock().best(later + ms(90)), Some(ms(90)));
     }
@@ -5800,13 +5858,13 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         acks.acked(1, start + ms(5));
-        acks.sent(start + ms(10));
+        acks.sent(start + ms(10), 0);
         assert!(!acks.admits(start + ms(500), ms(16)));
         acks.closed();
         assert!(acks.admits(start + ms(500), ms(16)));
-        acks.sent(start + ms(600));
+        acks.sent(start + ms(600), 0);
         assert!(acks.lock().in_flight.is_empty());
     }
 
@@ -5835,7 +5893,7 @@ mod tests {
         let start = Instant::now();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            steady.sent(sent);
+            steady.sent(sent, 0);
             steady.acked(frame + 1, sent + ms(110));
         }
         assert_eq!(steady.slack(interval), queue_slack(interval));
@@ -5845,7 +5903,7 @@ mod tests {
         jittery.opened();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            jittery.sent(sent);
+            jittery.sent(sent, 0);
             let delay = if frame % 2 == 0 { 215 } else { 311 };
             jittery.acked(frame + 1, sent + ms(delay));
         }
@@ -5859,11 +5917,30 @@ mod tests {
         wild.opened();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            wild.sent(sent);
+            wild.sent(sent, 0);
             let delay = if frame % 2 == 0 { 100 } else { 1_100 };
             wild.acked(frame + 1, sent + ms(delay));
         }
         assert_eq!(wild.slack(interval), ms(MEDIA_QUEUE_JITTER_SLACK_MAX_MS));
+    }
+
+    /// The log's own figures: the delays' percentiles and what the guest said
+    /// it received, over the period since they were last read.
+    #[test]
+    fn the_ack_report_covers_the_period_since_the_last_one() {
+        let acks = FrameAcks::default();
+        acks.opened();
+        let start = Instant::now();
+        assert_eq!(acks.take_report(start), None, "nothing was acknowledged");
+        for frame in 0..100u64 {
+            let sent = start + ms(frame * 10);
+            acks.sent(sent, 1_250);
+            acks.acked(frame + 1, sent + ms(100 + frame));
+        }
+        let report = acks.take_report(start + ms(1_000)).unwrap();
+        assert_eq!(report.percentiles_ms, [149, 189, 198]);
+        assert_eq!(report.kbps, 1_000, "125 000 bytes in a second");
+        assert_eq!(acks.take_report(start + ms(2_000)), None, "read once");
     }
 
     /// A capturer whose every frame is stamped with when it was taken, against

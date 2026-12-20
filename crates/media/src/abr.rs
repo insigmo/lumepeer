@@ -550,6 +550,35 @@ const RECOVERY_STEP_PERCENT: u32 = 150;
 /// encoder that undershoots its target by two thirds still makes a third.
 const HEAVY_FRAME_PERCENT: u64 = 25;
 
+/// Why [`LinkPressure`] moved the bitrate, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkCause {
+    /// The loop waited on the link, and the picture's frames were heavy
+    /// enough to be what it could not carry.
+    Behind,
+    /// The loop waited on the link under frames too light to be the reason
+    /// (ADR 0153).
+    Stalled,
+    /// The link kept up, and the bitrate is on its way back.
+    Clear,
+    /// No preset pins the bitrate any more: the cap is gone with it.
+    Released,
+}
+
+/// One change of the bitrate by [`LinkPressure`], and what the window that
+/// made it measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkMove {
+    /// The bitrate to encode at from now on.
+    pub kbps: u32,
+    /// Why it moved.
+    pub cause: LinkCause,
+    /// Share of the window the loop waited on the link, in percent.
+    pub held_percent: u32,
+    /// What went to the link in the window.
+    pub sent_kbps: u32,
+}
+
 /// Lowers the bitrate a preset pinned while the link cannot carry the
 /// picture, and gives it back as the link recovers (ADR 0144).
 ///
@@ -621,7 +650,7 @@ impl LinkPressure {
     /// preset pinned, on a picture paced at `fps`. The bitrate to encode at
     /// from now on, when the cap moved: the cap, or the ceiling once the cap
     /// is gone.
-    pub fn due(&mut self, now: Instant, ceiling_kbps: u32, fps: u8) -> Option<u32> {
+    pub fn due(&mut self, now: Instant, ceiling_kbps: u32, fps: u8) -> Option<LinkMove> {
         let started = *self.started.get_or_insert(now);
         let elapsed = now.saturating_duration_since(started);
         if elapsed < KEEP_UP_WINDOW {
@@ -631,6 +660,18 @@ impl LinkPressure {
         let bytes = std::mem::take(&mut self.bytes);
         let frames = std::mem::take(&mut self.frames);
         self.started = Some(now);
+        let millis = u64::try_from(elapsed.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let sent_kbps = u32::try_from(bytes.saturating_mul(8) / millis).unwrap_or(u32::MAX);
+        let held_percent = u32::try_from(held.as_millis().saturating_mul(100) / u128::from(millis))
+            .unwrap_or(u32::MAX);
+        let moved = |kbps, cause| LinkMove {
+            kbps,
+            cause,
+            held_percent,
+            sent_kbps,
+        };
 
         if held * PERCENT >= elapsed * PRESSED_HELD_PERCENT {
             self.clear = 0;
@@ -649,21 +690,17 @@ impl LinkPressure {
             if self.pressed < PRESSED_WINDOWS {
                 return None;
             }
-            let millis = u64::try_from(elapsed.as_millis())
-                .unwrap_or(u64::MAX)
-                .max(1);
-            let sent_kbps = u32::try_from(bytes.saturating_mul(8) / millis).unwrap_or(u32::MAX);
-            let basis = if self.heavy {
-                current.min(sent_kbps)
+            let (basis, cause) = if self.heavy {
+                (current.min(sent_kbps), LinkCause::Behind)
             } else {
-                current
+                (current, LinkCause::Stalled)
             };
             let lowered = (basis / 2).max(ABR_MIN_BITRATE_KBPS);
             if lowered >= current {
                 return None;
             }
             self.cap_kbps = Some(lowered);
-            return Some(lowered);
+            return Some(moved(lowered, cause));
         }
         self.pressed = 0;
         self.heavy = false;
@@ -681,7 +718,7 @@ impl LinkPressure {
         }
         let raised = cap.saturating_mul(RECOVERY_STEP_PERCENT) / PERCENT;
         self.cap_kbps = (raised < ceiling_kbps).then_some(raised);
-        Some(raised.min(ceiling_kbps))
+        Some(moved(raised.min(ceiling_kbps), LinkCause::Clear))
     }
 }
 
@@ -1216,7 +1253,7 @@ mod tests {
             link.sent(usize::try_from(u64::from(kbps) * 1_000 / 8).expect("fits"));
         }
         *at += ms(1_000);
-        link.due(*at, ceiling, LINK_FPS)
+        link.due(*at, ceiling, LINK_FPS).map(|moved| moved.kbps)
     }
 
     /// Brings `link` to the floor the way a link frozen under a picture does.
