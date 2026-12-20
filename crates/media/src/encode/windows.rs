@@ -60,10 +60,10 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_AV1,
-    MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
     eAVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR,
     eAVEncCommonRateControlMode_LowDelayVBR, eAVEncCommonRateControlMode_PeakConstrainedVBR,
-    eAVEncH264VProfile_High,
+    eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_8,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Variant::VARIANT;
@@ -168,15 +168,14 @@ const GOP_SECONDS: u32 = 10;
 ///
 /// `Option` rather than a plain `GUID` because the type is the place a codec
 /// this backend cannot serve is refused: a `None` here ends the question
-/// before a single Media Foundation call is made.
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "the `Option` is the refusal path for any codec this backend does not serve; flattening it would move that decision into the callers"
-)]
+/// before a single Media Foundation call is made. That is H.265 in a build
+/// without the `h265` feature (ADR 0190).
 const fn mf_subtype(codec: VideoCodec) -> Option<GUID> {
     match codec {
         VideoCodec::H264 => Some(MFVideoFormat_H264),
         VideoCodec::Av1 => Some(MFVideoFormat_AV1),
+        VideoCodec::H265 if cfg!(feature = "h265") => Some(MFVideoFormat_HEVC),
+        VideoCodec::H265 => None,
     }
 }
 
@@ -197,6 +196,9 @@ fn mf_profile(codec: VideoCodec) -> Option<u32> {
         // edges and flat fills.
         VideoCodec::H264 => Some(platform_profile(eAVEncH264VProfile_High.0)),
         VideoCodec::Av1 => None,
+        // The one H.265 profile every hardware encoder has, and the only one
+        // NV12 input can feed.
+        VideoCodec::H265 => Some(platform_profile(eAVEncH265VProfile_Main_420_8.0)),
     }
 }
 
@@ -231,7 +233,7 @@ pub(super) fn hardware_available(config: EncoderConfig) -> bool {
         VideoCodec::H264 => {
             activate_hardware_transform(PROBE_WIDTH, PROBE_HEIGHT, config, None).is_ok()
         }
-        VideoCodec::Av1 => encodes_one_frame(config),
+        VideoCodec::Av1 | VideoCodec::H265 => encodes_one_frame(config),
     }
 }
 
@@ -1580,6 +1582,7 @@ fn bitstream_is_random_access(codec: VideoCodec, data: &[u8]) -> bool {
     match codec {
         VideoCodec::H264 => bitstream_has_idr(data),
         VideoCodec::Av1 => av1_has_sequence_header(data),
+        VideoCodec::H265 => bitstream_has_irap(data),
     }
 }
 
@@ -1619,6 +1622,23 @@ fn bitstream_has_idr(data: &[u8]) -> bool {
     annex_b_nal_headers(data).any(|at| {
         data.get(at)
             .is_some_and(|header| header & H264_NAL_TYPE_MASK == H264_NAL_IDR)
+    })
+}
+
+/// `nal_unit_type` of an H.265 NAL header: bits 6..1 of its first byte.
+const fn hevc_nal_type(header: u8) -> u8 {
+    (header >> 1) & 0b0011_1111
+}
+
+/// The H.265 `nal_unit_type`s a decoder can start from: IDR, CRA and BLA
+/// pictures and the two values reserved for more of them.
+const HEVC_NAL_IRAP: std::ops::RangeInclusive<u8> = 16..=23;
+
+/// Scans an Annex-B H.265 bitstream for a picture a decoder can start from.
+fn bitstream_has_irap(data: &[u8]) -> bool {
+    annex_b_nal_headers(data).any(|at| {
+        data.get(at)
+            .is_some_and(|header| HEVC_NAL_IRAP.contains(&hevc_nal_type(*header)))
     })
 }
 
@@ -2899,7 +2919,7 @@ mod tests {
             )
         };
 
-        for codec in [VideoCodec::H264, VideoCodec::Av1] {
+        for codec in [VideoCodec::H264, VideoCodec::Av1, VideoCodec::H265] {
             for fps in [60_u8, 120, 144, 240] {
                 let kbps = sharp_bitrate_kbps(
                     ENCODE_DEFAULT_BITRATE_KBPS,
@@ -2957,6 +2977,46 @@ mod tests {
         assert_eq!(mf_subtype(VideoCodec::H264), Some(MFVideoFormat_H264));
         assert_eq!(mf_subtype(VideoCodec::Av1), Some(MFVideoFormat_AV1));
         assert_ne!(mf_subtype(VideoCodec::H264), mf_subtype(VideoCodec::Av1));
+        // ADR 0190: without the feature there is nothing to ask Windows for.
+        assert_eq!(
+            mf_subtype(VideoCodec::H265),
+            cfg!(feature = "h265").then_some(MFVideoFormat_HEVC)
+        );
+    }
+
+    /// What the guest's decoder is configured for (ADR 0190): an Annex-B
+    /// stream that starts with a key frame and carries its own parameter
+    /// sets. In a build without `h265` the probe must say no.
+    #[test]
+    fn an_h265_probe_that_says_yes_produces_annex_b_with_its_parameter_sets() {
+        let config = EncoderConfig {
+            codec: VideoCodec::H265,
+            ..EncoderConfig::default()
+        };
+        let offered = hardware_available(config);
+        assert!(
+            cfg!(feature = "h265") || !offered,
+            "a build without the feature must never offer H.265"
+        );
+        if !offered {
+            eprintln!("skipping: no hardware H.265 encoder in this build on this machine");
+            return;
+        }
+        let mut encoder = MediaFoundationEncoder::new(config).unwrap();
+        let first = encoder.encode(&probe_frame(config.codec)).unwrap();
+        assert!(first.keyframe, "the first frame must be decodable alone");
+        assert!(first.data.starts_with(&[0, 0, 1]) || first.data.starts_with(&[0, 0, 0, 1]));
+        let found: Vec<u8> = annex_b_nal_headers(&first.data)
+            .filter_map(|at| first.data.get(at))
+            .map(|header| hevc_nal_type(*header))
+            .collect();
+        // VPS, SPS, PPS.
+        for parameter_set in [32, 33, 34] {
+            assert!(
+                found.contains(&parameter_set),
+                "no NAL of type {parameter_set} in {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -3363,5 +3423,12 @@ mod tests {
         assert!(!bitstream_is_random_access(VideoCodec::Av1, &h264_idr));
         assert!(bitstream_is_random_access(VideoCodec::Av1, &av1_keyframe));
         assert!(!bitstream_is_random_access(VideoCodec::H264, &av1_keyframe));
+        // IDR_W_RADL (19), then TRAIL_R (1), an ordinary inter picture.
+        let h265_idr = [0x00, 0x00, 0x00, 0x01, 19 << 1, 0x01, 0xAA];
+        let h265_delta = [0x00, 0x00, 0x00, 0x01, 1 << 1, 0x01, 0xAA];
+        assert!(bitstream_is_random_access(VideoCodec::H265, &h265_idr));
+        assert!(!bitstream_is_random_access(VideoCodec::H265, &h265_delta));
+        assert!(!bitstream_is_random_access(VideoCodec::H264, &h265_idr));
+        assert!(!bitstream_is_random_access(VideoCodec::H265, &h264_idr));
     }
 }

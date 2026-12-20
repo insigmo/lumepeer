@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   avcCodecString,
@@ -227,6 +227,7 @@ describe('configStringFor', () => {
     const frame = keyframe([0xff]);
     expect(configStringFor(WireCodec.Av1, frame)).toBe('av01.0.09M.08');
     expect(configStringFor(WireCodec.Vp9, frame)).toBe('vp09.00.10.08');
+    expect(configStringFor(WireCodec.H265, frame)).toBe('hev1.1.6.L153.B0');
   });
 
   it('names AV1 level 4.1, the level its comment promises (ADR 0141)', () => {
@@ -281,7 +282,10 @@ describe('supportedOptionalCodecs', () => {
    * A `VideoDecoder` that claims only the AV1 config this module uses, and
    * whose decode either produces a picture or fails, as `decodes` says.
    */
-  function fakeDecoder(decodes: boolean): { asked: string[]; restore: () => void } {
+  function fakeDecoder(
+    decodes: boolean,
+    afterMs = 0,
+  ): { asked: string[]; restore: () => void } {
     const asked: string[] = [];
     const scope = globalThis as { VideoDecoder?: unknown; EncodedVideoChunk?: unknown };
     scope.VideoDecoder = class {
@@ -301,7 +305,9 @@ describe('supportedOptionalCodecs', () => {
         this.state = 'configured';
       }
       decode() {
-        if (decodes) {
+        if (afterMs > 0) {
+          setTimeout(() => this.#init.output({ close() {} }), afterMs);
+        } else if (decodes) {
           this.#init.output({ close() {} });
         } else {
           this.#init.error(new Error('EncodingError: Decode error'));
@@ -332,7 +338,7 @@ describe('supportedOptionalCodecs', () => {
     const { asked, restore } = fakeDecoder(true);
     try {
       await expect(supportedOptionalCodecs()).resolves.toEqual([WireCodec.Av1]);
-      expect(asked).toEqual(['av01.0.09M.08', 'vp09.00.10.08']);
+      expect(asked).toEqual(['av01.0.09M.08', 'hev1.1.6.L153.B0', 'vp09.00.10.08']);
     } finally {
       restore();
     }
@@ -348,6 +354,27 @@ describe('supportedOptionalCodecs', () => {
     }
   });
 
+  it('waits for a hardware decoder that starts slowly, and not for ever (ADR 0190)', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const [afterMs, expected] of [
+        [5_000, [WireCodec.Av1]],
+        [60_000, []],
+      ] as const) {
+        const { restore } = fakeDecoder(true, afterMs);
+        try {
+          const answer = supportedOptionalCodecs();
+          await vi.advanceTimersByTimeAsync(20_000);
+          await expect(answer).resolves.toEqual(expected);
+        } finally {
+          restore();
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('treats a throwing probe as unsupported rather than failing the whole call', async () => {
     const scope = globalThis as { VideoDecoder?: unknown };
     scope.VideoDecoder = {
@@ -360,6 +387,16 @@ describe('supportedOptionalCodecs', () => {
     }
   });
 });
+
+/** VPS, SPS and PPS of a 1920x1080 stream from an AMD H.265 encoder. */
+const H265_1080P_HEAD = [
+  0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00,
+  0xb0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0x2c, 0x09, 0x00, 0x00, 0x00, 0x01, 0x42,
+  0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0xb0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00,
+  0x78, 0xa0, 0x03, 0xc0, 0x80, 0x11, 0x07, 0xcb, 0xcb, 0x92, 0x42, 0x95, 0x92, 0xe3, 0xff, 0x00,
+  0x01, 0x00, 0x01, 0x6a, 0x00, 0x02, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03,
+  0x01, 0xe6, 0x20, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xe0, 0xf3, 0xc0, 0x4c, 0x90,
+];
 
 describe('NativeDecoder configuration', () => {
   /** Records every `configure()` the decoder is given. */
@@ -406,6 +443,37 @@ describe('NativeDecoder configuration', () => {
       expect(configs).toHaveLength(1);
       expect(configs[0]?.codec).toBe('av01.0.09M.08');
       expect(configs[0]).not.toHaveProperty('description');
+    } finally {
+      restore();
+    }
+  });
+
+  it('tells the decoder the size an H.265 stream declares (ADR 0190)', () => {
+    // Without it WebView2 cropped a 1920x1080 picture to 1280x720.
+    const { configs, restore } = captureConfigs();
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      const first = decoder.push([keyframe(H265_1080P_HEAD)], WireCodec.H265);
+      expect(first.needKeyframe).toBe(false);
+      expect(configs[0]).toMatchObject({
+        codec: 'hev1.1.6.L153.B0',
+        codedWidth: 1920,
+        codedHeight: 1080,
+      });
+      expect(configs[0]).not.toHaveProperty('description');
+    } finally {
+      restore();
+    }
+  });
+
+  it('waits for the next key frame when an H.265 one names no size', () => {
+    const { configs, restore } = captureConfigs();
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      expect(decoder.push([keyframe([0, 0, 0, 1, 0x26, 0x01])], WireCodec.H265).needKeyframe).toBe(true);
+      // An SPS cut short answers nothing rather than a made-up size.
+      expect(decoder.push([keyframe(H265_1080P_HEAD.slice(0, 40))], WireCodec.H265).needKeyframe).toBe(true);
+      expect(configs).toEqual([]);
     } finally {
       restore();
     }

@@ -890,6 +890,7 @@ const fn media_codec_code(codec: MediaCodec) -> &'static str {
     match codec {
         MediaCodec::H264 => "h264",
         MediaCodec::Av1 => "av1",
+        MediaCodec::H265 => "h265",
         MediaCodec::Vp9 => "vp9",
     }
 }

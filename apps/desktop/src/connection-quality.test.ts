@@ -88,6 +88,7 @@ describe('connection quality pill', () => {
     for (const [codec, name] of [
       ['h264', 'H.264'],
       ['av1', 'AV1'],
+      ['h265', 'H.265'],
       ['vp9', 'VP9'],
     ] as const) {
       render(connectionQuality(stats({ codec }), 'en'), container);

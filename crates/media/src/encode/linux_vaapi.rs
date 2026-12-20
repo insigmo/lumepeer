@@ -162,7 +162,7 @@ pub(super) fn hardware_available(config: EncoderConfig) -> bool {
                 false
             }
         },
-        VideoCodec::Av1 => false,
+        VideoCodec::Av1 | VideoCodec::H265 => false,
     }
 }
 
@@ -196,6 +196,14 @@ fn rehearse(config: EncoderConfig) -> Result<()> {
     }
 }
 
+/// What this backend says to a codec other than H.264: AV1 it cannot drive
+/// (ADR 0069), H.265 it was never taught (ADR 0190).
+fn not_driven(codec: VideoCodec) -> MediaError {
+    MediaError::EncoderUnavailable(format!(
+        "the VA-API backend cannot drive {codec:?} encoding (ADR 0069)"
+    ))
+}
+
 /// The VA-API profile this backend drives `codec` through.
 ///
 /// H.264 asks for Constrained Baseline: it is what every VA-API encoder that
@@ -210,9 +218,7 @@ fn rehearse(config: EncoderConfig) -> Result<()> {
 fn va_profile(codec: VideoCodec) -> Result<VAProfile::Type> {
     match codec {
         VideoCodec::H264 => Ok(VAProfile::VAProfileH264ConstrainedBaseline),
-        VideoCodec::Av1 => Err(MediaError::EncoderUnavailable(
-            "the VA-API backend cannot drive AV1 encoding (ADR 0069)".to_owned(),
-        )),
+        VideoCodec::Av1 | VideoCodec::H265 => Err(not_driven(codec)),
     }
 }
 
@@ -225,9 +231,7 @@ fn va_profile(codec: VideoCodec) -> Result<VAProfile::Type> {
 fn coding_block(codec: VideoCodec) -> Result<u32> {
     match codec {
         VideoCodec::H264 => Ok(MACROBLOCK),
-        VideoCodec::Av1 => Err(MediaError::EncoderUnavailable(
-            "the VA-API backend cannot drive AV1 encoding (ADR 0069)".to_owned(),
-        )),
+        VideoCodec::Av1 | VideoCodec::H265 => Err(not_driven(codec)),
     }
 }
 
@@ -1103,11 +1107,7 @@ fn picture_buffers(encoder: &VaapiEncoder, idr: bool) -> Result<Vec<cros_libva::
         // `va_profile` has no answer for — but written as a refusal rather
         // than a `matches!` or an `unreachable!`, so a codec added later
         // fails loudly instead of encoding as H.264 (§21).
-        VideoCodec::Av1 => {
-            return Err(MediaError::Encode(
-                "the VA-API backend cannot drive AV1 encoding (ADR 0069)".to_owned(),
-            ));
-        }
+        VideoCodec::Av1 | VideoCodec::H265 => return Err(not_driven(encoder.config.codec)),
     }
     Ok(buffers)
 }

@@ -70,8 +70,7 @@ const CHUNK_FLAG_AUDIO = 0b1000;
 export enum WireCodec {
   H264 = 0,
   Av1 = 1,
-  // 2 was H.265, retired with the codec itself (ADR 0072) and deliberately
-  // left unassigned rather than reused.
+  H265 = 2,
   Vp9 = 3,
 }
 
@@ -202,6 +201,108 @@ export function avcCodecString(bitstream: Uint8Array): string | null {
   return null;
 }
 
+/** Reads the bits of one NAL unit's payload, emulation prevention undone. */
+class BitReader {
+  readonly #bytes: number[] = [];
+  #at = 0;
+
+  constructor(data: Uint8Array, start: number, limit: number) {
+    let zeros = 0;
+    for (let i = start; i < data.length && this.#bytes.length < limit; i += 1) {
+      const byte = data[i] ?? 0;
+      if (zeros >= 2 && byte === 3) {
+        zeros = 0;
+        continue;
+      }
+      zeros = byte === 0 ? zeros + 1 : 0;
+      this.#bytes.push(byte);
+    }
+  }
+
+  /** Whether a read went past the end; everything it answered is then noise. */
+  get overrun(): boolean {
+    return this.#at > this.#bytes.length * 8;
+  }
+
+  skip(count: number): void {
+    this.#at += count;
+  }
+
+  bits(count: number): number {
+    let value = 0;
+    for (let i = 0; i < count; i += 1) {
+      const byte = this.#bytes[this.#at >> 3] ?? 0;
+      value = value * 2 + ((byte >> (7 - (this.#at & 7))) & 1);
+      this.#at += 1;
+    }
+    return value;
+  }
+
+  /** One `ue(v)`: an unsigned Exp-Golomb number. */
+  ue(): number {
+    let zeros = 0;
+    while (zeros < 32 && this.bits(1) === 0) {
+      zeros += 1;
+    }
+    return 2 ** zeros - 1 + this.bits(zeros);
+  }
+}
+
+/** Bytes of an H.265 SPS {@link hevcPictureSize} may need to reach the size. */
+const HEVC_SPS_PREFIX_BYTES = 128;
+
+/**
+ * The picture size an Annex-B H.265 stream declares, or `null` when this
+ * buffer carries no sequence parameter set (ADR 0190).
+ *
+ * `VideoDecoder` has to be told it: given an H.265 stream and no size, WebView2
+ * answered a 1920x1080 picture cropped to 1280x720. H.264 it reads for itself.
+ */
+export function hevcPictureSize(
+  bitstream: Uint8Array,
+): { codedWidth: number; codedHeight: number } | null {
+  for (const { start } of annexBNalUnits(bitstream)) {
+    // 33 is the sequence parameter set. The NAL header is two bytes here, and
+    // the type sits in bits 6..1 of the first.
+    if ((((bitstream[start] ?? 0) >> 1) & 0x3f) !== 33) {
+      continue;
+    }
+    const sps = new BitReader(bitstream, start + 2, HEVC_SPS_PREFIX_BYTES);
+    sps.skip(4);
+    const subLayers = sps.bits(3);
+    // Temporal nesting flag, then the general profile, tier and level.
+    sps.skip(1 + 96);
+    if (subLayers > 0) {
+      const present: [number, number][] = [];
+      for (let i = 0; i < 8; i += 1) {
+        const flags: [number, number] = [sps.bits(1), sps.bits(1)];
+        if (i < subLayers) {
+          present.push(flags);
+        }
+      }
+      for (const [profile, level] of present) {
+        sps.skip(profile * 88 + level * 8);
+      }
+    }
+    sps.ue();
+    const chroma = sps.ue();
+    if (chroma === 3) {
+      sps.skip(1);
+    }
+    let codedWidth = sps.ue();
+    let codedHeight = sps.ue();
+    if (sps.bits(1) === 1) {
+      // The conformance window is counted in chroma samples.
+      const stepX = chroma === 1 || chroma === 2 ? 2 : 1;
+      const stepY = chroma === 1 ? 2 : 1;
+      codedWidth -= stepX * (sps.ue() + sps.ue());
+      codedHeight -= stepY * (sps.ue() + sps.ue());
+    }
+    return sps.overrun || codedWidth <= 0 || codedHeight <= 0 ? null : { codedWidth, codedHeight };
+  }
+  return null;
+}
+
 /** Walks the NAL units of an Annex-B buffer, yielding type and header offset. */
 function* annexBNalUnits(data: Uint8Array): Generator<{ type: number; start: number }> {
   for (let i = 0; i + 3 <= data.length; i += 1) {
@@ -285,8 +386,13 @@ export async function nativeDecodingAvailable(): Promise<boolean> {
  * on H.264. (`09` is that level's `seq_level_idx`; the string said `05` —
  * level 3.1 — until ADR 0141, under this same comment.)
  */
-const OPTIONAL_CODEC_CONFIGS: Readonly<Record<WireCodec.Av1 | WireCodec.Vp9, string>> = {
+const OPTIONAL_CODEC_CONFIGS: Readonly<
+  Record<WireCodec.Av1 | WireCodec.H265 | WireCodec.Vp9, string>
+> = {
   [WireCodec.Av1]: 'av01.0.09M.08',
+  // Main profile, level 5.1, main tier: 4K at 60 Hz. `hev1` is the form whose
+  // parameter sets travel in the stream, as the host sends them (ADR 0190).
+  [WireCodec.H265]: 'hev1.1.6.L153.B0',
   [WireCodec.Vp9]: 'vp09.00.10.08',
 };
 
@@ -300,6 +406,21 @@ const AV1_PROBE_FRAME = new Uint8Array([
 ]);
 
 /**
+ * A 256x256 grey H.265 key frame (Main profile), parameter sets included, for
+ * {@link decodesAKeyFrame}. Not 64x64: hardware decoders have a floor.
+ */
+const H265_PROBE_FRAME = new Uint8Array([
+  0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x21, 0x60, 0x00, 0x00, 0x03, 0x00,
+  0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x7b, 0x95, 0x98, 0x09, 0x00, 0x00, 0x00, 0x01,
+  0x42, 0x01, 0x01, 0x21, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03,
+  0x00, 0x7b, 0xa0, 0x08, 0x08, 0x04, 0x05, 0x96, 0x56, 0x69, 0x24, 0xca, 0xf0, 0x16, 0x80, 0x80,
+  0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x0f, 0x04, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xc1,
+  0x72, 0xb4, 0x62, 0x40, 0x00, 0x00, 0x01, 0x28, 0x01, 0xaf, 0x08, 0x48, 0x4c, 0x75, 0x80, 0xf9,
+  0x29, 0xe3, 0x9b, 0x2a, 0xff, 0xa1, 0xa9, 0xac, 0x23, 0x20, 0xa9, 0x80, 0xa9, 0x0d, 0xc8, 0x06,
+  0xe8, 0xe7, 0x87, 0x80, 0x93, 0x0f, 0x34, 0xe0, 0x05, 0xc4, 0x87, 0x00, 0x00, 0x03, 0x02, 0x02,
+]);
+
+/**
  * A real key frame for each optional codec that a host can actually send.
  *
  * VP9 has none: no encoder anywhere in this workspace produces it, so what
@@ -307,10 +428,17 @@ const AV1_PROBE_FRAME = new Uint8Array([
  */
 const DECODE_PROBES: Partial<Record<WireCodec, Uint8Array>> = {
   [WireCodec.Av1]: AV1_PROBE_FRAME,
+  [WireCodec.H265]: H265_PROBE_FRAME,
 };
 
-/** How long a probe decode may take before the codec counts as missing. */
-const DECODE_PROBE_TIMEOUT_MS = 2_000;
+/**
+ * How long a probe decode may take before the codec counts as missing.
+ *
+ * The answer holds until the app closes, and a hardware decoder's first start
+ * can be slow: with 2 s here a guest that decodes H.265 once said it does not
+ * (ADR 0190). Only a decoder that never answers costs the whole wait.
+ */
+const DECODE_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * Whether this `WebView` actually turns `frame`, a key frame of `codec`, into
@@ -375,7 +503,7 @@ export async function supportedOptionalCodecs(): Promise<WireCodec[]> {
     return [];
   }
   const supported: WireCodec[] = [];
-  for (const codec of [WireCodec.Av1, WireCodec.Vp9] as const) {
+  for (const codec of [WireCodec.Av1, WireCodec.H265, WireCodec.Vp9] as const) {
     try {
       const support = await VideoDecoder.isConfigSupported({
         codec: OPTIONAL_CODEC_CONFIGS[codec],
@@ -549,6 +677,10 @@ export class NativeDecoder {
       // this expects; the next one will carry it.
       return false;
     }
+    const size = this.#codec === WireCodec.H265 ? hevcPictureSize(keyframe.data) : {};
+    if (!size) {
+      return false;
+    }
     try {
       const decoder = new VideoDecoder({
         output: (frame) => this.#paint(frame),
@@ -558,6 +690,7 @@ export class NativeDecoder {
       });
       decoder.configure({
         codec,
+        ...size,
         // The whole point: no reordering window, emit each picture as soon as
         // it is decoded rather than waiting to see whether a later one comes
         // first. There are no B-frames in this stream (the host disables
