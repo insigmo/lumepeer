@@ -570,8 +570,9 @@ mod dxgi {
     }
 
     impl Active {
-        /// Opens a duplication of the monitor `target` names.
-        fn open(target: CaptureTarget) -> Result<Self> {
+        /// Opens a duplication of the monitor `target` names. `embed_cursor`
+        /// says whether its frames carry the cursor.
+        fn open(target: CaptureTarget, embed_cursor: bool) -> Result<Self> {
             let monitor = select(attached_monitors()?, target)?;
             // Before the duplication itself, which a secure desktop can refuse:
             // the monitor is the one the guest picked either way.
@@ -679,7 +680,7 @@ mod dxgi {
                 pointer_shape: None,
                 pointer_shape_seq: 0,
                 reported_shape_seq: None,
-                embed_cursor: true,
+                embed_cursor,
                 pointer_position: None,
                 last_frame_data: None,
                 device_name: output_desc.DeviceName,
@@ -2288,6 +2289,13 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         /// retried; cleared as soon as a reopen succeeds or the attempt
         /// budget in [`Recovery::record_attempt`] is exhausted.
         recovering: Option<Recovery>,
+        /// Whether the guest draws the cursor itself, as last set through
+        /// [`ScreenCapturer::set_cursor_embedded`]. Kept here and not only on
+        /// the duplication, which is replaced after every UAC prompt, lock
+        /// screen and mode change: a fresh one drew the cursor into the
+        /// picture, next to the one the guest already draws, and kept every
+        /// frame off the GPU path.
+        separate_cursor: bool,
     }
 
     impl WindowsCapturer {
@@ -2299,6 +2307,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 active: None,
                 target: None,
                 recovering: None,
+                separate_cursor: false,
             }
         }
 
@@ -2542,7 +2551,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             self.active = None;
             self.recovering = None;
             self.target = Some(target);
-            (self.active, self.recovering) = begin(Active::open(target))?;
+            (self.active, self.recovering) = begin(Active::open(target, !self.separate_cursor))?;
             Ok(())
         }
 
@@ -2601,7 +2610,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             if !recovery.due(now) {
                 return Err(MediaError::SecureDesktopActive(recovery.reason.clone()));
             }
-            match Active::open(target) {
+            match Active::open(target, !self.separate_cursor) {
                 Ok(active) => {
                     self.active = Some(active);
                     self.recovering = None;
@@ -2657,6 +2666,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         }
 
         fn set_cursor_embedded(&mut self, embedded: bool) {
+            self.separate_cursor = !embedded;
             if let Some(active) = self.active.as_mut()
                 && active.embed_cursor != embedded
             {
@@ -2735,9 +2745,13 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
     /// - `MONOCHROME` is a 1bpp AND mask stacked above a 1bpp XOR mask, so its
     ///   reported height is twice the cursor's.
     ///
-    /// XOR is the case an RGBA overlay cannot express at all: it is a function
-    /// of the pixels underneath, and the guest is drawing on a layer above the
-    /// video where those are not available. Every remote-desktop client has to
+    /// XOR with black changes nothing, so those pixels are transparent: that is
+    /// how a masked cursor marks everything around its picture, and painting it
+    /// put a black square behind the hand a program shows while dragging.
+    ///
+    /// XOR with any other colour is the case an RGBA overlay cannot express at
+    /// all: it is a function of the pixels underneath, and the guest is drawing
+    /// on a layer above the video where those are not available. Every remote-desktop client has to
     /// choose, and this one renders an inverting pixel as opaque black —
     /// the overwhelmingly common inverting cursor is the text I-beam, and it
     /// sits over a light background almost every time it is used. The
@@ -2779,13 +2793,13 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 let source = shape.pixels.get(offset..offset + BYTES_PER_PIXEL)?;
                 if masked {
                     // Alpha is an AND mask here, not alpha: clear draws the
-                    // colour, set inverts what is behind (see `to_cursor_shape`).
-                    let opaque = source[3] == 0;
-                    if opaque {
-                        pixels.extend_from_slice(&[source[0], source[1], source[2], 0xFF]);
-                    } else {
-                        pixels.extend_from_slice(&[0, 0, 0, 0xFF]);
-                    }
+                    // colour, set XORs it onto what is behind (see
+                    // `to_cursor_shape`).
+                    pixels.extend_from_slice(&match source {
+                        [blue, green, red, 0] => [*blue, *green, *red, 0xFF],
+                        [0, 0, 0, _] => [0, 0, 0, 0],
+                        _ => [0, 0, 0, 0xFF],
+                    });
                 } else {
                     let alpha = u16::from(source[3]);
                     for channel in source.iter().take(3) {
@@ -4525,6 +4539,53 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             assert_eq!(&converted.rgba[..4], &[10, 20, 30, 0xFF]);
             // The inverting half is rendered opaque rather than dropped.
             assert_eq!(converted.rgba[7], 0xFF);
+        }
+
+        /// XOR with black leaves the screen as it is. Painted opaque, it was
+        /// a black square around the hand of a drag.
+        #[test]
+        fn a_masked_colour_cursor_is_transparent_where_it_inverts_nothing() {
+            let shape = PointerShape {
+                kind: DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR
+                    .0
+                    .cast_unsigned(),
+                width: 2,
+                height: 1,
+                pitch: 8,
+                hotspot: (0, 0),
+                pixels: vec![0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF],
+            };
+            let converted = to_cursor_shape(&shape).expect("a 2x1 masked cursor is a valid shape");
+            assert_eq!(converted.rgba, [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
+        }
+
+        /// A duplication lost to a UAC prompt or a mode change is reopened
+        /// without asking the runtime again, so the choice has to outlive it.
+        #[test]
+        fn a_reopened_duplication_keeps_who_draws_the_cursor() {
+            // See `capture_produces_a_frame_when_a_display_is_available`.
+            let _serialized = ONE_DUPLICATION_AT_A_TIME.lock();
+            let mut capturer = WindowsCapturer::new();
+            capturer.set_cursor_embedded(false);
+            if let Err(e) = capturer.start(CaptureTarget::PrimaryDisplay) {
+                eprintln!("skipping: no duplicable desktop on this machine ({e})");
+                return;
+            }
+            // What `next_frame` does when the duplication is lost.
+            capturer.active = None;
+            capturer.recovering = Some(Recovery::started(String::new()));
+            for _ in 0..POLL_ATTEMPTS {
+                if capturer.active.is_some() {
+                    break;
+                }
+                let _ = capturer.next_frame();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let Some(active) = capturer.active.as_ref() else {
+                eprintln!("skipping: the duplication did not reopen on this machine");
+                return;
+            };
+            assert!(!active.embed_cursor);
         }
 
         /// The monochrome trap: DXGI reports a height that is twice the

@@ -227,13 +227,17 @@ impl EncodeControl {
     }
 
     /// Hands one changed shape to the actor, dropping it rather than stalling
-    /// the encode loop when the actor is busy.
-    fn send_cursor(&self, shape: CursorShapeData) {
-        if let Some(cursors) = &self.cursors
-            && cursors.try_send((self.peer, shape)).is_err()
-        {
-            tracing::debug!("dropping a cursor shape: the actor is backed up");
+    /// the encode loop when the actor is busy. Says whether it went, so the
+    /// loop can offer the cursor again on its next tick.
+    fn send_cursor(&self, shape: CursorShapeData) -> bool {
+        let sent = self
+            .cursors
+            .as_ref()
+            .is_some_and(|cursors| cursors.try_send((self.peer, shape)).is_ok());
+        if !sent {
+            tracing::debug!("a cursor shape has to wait: the actor is backed up");
         }
+        sent
     }
 
     /// Asks the loop for an intra frame on its next encode.
@@ -1818,12 +1822,14 @@ pub(crate) fn spawn_encode_loop_with(
                     // goes out at the size of the last picture sent, rather
                     // than waiting for the next repaint (ADR 0150).
                     if control.cursor_channel()
-                        && let Some(shape) = lock_capture(&capture).cursor_shape()
+                        && let Some(shape) = lock_capture(&capture).cursor_shape(&mut cursor.seen)
                     {
                         cursor.changed(shape);
                     }
-                    if let Some(shape) = cursor.due_for_last_picture() {
-                        control.send_cursor(shape);
+                    if let Some(shape) = cursor.due_for_last_picture()
+                        && !control.send_cursor(shape)
+                    {
+                        cursor.not_sent();
                     }
                     // A backend that waited for a change before saying "none"
                     // is asked again at once: sleeping out the interval here
@@ -1977,7 +1983,7 @@ pub(crate) fn spawn_encode_loop_with(
             // a steady screen (§11). It is sent once the frame is, at that
             // frame's scale.
             if control.cursor_channel()
-                && let Some(shape) = lock_capture(&capture).cursor_shape()
+                && let Some(shape) = lock_capture(&capture).cursor_shape(&mut cursor.seen)
             {
                 cursor.changed(shape);
             }
@@ -2128,8 +2134,10 @@ pub(crate) fn spawn_encode_loop_with(
             if bitstream.data.is_empty() {
                 continue;
             }
-            if let Some(shape) = cursor.due(captured_size, timing.size) {
-                control.send_cursor(shape);
+            if let Some(shape) = cursor.due(captured_size, timing.size)
+                && !control.send_cursor(shape)
+            {
+                cursor.not_sent();
             }
             if bitstream.data.len() > MAX_MEDIA_FRAME_BYTES {
                 tracing::warn!(
@@ -3022,6 +3030,8 @@ impl EncodeRefusals {
 /// an unchanged cursor as large as it was.
 #[derive(Debug, Default)]
 struct PictureCursor {
+    /// This loop's mark for `CaptureController::cursor_shape`.
+    seen: u64,
     /// The newest shape the capture backend reported.
     shape: Option<CursorShapeData>,
     /// `(captured, picture)` the current shape was last sent for; `None`
@@ -3036,6 +3046,11 @@ impl PictureCursor {
     /// The capture backend reported a different cursor.
     fn changed(&mut self, shape: CursorShapeData) {
         self.shape = Some(shape);
+        self.sent_for = None;
+    }
+
+    /// The shape last returned as due did not go out: it is due again.
+    fn not_sent(&mut self) {
         self.sent_for = None;
     }
 
@@ -5639,6 +5654,10 @@ mod tests {
         let sent = cursor.due_for_last_picture().unwrap();
         assert_eq!((sent.width, sent.height), (16, 32));
         assert!(cursor.due_for_last_picture().is_none());
+
+        // A shape the actor had no room for is offered again.
+        cursor.not_sent();
+        assert_eq!(cursor.due_for_last_picture(), Some(sent));
     }
 
     /// ADR 0135: one log line per interval, however fast frames are refused,

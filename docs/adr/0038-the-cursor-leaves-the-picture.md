@@ -76,6 +76,10 @@ and it is used over a light background almost every time. The alternative is
 not better colours, it is keeping the cursor composited into the video, which
 is what a host without this channel already does.
 
+XOR with black changes nothing, so those pixels are transparent. They are what
+a `MASKED_COLOR` cursor has all around its picture, and until 2026-12-20 they
+were painted black too: a black square behind the hand of a drag.
+
 **The bitmap reaches the window by polling, not by frame.** A separate
 `view_cursor` IPC call, binary like `view_next_frame`, answered from the same
 lock-free view feed and carrying a sequence number: the window asks with the

@@ -1084,6 +1084,12 @@ pub struct CaptureController {
     /// that has stopped answering at all, new frame or not, is the failure a
     /// bad mode switch can cause.
     last_poll_ok_at: Option<std::time::Instant>,
+    /// The newest cursor the backend reported. A backend reports each shape
+    /// once, and more than one encode loop may need it: one per viewer, and
+    /// the loop that replaces another after a redial.
+    cursor: Option<CursorShapeData>,
+    /// Counts the shapes put in `cursor`; 0 before the first one.
+    cursor_seq: u64,
 }
 
 impl CaptureController {
@@ -1096,6 +1102,8 @@ impl CaptureController {
             viewers: BTreeSet::new(),
             capturing: false,
             last_poll_ok_at: None,
+            cursor: None,
+            cursor_seq: 0,
         }
     }
 
@@ -1136,6 +1144,7 @@ impl CaptureController {
         if self.capturing {
             self.capturer.stop();
             self.capturing = false;
+            self.cursor = None;
         }
     }
 
@@ -1208,17 +1217,30 @@ impl CaptureController {
         self.capturer.waits_for_change()
     }
 
-    /// The host's cursor, when the backend can report it and it changed
-    /// (§11's `CursorShape`).
+    /// The host's cursor, when the backend can report it and the caller does
+    /// not have it yet (§11's `CursorShape`).
+    ///
+    /// `seen` is the caller's own mark, 0 to begin with, so every encode loop
+    /// gets every shape: one that starts while the cursor stands still is
+    /// told what it is now, instead of leaving its guest with the last shape
+    /// the previous loop happened to deliver.
     ///
     /// Gated on `capturing` exactly like [`Self::next_frame`]: "no viewer, no
     /// capture" (§8.1) covers the pointer too, and a cursor read from an idle
     /// controller would be the one thing this gate does not stop.
-    pub fn cursor_shape(&mut self) -> Option<CursorShapeData> {
+    pub fn cursor_shape(&mut self, seen: &mut u64) -> Option<CursorShapeData> {
         if !self.capturing {
             return None;
         }
-        self.capturer.cursor_shape()
+        if let Some(shape) = self.capturer.cursor_shape() {
+            self.cursor = Some(shape);
+            self.cursor_seq += 1;
+        }
+        if *seen == self.cursor_seq {
+            return None;
+        }
+        *seen = self.cursor_seq;
+        self.cursor.clone()
     }
 
     /// Stops or resumes drawing the cursor into captured frames (§11).
@@ -1566,21 +1588,41 @@ mod tests {
             Box::new(CountingCapturer::default()),
             CaptureTarget::PrimaryDisplay,
         );
-        assert!(controller.cursor_shape().is_none());
+        let mut seen = 0;
+        assert!(controller.cursor_shape(&mut seen).is_none());
 
         let watcher = peer(7);
         controller.add_viewer(watcher).unwrap();
         assert!(
-            controller.cursor_shape().is_some(),
+            controller.cursor_shape(&mut seen).is_some(),
             "a live capture reports its cursor"
         );
         assert!(
-            controller.cursor_shape().is_none(),
+            controller.cursor_shape(&mut seen).is_none(),
             "an unchanged cursor is reported once and not again"
         );
 
         controller.remove_viewer(&watcher);
-        assert!(controller.cursor_shape().is_none());
+        assert!(controller.cursor_shape(&mut 0).is_none());
+    }
+
+    /// The loop that replaces another after a redial, or serves a second
+    /// viewer, gets the cursor the first one already took: the backend
+    /// reports a shape once, and a guest left without it kept drawing the
+    /// previous one until the cursor next changed.
+    #[test]
+    fn a_second_loop_gets_the_cursor_the_first_one_took() {
+        let mut controller = CaptureController::new(
+            Box::new(CountingCapturer::default()),
+            CaptureTarget::PrimaryDisplay,
+        );
+        controller.add_viewer(peer(7)).unwrap();
+        let first = controller.cursor_shape(&mut 0);
+        assert!(first.is_some());
+
+        let mut seen = 0;
+        assert_eq!(controller.cursor_shape(&mut seen), first);
+        assert!(controller.cursor_shape(&mut seen).is_none());
     }
 
     fn stamped(timestamp_us: u64) -> Frame {
