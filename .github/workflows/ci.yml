@@ -50,8 +50,12 @@ jobs:
   # without nasm (ADR 0141), so every row installs it.
   # Windows and macOS run clippy and the tests side by side: one job doing
   # both took over twenty minutes on Windows (ADR 0184).
+  #
+  # Windows runs both twice: as above, and with `lumepeer-desktop/h265`, the
+  # feature the Windows x86-64 release alone is built with (ADR 0190). Every
+  # other release is the run without it.
   build:
-    name: build (${{ matrix.os }}, ${{ matrix.part }})
+    name: build (${{ matrix.os }}, ${{ matrix.part }}${{ matrix.features && ', h265' || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -63,6 +67,8 @@ jobs:
           - { os: ubuntu-26.04, part: all }
           - { os: windows-latest, part: clippy }
           - { os: windows-latest, part: test }
+          - { os: windows-latest, part: clippy, features: lumepeer-desktop/h265 }
+          - { os: windows-latest, part: test, features: lumepeer-desktop/h265 }
           - { os: macos-latest, part: clippy }
           - { os: macos-latest, part: test }
     steps:
@@ -156,7 +162,7 @@ jobs:
       # `--keep-going`, `--no-fail-fast` and the tests running after a red
       # clippy: one red run names every crate, lint and test binary that fails
       # on this OS, not just the first.
-      - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - run: cargo clippy --workspace --all-targets --keep-going --features "${{ matrix.features }}" -- -D warnings
         if: matrix.part != 'test'
       # Linux and Windows: nextest runs every test binary's tests side by
       # side, each in its own process; `cargo test` runs the binaries one
@@ -166,10 +172,10 @@ jobs:
         if: matrix.part != 'clippy' && runner.os != 'macOS'
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --no-fail-fast
+      - run: cargo nextest run --workspace --no-fail-fast --features "${{ matrix.features }}"
         if: ${{ !cancelled() && matrix.part != 'clippy' && runner.os != 'macOS' }}
       # nextest does not run doc tests.
-      - run: cargo test --workspace --doc
+      - run: cargo test --workspace --doc --features "${{ matrix.features }}"
         if: ${{ !cancelled() && matrix.part != 'clippy' && runner.os != 'macOS' }}
       # macOS stays on `cargo test`, two tests at a time. Its runner has three
       # cores, and the runtime suite's real-endpoint tests three at a time
@@ -189,7 +195,7 @@ jobs:
       # The filter matches ignored tests in lumepeer-runtime alone.
       - name: Pacing tests, alone
         if: ${{ !cancelled() && runner.os != 'macOS' && matrix.part != 'clippy' }}
-        run: 'cargo test --workspace --tests -- --ignored --test-threads=1 view::tests::'
+        run: 'cargo test --workspace --tests --features "${{ matrix.features }}" -- --ignored --test-threads=1 view::tests::'
 
   ui:
     name: ui (i18n + accessibility)

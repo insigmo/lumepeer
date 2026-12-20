@@ -85,6 +85,7 @@ pub async fn spawn_actor(
     app: tauri::AppHandle,
     settings: &lumepeer_runtime::config::Settings,
     policy: ActorPolicy,
+    h265: Arc<lumepeer_runtime::h265::H265Switch>,
 ) -> Result<ActorHandle, NetError> {
     // Where every store lives this run: the profile, or — for an elevated
     // Windows client — a directory only administrators can write (ADR 0123).
@@ -135,6 +136,7 @@ pub async fn spawn_actor(
         keystore: store,
         remembered_password_keystore,
         audit,
+        h265,
     };
 
     let handle = spawn_actor_with(

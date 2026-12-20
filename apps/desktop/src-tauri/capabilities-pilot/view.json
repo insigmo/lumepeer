@@ -34,6 +34,7 @@
     },
     "allow-view-next-frame",
     "allow-view-next-chunk",
+    "allow-view-h265-failed",
     "allow-view-cursor",
     "allow-view-media-stats",
     "allow-input-pointer-move",

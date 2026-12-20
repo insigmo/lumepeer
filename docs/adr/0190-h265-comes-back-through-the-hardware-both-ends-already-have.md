@@ -1,6 +1,7 @@
 # ADR 0190 — H.265 comes back, through the hardware both ends already have
 
-Status: proposed — built behind the `h265` feature, in no release build
+Status: accepted by the owner on 2026-12-20 — in the Windows x86-64 release,
+with no patent licence
 Date: 2026-12-20
 
 Revises [ADR 0072](0072-h265-is-removed-and-av1-is-the-only-codec-above-the-baseline.md),
@@ -99,9 +100,49 @@ WebView2 158 answered a 1920x1080 picture cropped to 1280x720; it reads the
 size of H.264 for itself. `hevcPictureSize` reads it from the stream's
 sequence parameter set.
 
-**It is all behind the `h265` feature, and no release build has it.** Without
-it a host never asks Windows for the encoder and a guest never advertises the
-codec.
+**It is behind the `h265` feature, and the Windows x86-64 release is built
+with it** (`release.yml`, `Taskfile.yml`). The other five release targets —
+Linux x86-64 and Arm, macOS Intel and Apple silicon, Windows Arm — are built
+without it, and so is every `cargo build` by default. Without the feature a
+host never asks Windows for the encoder and a guest never advertises the
+codec. CI runs clippy and the tests on Windows both with and without it.
+
+**Nothing changes in the order.** Hardware AV1 first, then hardware H.265,
+then hardware H.264, then software AV1.
+
+**A session that cannot use H.265 leaves it by itself, without a black
+screen.** A host whose probe fails never offers it. A host whose H.265
+encoder fails in a session (`EncoderFailed` or `NoEncoder` while on H.265)
+gives H.265 up until it restarts and closes the media stream; the guest's
+redial is encoded in what it would have had without H.265. A guest whose
+`VideoDecoder` fails on H.265 — an error, or a configuration it throws on —
+keeps the last picture on screen, drops the H.265 frames and asks the host
+through `view_h265_failed` for another of the encoders the host announced
+(ADR 0143): hardware H.264 first, which every guest decodes, then AV1. The
+pick holds for the session, and that process declares no H.265 again until it
+is restarted. No protocol change: every host that has H.265 speaks
+`EncoderSelect`. There is no software H.265 fallback anywhere, and the
+sandboxed decoder worker is never handed H.265.
+
+**One switch, "H.265 video", on by default**, in the settings, shown only in
+a build with the feature. Off, the host does not offer it, the guest does not
+declare it and the main window does not probe for it. It is a file in the
+account's directory (`h265-off`), kept by the client and, through the
+host channel's `Request::H265`, by the session host that hosts the machine.
+It takes effect from the next session; a running one keeps its codec.
+
+**The update channel can switch it off, without a release.** The manifest the
+clients already fetch, `latest.json` and the beta channel's `beta.json`, may
+carry `"h265": false`. A client or session host that reads it stops using
+H.265 from its next session and keeps the word on disk (`h265-off-by-channel`),
+offline and across restarts, until a manifest says `"h265": true`. A manifest
+without the field, one that does not parse or one that does not arrive changes
+nothing. The flag can only turn H.265 off: `true` takes back the channel's own
+"off" and does not override the person's switch. It adds no request, no
+server and no data: it is one more field in a file already fetched. The
+release workflow carries the field over from the previous manifest, so a new
+release does not drop it. How to use it is in
+[docs/h265-remote-off.md](../h265-remote-off.md).
 
 ## What the patents cost
 
@@ -130,9 +171,32 @@ So there is no route with no risk at all except not shipping H.265. The
 route that comes closest is a written answer from Access Advance that this
 program needs no licence, or a signed licence inside the free allowances.
 
+## The risk the owner accepted
+
+On 2026-12-20 the owner decided to ship H.265 in the Windows x86-64 release
+**without a licence from any patent pool and without a lawyer having looked
+at it**. Access Advance's FAQ (https://accessadvance.com/faq/) says that HEVC
+software users download, free of charge or not, needs a licence in general.
+So the risk accepted is a claim, by a pool or by a holder outside both pools,
+that this program infringes HEVC patents and owes royalties for every copy
+distributed, possibly for copies already distributed. Nothing here settles
+that question, and no licence is claimed.
+
+What limits it: the program carries no H.265 codec, encoder or decoder, and
+uses only the one the machine already has; it can be switched off on every
+installed copy from the update channel within one check, without a release;
+the downloads are counted per quarter and per year by
+`tools/windows-downloads.py` against the free volumes above. The steps that
+remain the owner's — a patent lawyer, the licences, the legal entity, what to
+do with a letter — are in `docs/release-readiness/OWNER-TODO.md`.
+
 ## Still open
 
-- The owner's decision to ship it, after that answer.
-- The bitrate cap falling on delay alone, above.
+- A patent lawyer's review, and the licences, listed in OWNER-TODO.
+- The bitrate cap falling on delay alone, above; worked on separately.
 - Why the AMD H.264 encoder spends twice what it is asked for, which matters to
   every session that stays on H.264.
+- A session host installed from the `.msi` checks no update channel of its
+  own (ADR 0169 §8), so it hears the channel's "off" only from a client of
+  the person's that has checked; until then that host may still offer
+  H.265.

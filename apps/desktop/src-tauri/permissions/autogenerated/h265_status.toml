@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-h265-status"
+description = "Enables the h265_status command without any pre-configured scope."
+commands.allow = ["h265_status"]
+
+[[permission]]
+identifier = "deny-h265-status"
+description = "Denies the h265_status command without any pre-configured scope."
+commands.deny = ["h265_status"]

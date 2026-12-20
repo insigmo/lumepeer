@@ -34,7 +34,7 @@ import {
   needsWorker,
   supportedOptionalCodecs,
   type ViewChunk,
-  type WireCodec,
+  WireCodec,
 } from './view-decoder';
 import { installHotkeys, loadBindings, localChords, onBindingsChange } from './view-hotkeys';
 import { DecodeMeter, statsOverlay, statsRows, type MediaStats } from './view-stats';
@@ -621,6 +621,15 @@ let nativeDecoder: NativeDecoder | null = null;
 // a probe decode. A host's picture in any other goes to the worker instead
 // (ADR 0162).
 let nativeCodecs: Promise<WireCodec[]> = Promise.resolve([]);
+// Whether this window has given up on H.265 (ADR 0190): its decoder failed on
+// it, so H.265 frames are dropped and the host is asked for another codec until
+// it sends one. The picture already on the canvas stays there meanwhile.
+let h265Failed = false;
+// When the host was last asked for another codec, so a host that has not
+// offered one yet is asked again rather than on every chunk.
+let leftH265At = 0;
+// How often that ask is repeated while H.265 keeps arriving.
+const LEAVE_H265_RETRY_MS = 1000;
 // Whether the next chunk request also asks the host for an intra frame. Set
 // on the very first request — nothing can be decoded before one — and again
 // whenever the decoder loses its footing.
@@ -845,6 +854,11 @@ async function nativeTick(): Promise<void> {
       toWorkerPath();
       return;
     }
+    if (chunk.codec === WireCodec.H265 && h265Failed) {
+      applySessionFlags(chunk);
+      leaveH265(invoke);
+      return;
+    }
     if (chunk.codec !== lastCodec) {
       lastCodec = chunk.codec;
       // The encoder row's "Automatic" names the codec it is on.
@@ -857,8 +871,15 @@ async function nativeTick(): Promise<void> {
       nativeDecoder.reset();
       needKeyframe = true;
     }
-    if (nativeDecoder.push(chunk.frames, chunk.codec).needKeyframe) {
+    const outcome = nativeDecoder.push(chunk.frames, chunk.codec);
+    if (outcome.needKeyframe) {
       needKeyframe = true;
+    }
+    if (outcome.failed && chunk.codec === WireCodec.H265) {
+      // The probe said yes and the decoder says no: this window cannot show
+      // the host's H.265 after all (ADR 0190).
+      h265Failed = true;
+      leaveH265(invoke);
     }
     noteThumbnail();
   } catch {
@@ -866,6 +887,24 @@ async function nativeTick(): Promise<void> {
     stopped = true;
     input?.setEnabled(false);
   }
+}
+
+/**
+ * Asks the host for H.264 or AV1 instead of the H.265 this window cannot
+ * decode (ADR 0190), at most once a second. The host restarts the picture in
+ * the new codec and the session goes on; a host that has not offered another
+ * codec yet is asked again on the next H.265 chunk.
+ */
+function leaveH265(invoke: (cmd: string, args?: unknown) => Promise<unknown>): void {
+  const now = performance.now();
+  if (now - leftH265At < LEAVE_H265_RETRY_MS) {
+    return;
+  }
+  leftH265At = now;
+  needKeyframe = true;
+  invoke('view_h265_failed', { args: { peer } }).catch((error: unknown) => {
+    console.warn('could not ask the host for another codec yet:', error);
+  });
 }
 
 /**
@@ -1210,7 +1249,9 @@ async function main(): Promise<void> {
     // at its own size (ADR 0058, ADR 0060).
     pictureCeiling = NATIVE_PICTURE_CEILING;
     syncStreamSize();
-    nativeCodecs = supportedOptionalCodecs();
+    // H.265 is decoded here or not at all, so it needs no probe of its own:
+    // a decoder that fails on it moves the session to another codec.
+    nativeCodecs = supportedOptionalCodecs({ h265: false });
     nativeDecoder = new NativeDecoder(
       canvas,
       (width, height) => {

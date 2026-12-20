@@ -16,6 +16,7 @@ features = [
     "lumepeer-desktop/encode-mf-zero-copy",
     "lumepeer-desktop/encode-vaapi-zero-copy",
     "lumepeer-desktop/encode-videotoolbox",
+    "lumepeer-desktop/h265",
 ]
 
 [advisories]
@@ -52,8 +53,9 @@ allow = [
     "BSD-2-Clause",
     # libaom's patent grant (`crates/aom-sys/libaom/PATENTS`): royalty-free,
     # for any implementation of AV1, terminated only for a licensee who sues
-    # over AV1 patents. It is what makes AV1 free to ship in an installer,
-    # where H.265 is not (ADR 0072). `lumepeer-aom-sys` declares it in its
+    # over AV1 patents. It is what makes AV1 free to ship in an installer;
+    # H.265 has no such grant, which is why Lumepeer carries no H.265 codec and
+    # uses only the machine's own (ADR 0072, ADR 0190). `lumepeer-aom-sys` declares it in its
     # `license` field next to BSD-2-Clause so the SBOM names both; as a
     # private workspace crate it is not checked against this list, but the
     # terms the project ships under are recorded here all the same.
@@ -90,7 +92,33 @@ multiple-versions = "warn"
 wildcards = "allow"
 # `quinn` is an internal choice of iroh (design doc §5, §20): pinning it by hand
 # may break iroh compatibility, so it must not become a direct dependency.
-deny = [{ crate = "quinn" }]
+#
+# ADR 0190: H.265 is used only through the codec the machine already has —
+# Media Foundation and the GPU on the host, the WebView on the guest — and
+# Lumepeer carries no H.265 codec of its own, encoder or decoder, nor a
+# fallback to one. These are the crates on crates.io that would bring one:
+# x265, libde265 and libheif (which carries libde265), and FFmpeg's libavcodec
+# in every binding. Kvazaar has no crate on crates.io (checked 2026-12-20).
+# `ci/check-no-hevc-codec.py` checks the shipped files themselves.
+deny = [
+    { crate = "quinn" },
+    { crate = "x265" },
+    { crate = "x265-sys" },
+    { crate = "libde265" },
+    { crate = "libde265-sys" },
+    { crate = "libheif-rs" },
+    { crate = "libheif-sys" },
+    { crate = "ffmpeg" },
+    { crate = "ffmpeg-next" },
+    { crate = "ffmpeg-sys" },
+    { crate = "ffmpeg-sys-next" },
+    { crate = "ffmpeg-the-third" },
+    { crate = "ffmpeg-sys-the-third" },
+    { crate = "ffmpeg-sidecar" },
+    { crate = "rsmpeg" },
+    { crate = "rusty_ffmpeg" },
+    { crate = "ac-ffmpeg" },
+]
 
 # The following are transitive duplicate versions confirmed by `cargo deny
 # check` against the current Cargo.lock (2026-12-12). None of these are our

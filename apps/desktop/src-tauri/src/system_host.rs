@@ -85,6 +85,8 @@ pub struct Hosting {
     /// its stores: the client keeps its own copy in the profile, which this
     /// process does not read.
     pub relay_cache_file: &'static str,
+    /// Whether this host offers H.265 (ADR 0190).
+    pub h265: Arc<lumepeer_runtime::h265::H265Switch>,
     /// What this host serves, for the log: "the logon screen".
     pub serving: &'static str,
     /// The exit code that says the host role was held by somebody else.
@@ -199,6 +201,7 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         screen,
         relay_cache_file,
         serving,
+        h265,
         ..
     } = hosting;
     let Placement {
@@ -237,6 +240,7 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         keystore,
         remembered_password_keystore: remembered,
         audit,
+        h265,
     };
     let handle = spawn_actor_with(
         endpoint.clone(),

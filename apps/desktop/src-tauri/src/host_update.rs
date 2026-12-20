@@ -355,8 +355,13 @@ impl Source {
         })
     }
 
-    /// Asks the channel; the newer release it offers, if any.
-    async fn check(&self) -> Result<Option<Offer>, Refusal> {
+    /// Asks the channel; the newer release it offers, if any. What the
+    /// manifest says about H.265 goes to `h265` first, whether or not it
+    /// offers anything (ADR 0190).
+    async fn check(
+        &self,
+        h265: &lumepeer_runtime::h265::H265Switch,
+    ) -> Result<Option<Offer>, Refusal> {
         let manifest = self
             .fetch(
                 &self.manifest_url,
@@ -364,6 +369,9 @@ impl Source {
                 UPDATE_MANIFEST_TIMEOUT_SECS,
             )
             .await?;
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&manifest) {
+            h265.heard(lumepeer_runtime::h265::word_in(&value));
+        }
         offer_in(&manifest, &self.current, self.key)
     }
 
@@ -426,7 +434,7 @@ pub async fn keep_up_to_date(served: Arc<Served>) {
     // next check, so a broken release is not downloaded every second.
     let mut failed: Option<Version> = None;
     loop {
-        let offer = check(&source, &updates).await;
+        let offer = check(&source, &served).await;
         let next_check = Instant::now() + Duration::from_secs(UPDATE_CHECK_INTERVAL_SECS);
         loop {
             let asked = updates.asked.swap(false, Ordering::SeqCst);
@@ -453,8 +461,9 @@ pub async fn keep_up_to_date(served: Arc<Served>) {
 }
 
 /// One check, its outcome put where the client reads it.
-async fn check(source: &Source, updates: &Updates) -> Option<Offer> {
-    match source.check().await {
+async fn check(source: &Source, served: &Served) -> Option<Offer> {
+    let updates = served.updates();
+    match source.check(&served.h265()).await {
         Ok(Some(offer)) => {
             tracing::info!(version = %offer.version, "an update is available");
             updates.set(HostUpdate::Available {
@@ -492,7 +501,7 @@ async fn nobody_here(served: &Served) -> bool {
 /// installer; `Err` with the version that failed, if one did.
 async fn install(source: &Source, served: &Served, asked: bool) -> Result<(), Option<Version>> {
     let updates = served.updates();
-    let Some(offer) = check(source, updates).await else {
+    let Some(offer) = check(source, served).await else {
         return Err(None);
     };
     let back = |updates: &Updates| {

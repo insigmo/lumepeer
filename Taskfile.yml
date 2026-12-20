@@ -24,7 +24,9 @@ vars:
   LINUX_MEDIA_FEATURES: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom
   LINUX_AMD64_MEDIA_FEATURES: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom
   WINDOWS_MEDIA_FEATURES: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
-  WINDOWS_AMD64_MEDIA_FEATURES: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
+  # Windows x86-64 alone also carries H.265, through the machine's own
+  # Media Foundation encoder and WebView decoder (ADR 0190).
+  WINDOWS_AMD64_MEDIA_FEATURES: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
   # VideoToolbox (ADR 0066) is what an Apple host should encode with, but its
   # probe opens a real session and pushes a frame through it before it says
   # so, and a Mac where that fails has to keep running on libaom — without it

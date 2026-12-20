@@ -4666,16 +4666,20 @@ fn update_error(error: &tauri_plugin_updater::Error) -> IpcError {
     }
 }
 
-/// Builds the updater against the configured channel's manifest (ADR 0042).
+/// Asks the configured channel for a release newer than this build.
 ///
 /// On Windows, installing hands the process to the installer and exits it on
 /// the spot. The hook is the last moment before that, after the installer is
 /// on disk: every peer is told this process is restarting (ADR 0148), so a
 /// guest dials the new one at once instead of finding out from a timeout.
-fn updater(
+///
+/// Every manifest is taken whole, newer release or not, so what it says about
+/// H.265 is heard either way (ADR 0190); the version is compared here, as the
+/// plugin would. Nothing beyond the one request the check always made.
+async fn check_channel(
     app: &tauri::AppHandle,
     state: &AppState,
-) -> Result<tauri_plugin_updater::Updater, IpcError> {
+) -> Result<Option<tauri_plugin_updater::Update>, IpcError> {
     use tauri_plugin_updater::UpdaterExt as _;
 
     let url = state.update_url.as_deref().ok_or(IpcError {
@@ -4686,13 +4690,40 @@ fn updater(
         code: "UPDATE_OFF",
         message: "the configured update endpoint is not a URL".to_owned(),
     })?;
+    let current = app.package_info().version.clone();
     let network = state.network.clone();
-    app.updater_builder()
+    let updater = app
+        .updater_builder()
         .endpoints(vec![parsed])
         .map_err(|error| update_error(&error))?
         .on_before_exit(move || announce_restart_blocking(&network))
+        // Every release is taken, so its manifest reaches this side; only a
+        // newer one is offered, below.
+        .version_comparator(|_, _| true)
         .build()
-        .map_err(|error| update_error(&error))
+        .map_err(|error| update_error(&error))?;
+    let found = updater.check().await;
+    if let Ok(Some(update)) = &found {
+        state
+            .h265
+            .heard(lumepeer_runtime::h265::word_in(&update.raw_json));
+    }
+    match found {
+        Ok(Some(update)) => Ok(update
+            .version
+            .parse::<semver::Version>()
+            .is_ok_and(|version| version > current)
+            .then_some(update)),
+        // A channel whose release names no file for this platform is a
+        // channel with nothing for it, as it was before every release was
+        // taken whole.
+        Ok(None)
+        | Err(
+            tauri_plugin_updater::Error::TargetNotFound(_)
+            | tauri_plugin_updater::Error::TargetsNotFound(..),
+        ) => Ok(None),
+        Err(error) => Err(update_error(&error)),
+    }
 }
 
 /// Tells every peer this process is restarting into an update, and waits for
@@ -4763,11 +4794,7 @@ pub async fn update_check(
         }
         None => false,
     };
-    let updater = updater(&app, &state)?;
-    let found = updater
-        .check()
-        .await
-        .map_err(|error| update_error(&error))?;
+    let found = check_channel(&app, &state).await?;
     Ok(found.map(|update| UpdateDto {
         version: update.version.clone(),
         current: update.current_version.clone(),
@@ -4817,12 +4844,7 @@ pub async fn update_install(
             .map_err(|_| panel_error(crate::host_panel::PanelError::Unreachable))?
             .map_err(panel_error);
     }
-    let updater = updater(&app, &state)?;
-    let Some(update) = updater
-        .check()
-        .await
-        .map_err(|error| update_error(&error))?
-    else {
+    let Some(update) = check_channel(&app, &state).await? else {
         return Err(IpcError {
             code: "UPDATE_NONE",
             message: "there is no newer release on this channel".to_owned(),
@@ -4848,6 +4870,96 @@ pub async fn update_install(
         announce_restart(&state.network).await;
         app.request_restart();
     }
+    Ok(())
+}
+
+/// Where H.265 stands on this machine (ADR 0190), for the settings.
+#[derive(Debug, Clone, Serialize)]
+pub struct H265StatusDto {
+    /// Whether this build has H.265 at all; the switch is not shown without.
+    pub built: bool,
+    /// The person's switch.
+    pub on: bool,
+    /// Whether the update channel has turned H.265 off for now.
+    pub off_by_channel: bool,
+}
+
+/// Where H.265 stands on this machine (ADR 0190).
+///
+/// # Errors
+/// Rejects calls from any window but the main one.
+#[tauri::command]
+pub fn h265_status(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+) -> Result<H265StatusDto, IpcError> {
+    check_window(&window)?;
+    Ok(H265StatusDto {
+        built: lumepeer_runtime::h265::BUILT,
+        on: state.h265.on_by_person(),
+        off_by_channel: state.h265.off_by_channel(),
+    })
+}
+
+/// Argument of [`h265_set`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct H265Args {
+    /// The switch.
+    pub enabled: bool,
+}
+
+/// The person's H.265 switch (ADR 0190), from the next session on: here, and
+/// on the session host that hosts this machine, if one does.
+///
+/// # Errors
+/// Rejects calls from any window but the main one; [`IpcError`] when the
+/// switch could not be kept, here or on the session host.
+#[tauri::command]
+pub async fn h265_set(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: H265Args,
+) -> Result<(), IpcError> {
+    check_window(&window)?;
+    let kept = state.h265.set_by_person(args.enabled);
+    if let Some(panel) = session_host(&state) {
+        panel_act(
+            panel,
+            lumepeer_service::host_channel_protocol::Request::H265 { on: args.enabled },
+        )
+        .await?;
+    }
+    if kept {
+        Ok(())
+    } else {
+        Err(IpcError {
+            code: "H265",
+            message: "the H.265 switch holds until Lumepeer is closed".to_owned(),
+        })
+    }
+}
+
+/// Argument of [`view_h265_failed`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct ViewPeerArgs {
+    /// Pseudonymized label of the host being watched.
+    pub peer: String,
+}
+
+/// The view window of `peer` cannot decode the H.265 it is sent: the host is
+/// asked for H.264 or AV1 instead (ADR 0190).
+///
+/// # Errors
+/// Rejects calls from anything but this peer's own view window; [`IpcError`]
+/// when the host offered nothing else yet, or the actor is gone.
+#[tauri::command]
+pub async fn view_h265_failed(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: ViewPeerArgs,
+) -> Result<(), IpcError> {
+    check_view_window(&window, &args.peer)?;
+    state.network.h265_decode_failed(args.peer).await?;
     Ok(())
 }
 

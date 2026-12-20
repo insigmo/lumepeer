@@ -1791,6 +1791,12 @@ enum ActorCommand {
         label: String,
         reply: oneshot::Sender<EncoderOptionsReply>,
     },
+    /// Guest side: this process cannot decode the H.265 the host of `label`
+    /// sends; move the session to a codec it can (ADR 0190).
+    H265DecodeFailed {
+        label: String,
+        reply: oneshot::Sender<Result<(), ActorError>>,
+    },
     /// Guest side: ask the watched host to encode this guest's picture with
     /// `choice` (ADR 0143).
     EncoderSelect {
@@ -3337,6 +3343,23 @@ impl ActorHandle {
         rx.await.map_err(|_| ActorError::ChannelClosed)?
     }
 
+    /// Guest side: the window watching `label` cannot decode the H.265 it is
+    /// sent (ADR 0190). The host is asked for H.264 or AV1 instead, and this
+    /// process declares no H.265 to anybody until it is started again.
+    ///
+    /// # Errors
+    /// [`ActorError::UnknownPeer`] when this node is not watching `label`;
+    /// [`ActorError::Unsupported`] when the host has not offered anything
+    /// else yet; [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn h265_decode_failed(&self, label: String) -> Result<(), ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::H265DecodeFailed { label, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)?
+    }
+
     /// Guest side: asks the watched host to encode this guest's picture with
     /// `choice` (ADR 0143).
     ///
@@ -4556,6 +4579,15 @@ impl GuestCodecSupport {
         self.av1 || self.h265 || self.vp9 || self.av1_worker
     }
 
+    /// This set with H.265 only where `allowed` says this machine uses it
+    /// (ADR 0190).
+    const fn with_h265_if(self, allowed: bool) -> Self {
+        Self {
+            h265: self.h265 && allowed,
+            ..self
+        }
+    }
+
     /// Whether this guest can be sent AV1 at all: in its `WebView`, or in its
     /// decoder worker (ADR 0162).
     const fn decodes_av1(self) -> bool {
@@ -5747,6 +5779,12 @@ struct Actor {
     /// at all, as the actor tests run — advertises nothing and gets H.264,
     /// which is the same place an older guest lands and is always correct.
     own_codec_support: GuestCodecSupport,
+    /// Guest side: a window of this process failed to decode H.265, so it is
+    /// declared to no host from here on, whatever the probe said (ADR 0190).
+    h265_decode_failed: bool,
+    /// Whether this machine uses H.265 at all, as the settings and the update
+    /// channel have it (ADR 0190).
+    h265: Arc<crate::h265::H265Switch>,
     /// Host side: the host's own monitor's original mode, and who is
     /// responsible for restoring it, while a switch this session made has
     /// not been undone yet (docs/bugs/16-host-display-mode.md #3; ADR 0048).
@@ -6346,6 +6384,19 @@ impl CodecChoice {
             }
         }
     }
+}
+
+/// What a guest that cannot decode H.265 after all asks its host for, out of
+/// what the host offered (ADR 0190): hardware H.264, which every guest
+/// decodes, then AV1.
+fn instead_of_h265(available: &[EncoderChoice]) -> Option<EncoderChoice> {
+    [
+        EncoderChoice::H264Hardware,
+        EncoderChoice::Av1Hardware,
+        EncoderChoice::Av1Software,
+    ]
+    .into_iter()
+    .find(|choice| available.contains(choice))
 }
 
 /// The codec a guest's encoder pick encodes in (ADR 0143).
@@ -10106,7 +10157,11 @@ impl Actor {
                 // Which optional codecs this guest can actually decode, for
                 // the choice `on_media_accepted` makes before its encode loop
                 // starts (§11; ADR 0067).
-                self.guest_codec_support.insert(peer, guest_codec_support);
+                // An H.265 switched off here is dropped at this one place, so
+                // nothing after it offers it or probes for it, and a session
+                // that is running keeps what it has (ADR 0190).
+                self.guest_codec_support
+                    .insert(peer, guest_codec_support.with_h265_if(self.h265.in_use()));
                 // Same shape, for the manual scale ceiling (D7,
                 // docs/bugs/13-stream-resolution.md).
                 self.stream_scale.entry(peer).or_default().from_peer = speaks_stream_scale;
@@ -10574,6 +10629,9 @@ impl Actor {
             self.announce_media_fault(peer, reason);
             return;
         }
+        if self.leave_h265(peer, reason) {
+            return;
+        }
         self.health.record(reason);
         // The loop has already returned; its media connection has nothing
         // left to carry, and dropping the entry closes it — once the audio
@@ -10583,6 +10641,35 @@ impl Actor {
             audio.stop();
         }
         self.announce_media_fault(peer, reason);
+    }
+
+    /// Host side: an H.265 encoder that will not encode is not a host without
+    /// an encoder (ADR 0190). H.265 is given up until this process ends and
+    /// the media stream is closed, so the guest's redial gets the codec it
+    /// would have had without H.265. `false` when the fault was not H.265's.
+    fn leave_h265(&mut self, peer: NodeId, reason: MediaUnavailableReason) -> bool {
+        let of_the_encoder = matches!(
+            reason,
+            MediaUnavailableReason::EncoderFailed | MediaUnavailableReason::NoEncoder
+        );
+        let Some(session) = self
+            .media
+            .get(&peer)
+            .filter(|session| of_the_encoder && session.codec == VideoCodec::H265)
+        else {
+            return false;
+        };
+        session.halt();
+        self.hardware_h265 = Some(false);
+        if let Some(audio) = self.audio.remove(&peer) {
+            audio.stop();
+        }
+        tracing::warn!(
+            peer = %self.label_of(&peer),
+            ?reason,
+            "the H.265 encoder failed; restarting this session's picture without it (ADR 0190)"
+        );
+        true
     }
 
     /// Host side: tells `peer` that this session will carry no picture, and
@@ -13421,6 +13508,9 @@ impl Actor {
             ActorCommand::EncoderOptions { label, reply } => {
                 let _ = reply.send(self.on_announced_encoders(&label));
             }
+            ActorCommand::H265DecodeFailed { label, reply } => {
+                let _ = reply.send(self.on_h265_decode_failed(&label));
+            }
             ActorCommand::EncoderSelect {
                 label,
                 choice,
@@ -14204,6 +14294,33 @@ impl Actor {
         let peer = self.resolve(label)?;
         let view = self.views.get(&peer).ok_or(ActorError::UnknownPeer)?;
         Ok(view.encoder_options.clone())
+    }
+
+    /// Guest side: which codecs this node's next `Hello` declares: what the
+    /// `WebView` reported, less an H.265 that is switched off here or that
+    /// this process has failed to decode (ADR 0190).
+    fn declared_codecs(&self) -> GuestCodecSupport {
+        self.own_codec_support
+            .with_h265_if(!self.h265_decode_failed && self.h265.in_use())
+    }
+
+    /// Guest side: the window watching `label` cannot decode H.265 (ADR 0190).
+    ///
+    /// The probe said it could, so nothing about the session is wrong: the
+    /// host is asked for another of the encoders it offered, the way a
+    /// guest's own pick is (ADR 0143), and restarts the picture in it. The
+    /// pick is kept for the session, so a redial does not bring H.265 back.
+    fn on_h265_decode_failed(&mut self, label: &str) -> Result<(), ActorError> {
+        self.h265_decode_failed = true;
+        let peer = self.resolve(label)?;
+        let view = self.views.get(&peer).ok_or(ActorError::UnknownPeer)?;
+        let choice = view
+            .encoder_options
+            .as_ref()
+            .and_then(|(available, _)| instead_of_h265(available))
+            .ok_or(ActorError::Unsupported)?;
+        tracing::warn!(peer = %label, ?choice, "this window cannot decode the host's H.265; asking for another codec (ADR 0190)");
+        self.on_request_encoder_select(label, choice)
     }
 
     /// Guest side: asks the watched host to encode this guest's picture with
@@ -17668,7 +17785,7 @@ impl Actor {
         let tag = self.label_of(&peer);
         let role = ticket.allowed_request;
         let says = HelloExtras {
-            codecs: self.own_codec_support,
+            codecs: self.declared_codecs(),
             terminal_only: false,
         };
         tracing::info!(peer = %tag, "telling the host the session it holds is over");
@@ -18089,7 +18206,7 @@ impl Actor {
         // running, so reading it later would be reading a field two threads
         // own. What a `Hello` advertises is settled when the dial starts.
         let says = HelloExtras {
-            codecs: self.own_codec_support,
+            codecs: self.declared_codecs(),
             terminal_only: surface == ViewSurface::Terminal,
         };
         tracing::info!(peer = %tag, plan = ?plan.kinds(), "dialing the host");
@@ -19841,6 +19958,9 @@ pub struct ActorStores {
     /// `None` is the ordinary degraded state: no data directory, or a database
     /// that refused to open. The caller has already said so in the log.
     pub audit: Option<crate::audit_store::AuditStore>,
+    /// Whether this machine uses H.265 (ADR 0190); shared with whoever reads
+    /// the update manifest and shows the settings.
+    pub h265: Arc<crate::h265::H265Switch>,
 }
 
 impl std::fmt::Debug for ActorStores {
@@ -19865,6 +19985,7 @@ impl ActorStores {
             keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
             remembered_password_keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
             audit: None,
+            h265: Arc::default(),
         }
     }
 }
@@ -19978,6 +20099,7 @@ pub fn spawn_actor_with(
         keystore,
         remembered_password_keystore,
         audit,
+        h265,
     } = stores;
     let node = endpoint.node_id();
     let remembered_passwords = RememberedPasswordStore::new(remembered_password_keystore);
@@ -20096,6 +20218,8 @@ pub fn spawn_actor_with(
         display_mode: std::collections::HashMap::new(),
         guest_codec_support: std::collections::HashMap::new(),
         own_codec_support: GuestCodecSupport::THIS_BUILD,
+        h265_decode_failed: false,
+        h265,
         display_mode_state: None,
         display_mode_generation: 0,
         speaks_cursor_shape: std::collections::HashSet::new(),
@@ -20916,6 +21040,42 @@ mod tests {
         let advertised = reported.features().contains(&FEATURE_CODEC_H265.to_owned());
         assert_eq!(advertised, cfg!(feature = "h265"));
         assert!(cfg!(feature = "h265") || !hardware_encodes(VideoCodec::H265));
+    }
+
+    /// ADR 0190: H.265 switched off, here or by the update channel, is
+    /// neither declared by a guest nor taken from one by a host; the rest of
+    /// what the guest decodes stays.
+    #[test]
+    fn h265_switched_off_is_neither_declared_nor_offered() {
+        let guest = GuestCodecSupport {
+            h265: true,
+            av1: true,
+            ..WORKER_GUEST
+        };
+        let off = guest.with_h265_if(false);
+        assert!(!off.h265);
+        assert!(off.av1 && off.av1_worker);
+        assert!(!off.features().contains(&FEATURE_CODEC_H265.to_owned()));
+        assert_eq!(choose_media_codec(off, false, true, true), VideoCodec::H264);
+        assert!(guest.with_h265_if(true).h265);
+    }
+
+    /// ADR 0190: a guest whose decoder fails on H.265 asks for hardware
+    /// H.264 first, which every guest decodes, then AV1; never `Auto`, which
+    /// would hand it H.265 again.
+    #[test]
+    fn a_guest_that_cannot_decode_h265_asks_for_h264_then_av1() {
+        use EncoderChoice::{Auto, Av1Hardware, Av1Software, H264Hardware};
+        assert_eq!(
+            instead_of_h265(&[Auto, H264Hardware, Av1Software]),
+            Some(H264Hardware)
+        );
+        assert_eq!(
+            instead_of_h265(&[Auto, Av1Software, Av1Hardware]),
+            Some(Av1Hardware)
+        );
+        assert_eq!(instead_of_h265(&[Auto, Av1Software]), Some(Av1Software));
+        assert_eq!(instead_of_h265(&[Auto]), None);
     }
 
     /// VP9 has no encoder, so AV1 and the H.264 baseline are the whole set a

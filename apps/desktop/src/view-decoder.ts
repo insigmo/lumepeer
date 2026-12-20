@@ -336,6 +336,12 @@ export interface DecodeOutcome {
   painted: boolean;
   /** Whether the host must be asked for an intra frame. */
   needKeyframe: boolean;
+  /**
+   * Whether this batch's codec failed in the decoder itself: an error from
+   * `VideoDecoder`, or a configuration it threw on. For H.265 that is the
+   * window's cue to ask the host for another codec (ADR 0190).
+   */
+  failed: boolean;
 }
 
 /**
@@ -498,12 +504,18 @@ function decodesAKeyFrame(codec: string, frame: Uint8Array): Promise<boolean> {
  * `Hello.features` string of its own (see {@link nativeDecodingAvailable}
  * for that one's own baseline probe).
  */
-export async function supportedOptionalCodecs(): Promise<WireCodec[]> {
+export async function supportedOptionalCodecs(
+  { h265 = true }: { h265?: boolean } = {},
+): Promise<WireCodec[]> {
   if (typeof VideoDecoder === 'undefined') {
     return [];
   }
   const supported: WireCodec[] = [];
-  for (const codec of [WireCodec.Av1, WireCodec.H265, WireCodec.Vp9] as const) {
+  // H.265 switched off is not even probed (ADR 0190).
+  const asked = h265
+    ? ([WireCodec.Av1, WireCodec.H265, WireCodec.Vp9] as const)
+    : ([WireCodec.Av1, WireCodec.Vp9] as const);
+  for (const codec of asked) {
     try {
       const support = await VideoDecoder.isConfigSupported({
         codec: OPTIONAL_CODEC_CONFIGS[codec],
@@ -530,10 +542,12 @@ export async function supportedOptionalCodecs(): Promise<WireCodec[]> {
  * with no hardware encoder sends AV1 from libaom to every guest, its one
  * software encoder since `openh264` went. H.264 never does: only a hardware
  * encoder makes it, every `WebView` on the native path decodes it, and the
- * worker no longer can.
+ * worker no longer can. Nor H.265: the worker has no decoder for it, so a
+ * `WebView` that cannot decode it asks the host for another codec instead
+ * (ADR 0190).
  */
 export function needsWorker(codec: WireCodec, native: readonly WireCodec[]): boolean {
-  return codec !== WireCodec.H264 && !native.includes(codec);
+  return codec !== WireCodec.H264 && codec !== WireCodec.H265 && !native.includes(codec);
 }
 
 /**
@@ -646,6 +660,7 @@ export class NativeDecoder {
     }
     this.#codec = codec;
     let needKeyframe = false;
+    let failed = false;
     for (const frame of frames) {
       if (!this.#decoder) {
         if (!frame.keyframe) {
@@ -665,8 +680,9 @@ export class NativeDecoder {
     if (this.#broken) {
       this.reset();
       needKeyframe = true;
+      failed = true;
     }
-    return { painted: this.#painted, needKeyframe };
+    return { painted: this.#painted, needKeyframe, failed };
   }
 
   /** Builds a decoder for the stream this keyframe describes. */
@@ -700,6 +716,8 @@ export class NativeDecoder {
       this.#decoder = decoder;
       return true;
     } catch {
+      // A configuration the decoder throws on will be thrown on again.
+      this.#broken = true;
       return false;
     }
   }

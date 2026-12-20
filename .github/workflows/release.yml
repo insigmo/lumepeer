@@ -275,7 +275,9 @@ jobs:
           - name: windows-amd64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
+            # H.265 through Media Foundation and the WebView's decoder, here
+            # and on no other row (ADR 0190).
+            features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
             nasm: true
             aom: true
           - name: windows-arm64
@@ -482,6 +484,21 @@ jobs:
           DIRS=("${BUILD}/opusic-sys-*/out/build" "${BUILD}/lumepeer-aom-sys-*/out/build")
           PYTHON="$(command -v python3 || command -v python)"
           "${PYTHON}" ci/check-cmake-optimised.py "${DIRS[@]}"
+      # ADR 0190: H.265 comes from the machine (Media Foundation, the GPU, the
+      # WebView), never from a codec this release carries. `deny.toml` bans
+      # the crates; this reads the executables and libraries that go into the
+      # installers, on every row.
+      - name: Check no H.265 codec library ships
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          PYTHON="$(command -v python3 || command -v python)"
+          "${PYTHON}" ci/check-no-hevc-codec.py \
+            target/${{ matrix.target }}/release/lumepeer-* \
+            target/${{ matrix.target }}/release/*.dll \
+            target/${{ matrix.target }}/release/*.so* \
+            target/${{ matrix.target }}/release/*.dylib \
+            apps/desktop/src-tauri/binaries
       # The Authenticode counterpart: every executable and installer of a
       # signing row must verify under the default policy Windows applies.
       - name: Check the Windows signatures
@@ -635,11 +652,28 @@ jobs:
               '.[$key] = {signature: $signature, url: $url}' <<<"${PLATFORMS}")
           done
 
+          # ADR 0190: the update channel's word about H.265 outlives the
+          # release it was given in. It is carried over from the manifest the
+          # beta channel points at, which every release rewrites; a field
+          # left out here would not lift an "off" (a client keeps the last
+          # word it heard), but a client that never heard it would start
+          # using H.265. No earlier manifest at all says nothing.
+          H265=null
+          if curl -fsSL --retry 3 "https://github.com/${GITHUB_REPOSITORY}/releases/download/beta/beta.json" -o previous.json; then
+            H265=$(jq '.h265 | if type == "boolean" then . else null end' previous.json)
+          elif [[ "$(curl -s -o /dev/null -w '%{http_code}' -L "https://github.com/${GITHUB_REPOSITORY}/releases/download/beta/beta.json")" != "404" ]]; then
+            echo "::error::cannot read the previous manifest, so the H.265 switch cannot be carried over" >&2
+            exit 1
+          fi
+          echo "the channel's H.265 word carried over: ${H265}"
+
           jq -n \
             --arg version "${VERSION}" \
             --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
             --argjson platforms "${PLATFORMS}" \
-            '{version: $version, notes: "", pub_date: $pub_date, platforms: $platforms}' \
+            --argjson h265 "${H265}" \
+            '{version: $version, notes: "", pub_date: $pub_date, platforms: $platforms}
+             + (if $h265 == null then {} else {h265: $h265} end)' \
             > latest.json
 
           gh release upload "${TAG}" latest.json --repo "${GITHUB_REPOSITORY}" --clobber

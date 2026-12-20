@@ -270,6 +270,10 @@ describe('needsWorker', () => {
     expect(needsWorker(WireCodec.Av1, [WireCodec.Av1])).toBe(false);
     expect(needsWorker(WireCodec.H264, [])).toBe(false);
   });
+
+  it('never sends H.265 to the worker, which cannot decode it (ADR 0190)', () => {
+    expect(needsWorker(WireCodec.H265, [])).toBe(false);
+  });
 });
 
 describe('supportedOptionalCodecs', () => {
@@ -333,6 +337,16 @@ describe('supportedOptionalCodecs', () => {
       },
     };
   }
+
+  it('does not even probe H.265 when it is switched off (ADR 0190)', async () => {
+    const { asked, restore } = fakeDecoder(true);
+    try {
+      await expect(supportedOptionalCodecs({ h265: false })).resolves.toEqual([WireCodec.Av1]);
+      expect(asked).toEqual(['av01.0.09M.08', 'vp09.00.10.08']);
+    } finally {
+      restore();
+    }
+  });
 
   it('asks the browser once per optional codec, never a table of assumptions', async () => {
     const { asked, restore } = fakeDecoder(true);
@@ -463,6 +477,56 @@ describe('NativeDecoder configuration', () => {
       expect(configs[0]).not.toHaveProperty('description');
     } finally {
       restore();
+    }
+  });
+
+  it('says so when the decoder fails on H.265, so the window can leave it (ADR 0190)', () => {
+    const scope = globalThis as { VideoDecoder?: unknown; EncodedVideoChunk?: unknown };
+    const fail: ((e: Error) => void)[] = [];
+    scope.VideoDecoder = class {
+      state = 'unconfigured';
+      constructor(init: { error: (e: Error) => void }) {
+        fail.push(init.error);
+      }
+      configure() {
+        this.state = 'configured';
+      }
+      decode() {}
+      close() {}
+    };
+    scope.EncodedVideoChunk = class {
+      constructor(init: Record<string, unknown>) {
+        Object.assign(this, init);
+      }
+    };
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      expect(decoder.push([keyframe(H265_1080P_HEAD)], WireCodec.H265).failed).toBe(false);
+      fail[0]?.(new Error('EncodingError: Decode error'));
+      const after = decoder.push([], WireCodec.H265);
+      expect(after.failed).toBe(true);
+      expect(after.needKeyframe).toBe(true);
+    } finally {
+      delete scope.VideoDecoder;
+      delete scope.EncodedVideoChunk;
+    }
+  });
+
+  it('says so when the decoder will not even take the H.265 configuration', () => {
+    const scope = globalThis as { VideoDecoder?: unknown; EncodedVideoChunk?: unknown };
+    scope.VideoDecoder = class {
+      state = 'unconfigured';
+      constructor(_init: unknown) {}
+      configure() {
+        throw new Error('NotSupportedError');
+      }
+      close() {}
+    };
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      expect(decoder.push([keyframe(H265_1080P_HEAD)], WireCodec.H265).failed).toBe(true);
+    } finally {
+      delete scope.VideoDecoder;
     }
   });
 

@@ -34,7 +34,9 @@ import {
   appVersion,
   availableUpdate,
   checkForUpdatesAtLaunch,
+  h265InUse,
   loadAppVersion,
+  onH265Switched,
   onSystemStateChange,
   tauriSystemCommands,
 } from './system-settings';
@@ -617,16 +619,23 @@ checkForUpdatesAtLaunch(tauriSystemCommands);
 // window only opens after `HelloAck` and consent. Both windows are the same
 // WebView runtime in the same process, so the answer this one gives is the
 // answer that one will give.
-void (async () => {
+// H.265 switched off is not probed at all (ADR 0190); switching it back on
+// probes and tells the actor again.
+async function reportDecoderCodecs(h265: boolean): Promise<void> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('report_decoder_codecs', { args: { codecs: await supportedOptionalCodecs() } });
+    await invoke('report_decoder_codecs', { args: { codecs: await supportedOptionalCodecs({ h265 }) } });
   } catch (error) {
     // No Tauri host (unit tests, a plain browser), or a WebView that answered
     // nothing: the session simply negotiates H.264, which every peer decodes.
     console.error('cannot report decoder codecs:', error);
   }
+}
+void (async () => {
+  const status = await tauriSystemCommands.h265Status?.().catch(() => null);
+  await reportDecoderCodecs(h265InUse(status ?? null));
 })();
+onH265Switched((status) => void reportDecoderCodecs(h265InUse(status)));
 // The invite code this host already has, if any. Read once, never issued from
 // here (ADR 0062): a code that survives restarts is only useful if the host
 // can see it without pressing anything.

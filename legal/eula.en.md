@@ -120,6 +120,8 @@ This End User License Agreement (the "Agreement") is a legal agreement between y
 
 11.2. Your use of each Third-Party Component is governed by its license. Where a Third-Party Component's license grants you rights that conflict with this Agreement, that license prevails for that component.
 
+11.3. The Software does not contain an H.265 (HEVC) video codec of its own. Where it uses H.265, it uses the codec provided by the operating system and the graphics hardware of the device. This Agreement grants no rights under any patent of a third party.
+
 ## 12. Limitation of Liability
 
 12.1. **TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE RIGHTS HOLDER, ITS AFFILIATES, LICENSORS OR CONTRIBUTORS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, BUSINESS, GOODWILL OR ANTICIPATED SAVINGS, LOSS OR CORRUPTION OF DATA, BUSINESS INTERRUPTION, OR COST OF SUBSTITUTE GOODS OR SERVICES, ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THIS AGREEMENT, HOWEVER CAUSED AND UNDER ANY THEORY OF LIABILITY, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.**

@@ -85,8 +85,14 @@ fn host() -> u32 {
         );
         return LOGON_HOST_EXIT_NOT_ENABLED;
     }
+    // The account's own answer about H.265, which its session host keeps in
+    // the same directory (ADR 0190).
+    let h265 = Arc::new(lumepeer_runtime::h265::H265Switch::open(
+        placement.invite_dir.clone(),
+    ));
     system_host::host(Hosting {
         placement,
+        h265,
         screen: Arc::new(LogonScreen),
         relay_cache_file: RELAY_CACHE_FILE,
         serving: "the logon screen",

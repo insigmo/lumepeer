@@ -44,6 +44,11 @@ pub struct HostSnapshot {
     /// (ADR 0169 §9); `None` when it cannot say. Open or closed alike.
     #[serde(default)]
     pub accept_after_sign_in: Option<bool>,
+    /// The last word the update channel gave the host about H.265, which a
+    /// client whose own check the host makes for it takes over (ADR 0190);
+    /// `None` when it has heard none.
+    #[serde(default)]
+    pub h265_channel: Option<bool>,
 }
 
 /// Where the session host's updates stand, as the client shows them
@@ -322,15 +327,21 @@ const ATTACHED_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Keeps the client attached to the session host for as long as it runs, and
 /// its host bar up while the host has a session (ADR 0169 §7). Never returns;
 /// run it on a thread of its own.
-pub fn stay_attached(panel: &HostPanel, app: &tauri::AppHandle) {
+pub fn stay_attached(
+    panel: &HostPanel,
+    app: &tauri::AppHandle,
+    h265: &lumepeer_runtime::h265::H265Switch,
+) {
     use lumepeer_runtime::view::ViewWindows as _;
 
     let windows = crate::view_windows::TauriViewWindows::new(app.clone());
     let mut bar_up = false;
     loop {
-        let somebody_on = panel
-            .snapshot()
-            .is_some_and(|snapshot| !snapshot.sessions.is_empty());
+        let snapshot = panel.snapshot();
+        // The host reads the update channel for this machine (ADR 0169 §8),
+        // so its word about H.265 is this client's too (ADR 0190).
+        h265.heard(snapshot.as_ref().and_then(|snapshot| snapshot.h265_channel));
+        let somebody_on = snapshot.is_some_and(|snapshot| !snapshot.sessions.is_empty());
         if somebody_on != bar_up {
             windows.set_host_bar(somebody_on);
             bar_up = somebody_on;
@@ -386,6 +397,9 @@ mod served {
         /// The person's directory, where "accept connections after sign-in"
         /// is kept (ADR 0169 §9).
         directory: OnceLock<PathBuf>,
+        /// Whether this host offers H.265, kept in the person's directory
+        /// (ADR 0190).
+        h265: OnceLock<Arc<lumepeer_runtime::h265::H265Switch>>,
     }
 
     impl Served {
@@ -402,6 +416,7 @@ mod served {
                 guest: Mutex::new(None),
                 updates: Arc::default(),
                 directory: OnceLock::new(),
+                h265: OnceLock::new(),
             })
         }
 
@@ -425,7 +440,27 @@ mod served {
         /// The person's directory, which this host reads and narrows the
         /// "accept connections after sign-in" setting in (ADR 0169 §9).
         pub fn keeps_settings_in(&self, directory: PathBuf) {
+            let _ = self
+                .h265
+                .set(Arc::new(lumepeer_runtime::h265::H265Switch::open(Some(
+                    directory.clone(),
+                ))));
             let _ = self.directory.set(directory);
+        }
+
+        /// Whether this host offers H.265 (ADR 0190): the person's directory
+        /// once [`Self::keeps_settings_in`] named it, this process until then.
+        pub fn h265(&self) -> Arc<lumepeer_runtime::h265::H265Switch> {
+            Arc::clone(self.h265.get_or_init(Arc::default))
+        }
+
+        /// A client's H.265 switch (ADR 0190), open or closed.
+        fn h265_reply(&self, on: bool) -> Reply {
+            if self.h265().set_by_person(on) {
+                Reply::Done
+            } else {
+                Reply::Refused
+            }
         }
 
         fn accept_after_sign_in(&self) -> Option<bool> {
@@ -548,6 +583,7 @@ mod served {
                 // A file in the person's directory, open or closed: off is
                 // how a closed host stays closed after sign-in.
                 Request::AcceptAfterSignInOff => return self.accept_after_sign_in_off(),
+                Request::H265 { on } => return self.h265_reply(on),
                 _ => {}
             }
             let Some(actor) = self.actor() else {
@@ -557,6 +593,7 @@ mod served {
                     Request::Snapshot => snapshot_reply(&HostSnapshot {
                         update: self.updates.state(),
                         accept_after_sign_in: self.accept_after_sign_in(),
+                        h265_channel: self.h265().channel(),
                         ..HostSnapshot::default()
                     }),
                     Request::InstallUpdate => self.install_update(),
@@ -575,6 +612,7 @@ mod served {
                         unattended: unattended_of(runtime, &actor),
                         update: self.updates.state(),
                         accept_after_sign_in: self.accept_after_sign_in(),
+                        h265_channel: self.h265().channel(),
                     })
                 }
                 Request::Transcript { peer } => runtime
@@ -641,6 +679,7 @@ mod served {
                 Request::Recordings
                 | Request::ExportRecording { .. }
                 | Request::AcceptAfterSignInOff
+                | Request::H265 { .. }
                 | Request::GuestStores
                 | Request::GuestStoresTaken => Reply::Refused,
                 Request::InstallUpdate => self.install_update(),

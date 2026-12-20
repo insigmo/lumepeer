@@ -39,6 +39,7 @@ pub mod config;
 pub mod connection_history;
 pub mod datagram_video;
 pub mod disk;
+pub mod h265;
 pub mod invite_store;
 pub mod media_stats;
 pub mod net_errors;

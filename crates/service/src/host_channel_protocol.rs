@@ -121,6 +121,9 @@ const KIND_ACCEPT_AFTER_SIGN_IN_OFF: u8 = 0x17;
 /// Kind byte of [`Request::InstallUpdate`].
 const KIND_INSTALL_UPDATE: u8 = 0x40;
 
+/// Kind byte of [`Request::H265`] (ADR 0190).
+const KIND_H265: u8 = 0x60;
+
 /// Kind byte of [`Request::CurrentInvite`] (ADR 0170).
 const KIND_CURRENT_INVITE: u8 = 0x05;
 /// Kind byte of [`Request::Invite`] (ADR 0170).
@@ -260,6 +263,14 @@ pub enum Request {
         /// Retire every earlier code and issue a new one.
         renew: bool,
     },
+    /// The person's H.265 switch, as their client's settings have it
+    /// (ADR 0190): whether this host may offer H.265 from its next session.
+    /// Which codec a picture travels in admits nobody and raises nothing; the
+    /// update channel's "off" is not this switch's to lift.
+    H265 {
+        /// The switch.
+        on: bool,
+    },
 }
 
 /// What a running session's host can be asked to give it, in the session
@@ -321,6 +332,9 @@ pub enum Effect {
     /// nobody and raises nothing: whoever arrives with it meets the session
     /// host's own consent dialog, and the code is for view only.
     Invites,
+    /// Chooses which of the video codecs the host already has it may offer
+    /// (ADR 0190). Admits nobody and raises nothing.
+    Codecs,
 }
 
 impl Request {
@@ -354,6 +368,7 @@ impl Request {
             Self::AskToWiden { .. } => Effect::Asks,
             Self::InstallUpdate => Effect::Updates,
             Self::Invite { .. } => Effect::Invites,
+            Self::H265 { .. } => Effect::Codecs,
         }
     }
 }
@@ -486,6 +501,7 @@ fn encode_request(request: &Request) -> (u8, Vec<u8>) {
         Request::InstallUpdate => (KIND_INSTALL_UPDATE, Vec::new()),
         Request::CurrentInvite => (KIND_CURRENT_INVITE, Vec::new()),
         Request::Invite { renew } => (KIND_INVITE, vec![u8::from(*renew)]),
+        Request::H265 { on } => (KIND_H265, vec![u8::from(*on)]),
     }
 }
 
@@ -541,6 +557,11 @@ fn decode_request(kind: u8, payload: &[u8]) -> Option<Request> {
         KIND_INVITE => match payload {
             [0] => Some(Request::Invite { renew: false }),
             [1] => Some(Request::Invite { renew: true }),
+            _ => None,
+        },
+        KIND_H265 => match payload {
+            [0] => Some(Request::H265 { on: false }),
+            [1] => Some(Request::H265 { on: true }),
             _ => None,
         },
         _ => None,
@@ -624,6 +645,8 @@ mod tests {
             Request::CurrentInvite,
             Request::Invite { renew: false },
             Request::Invite { renew: true },
+            Request::H265 { on: false },
+            Request::H265 { on: true },
         ]
     }
 
@@ -653,6 +676,7 @@ mod tests {
                         | Effect::Asks
                         | Effect::Updates
                         | Effect::Invites
+                        | Effect::Codecs
                 ),
                 "{request:?} is {effect:?}"
             );
