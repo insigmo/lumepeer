@@ -6316,6 +6316,58 @@ mod tests {
         );
     }
 
+    /// Moves of the cap, as far as a second's end shows them.
+    fn moves_of(seconds: &[SimSecond]) -> usize {
+        seconds
+            .windows(2)
+            .filter(|pair| pair[0].kbps != pair[1].kbps)
+            .count()
+    }
+
+    /// The real pair on 2026-12-21: a link a little narrower than the picture
+    /// was probed past its width every few seconds, and every probe was a
+    /// queue. Each probe that fails waits twice as long before the next, so
+    /// the cap settles under the width and stays there (ADR 0191).
+    #[test]
+    fn a_narrow_link_is_not_probed_past_its_width_every_few_seconds() {
+        let seconds = simulate(150, |_| 12_000, &[], |_| false);
+        let settled = &seconds[30..];
+        let moves = moves_of(settled);
+        assert!(
+            moves <= 16,
+            "{moves} moves of the cap in two minutes: {:?}",
+            settled.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+        let kbps = kbps_of(settled);
+        assert!(
+            (9_000..=12_600).contains(&kbps),
+            "a 12 Mbit/s link was given {kbps} kbit/s"
+        );
+        assert!(frames_of(settled) >= 50);
+    }
+
+    /// The wait is for the width that failed: a link that widens is followed
+    /// up again within seconds, whatever waits the old width had piled up.
+    #[test]
+    fn a_link_that_widens_after_failed_probes_is_followed_up() {
+        let seconds = simulate(
+            150,
+            |at| if at < 90_000 { 6_000 } else { 60_000 },
+            &[],
+            |_| false,
+        );
+        assert!(kbps_of(&seconds[30..90]) <= 6_600);
+        assert_eq!(
+            seconds[140].kbps,
+            SHARP_KBPS,
+            "fifty seconds after the link widened: {:?}",
+            seconds[90..]
+                .iter()
+                .map(|second| second.kbps)
+                .collect::<Vec<_>>()
+        );
+    }
+
     /// A capturer whose every frame is stamped with when it was taken, against
     /// `epoch`, so the far end can tell how old a picture is when it lands.
     #[derive(Debug)]

@@ -573,6 +573,15 @@ const PROBE_STEP_PERCENT: u32 = 110;
 /// How far past the bitrate it last failed at, in percent of it, the link has
 /// to carry the picture before that failure says nothing any more.
 const OUTGROWN_PERCENT: u32 = 150;
+/// Clear windows a step near the bitrate the link last failed at waits for at
+/// first (ADR 0191).
+const PROBE_WAIT_WINDOWS: u32 = CLEAR_WINDOWS;
+/// The most clear windows such a step waits for. Each step that ends in the
+/// link falling behind again doubles the wait up to here: on the real pair a
+/// step every clear second found the same width every few seconds, 27-31 moves
+/// of the cap a minute, and each one was a queue. Longer than this, and a
+/// link that widened is not followed up for most of a minute (ADR 0191).
+const PROBE_WAIT_MAX_WINDOWS: u32 = 16;
 
 /// Why [`LinkPressure`] moved the bitrate, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -658,6 +667,12 @@ pub struct LinkPressure {
     offered_kbps: Option<u64>,
     /// The bitrate the link last turned out to carry no more than.
     failed_kbps: Option<u32>,
+    /// Clear windows the next step near [`Self::failed_kbps`] waits for; zero
+    /// means [`PROBE_WAIT_WINDOWS`].
+    probe_wait: u32,
+    /// Whether the last move of the cap was such a step, and nothing since
+    /// said whether the link carried it.
+    probed: bool,
     /// Whether a window of the current run of pressed ones carried heavy
     /// frames: then what was delivered is the measure of the link.
     heavy: bool,
@@ -796,10 +811,11 @@ impl LinkPressure {
             if self.pressed < PRESSED_WINDOWS {
                 return None;
             }
+            let probed = std::mem::take(&mut self.probed);
             let (lowered, cause) = if self.heavy {
                 let carried = u64::from(current) * u64::from(fastest_kbps) / offered;
                 let carried = u32::try_from(carried).unwrap_or(u32::MAX).min(current);
-                self.failed_kbps = Some(carried);
+                self.failed_at(carried, probed);
                 (
                     carried.saturating_mul(CARRIED_PERCENT) / PERCENT,
                     LinkCause::Behind,
@@ -820,25 +836,86 @@ impl LinkPressure {
             self.clear = 0;
             return None;
         };
+        let (kbps, cause) = self.cleared(cap, ceiling_kbps)?;
+        Some(moved(kbps, cause))
+    }
+
+    /// One more clear window under `cap`: a step back up once enough of them
+    /// ran.
+    fn cleared(&mut self, cap: u32, ceiling_kbps: u32) -> Option<(u32, LinkCause)> {
         self.clear = self.clear.saturating_add(1);
-        if self.clear < CLEAR_WINDOWS {
+        let needed = if self.near_failed(cap) {
+            self.probe_wait()
+        } else {
+            CLEAR_WINDOWS
+        };
+        if self.clear < needed {
             return None;
         }
         let (kbps, cause) = self.raise(cap, ceiling_kbps);
-        Some(moved(kbps, cause))
+        self.probed = cause == LinkCause::Probing;
+        if self.probed {
+            // Each step near the failure waits its whole wait again.
+            self.clear = 0;
+        }
+        Some((kbps, cause))
+    }
+
+    /// The link turned out to carry no more than `carried`; `probed` says
+    /// whether a step past its last failure is what found that out.
+    fn failed_at(&mut self, carried: u32, probed: bool) {
+        let previous = self.failed_kbps.replace(carried);
+        let same_width = previous.is_some_and(|previous| {
+            carried.saturating_mul(PERCENT) >= previous.saturating_mul(NEAR_FAILED_PERCENT)
+        });
+        // A step that found the same width again doubles the wait
+        // before the next one. One that ended in a stall far below it
+        // says nothing about the width and leaves the wait alone, and
+        // a link that narrowed by itself starts over.
+        self.probe_wait = match (probed, same_width) {
+            (true, true) => self
+                .probe_wait()
+                .saturating_mul(2)
+                .min(PROBE_WAIT_MAX_WINDOWS),
+            (true, false) => self.probe_wait(),
+            (false, _) => PROBE_WAIT_WINDOWS,
+        };
+    }
+
+    /// Clear windows the next step near the failed bitrate waits for.
+    fn probe_wait(&self) -> u32 {
+        if self.probe_wait == 0 {
+            PROBE_WAIT_WINDOWS
+        } else {
+            self.probe_wait
+        }
+    }
+
+    /// Whether a full step from `cap` would come near the bitrate the link
+    /// last failed at, once a failure it has outgrown is forgotten.
+    fn near_failed(&mut self, cap: u32) -> bool {
+        self.failed_kbps = self
+            .failed_kbps
+            .filter(|failed| cap <= failed.saturating_mul(OUTGROWN_PERCENT) / PERCENT);
+        if self.failed_kbps.is_none() {
+            self.probe_wait = 0;
+        }
+        self.failed_kbps.is_some_and(|failed| {
+            cap.saturating_mul(RECOVERY_STEP_PERCENT) / PERCENT
+                > failed.saturating_mul(NEAR_FAILED_PERCENT) / PERCENT
+        })
     }
 
     /// One step of `cap` back towards `ceiling_kbps`: small near the bitrate
     /// the link last failed at (ADR 0191).
     fn raise(&mut self, cap: u32, ceiling_kbps: u32) -> (u32, LinkCause) {
         let step = |percent| cap.saturating_mul(percent) / PERCENT;
-        self.failed_kbps = self
-            .failed_kbps
-            .filter(|failed| cap <= failed.saturating_mul(OUTGROWN_PERCENT) / PERCENT);
-        let near = self.failed_kbps.is_some_and(|failed| {
-            step(RECOVERY_STEP_PERCENT) > failed.saturating_mul(NEAR_FAILED_PERCENT) / PERCENT
-        });
-        let (raised, cause) = if near {
+        let (raised, cause) = if self.near_failed(cap) {
+            // A step that passed the old failure and held says the link has
+            // room again: the next one waits half as long.
+            if self.failed_kbps.is_some_and(|failed| cap > failed) {
+                self.probe_wait = (self.probe_wait() / 2).max(PROBE_WAIT_WINDOWS);
+            }
             (step(PROBE_STEP_PERCENT), LinkCause::Probing)
         } else {
             (step(RECOVERY_STEP_PERCENT), LinkCause::Clear)
@@ -846,6 +923,7 @@ impl LinkPressure {
         self.cap_kbps = (raised < ceiling_kbps).then_some(raised);
         if self.cap_kbps.is_none() {
             self.failed_kbps = None;
+            self.probe_wait = 0;
         }
         (raised.min(ceiling_kbps), cause)
     }

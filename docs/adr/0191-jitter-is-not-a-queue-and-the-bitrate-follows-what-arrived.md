@@ -1,8 +1,8 @@
 # ADR 0191 — Jitter is not a queue, and the bitrate follows what the guest received
 
-Status: accepted; measured in a model and in unit tests, not yet on the real
-pair of machines
-Date: 2026-12-20
+Status: accepted; measured on the real pair on 2026-12-21, then amended by
+"The probe waits" below, which is measured in the model only
+Date: 2026-12-20, amended 2026-12-21
 
 Amends ADR 0139 (the slack), ADR 0144 and ADR 0153 (`LinkPressure`).
 
@@ -111,3 +111,77 @@ second on, old → new:
 The model's jitter was matched to the log by frame rate only (45 a second in
 both at the low cap). The real pair has not run this build. The proof there is
 an A/B of at least three runs with the same codec on both sides.
+
+## The probe waits (2026-12-21)
+
+### What the real pair showed
+
+Three A/B runs on `beta`, H.264 on both sides, FHD at 60 frames a second, the
+builds swapped every 40 seconds. A is the old controller with the new log
+lines, B is this ADR as first written.
+
+| run (order) | A: fps host/guest, sent kbit/s, ack p90 ms | B: the same |
+|---|---|---|
+| 1 (A, B ×4) | 50/45, 20 564, 177 | 53/50, 20 648, 150 |
+| 2 (B, A ×4) | 48/47, 20 993, 179 | 58/51, 22 298, 126 |
+| 3 (A, A, B, B ×2) | 55/53, 25 783, 157 | 54/53, 19 332, 164 |
+
+B was better in runs 1 and 2 and slightly worse in run 3. In all three it moved
+the cap 27–31 times a minute, mostly by `Probing`, against 7–17 for A. The
+probe stepped past the width the link had just failed at every clear second,
+found the same width again, and was cut back. Each of those steps was a queue.
+
+### Decision
+
+A step near the bitrate the link last failed at waits for `PROBE_WAIT_WINDOWS`
+clear windows (2) at first, and every such step waits the whole wait again.
+When the link then falls behind at the same width (within 85 % of it), the wait
+doubles, up to `PROBE_WAIT_MAX_WINDOWS` (16). A step taken from above the old
+failure that held halves it again. A cut far below the remembered width right
+after a step is a stall and leaves the wait as it is. A cut that is not the
+answer to a step is a link that changed, and the wait starts over. Once the
+link carries half as much again as the failure, or the cap is gone, the wait
+is forgotten with it.
+
+A ceiling of 32 windows was tried first. A link that widened from 6 to
+60 Mbit/s after a minute of failed probes was then still held at 6.8 Mbit/s
+fifty seconds later. With 16 the picture is back to the preset within that
+time, which a test now holds.
+
+Two variants were tried and dropped. Doubling the wait after any cut that
+answers a step, a stall included, left a jittery 12 Mbit/s link at 5 208
+kbit/s. Waiting only before the step that passes the old failure, with the
+wait starting over after every stall, moved the cap 7–15 times a minute on
+steady narrow links and broke two of the model's tests.
+
+### Consequences
+
+The model of the Consequences above, one seed, 180 seconds, from the tenth on,
+B as first written → B with the waiting probe:
+
+| link | cap, kbit/s (median) | fps | slowest ack p90, ms | cap moves a minute |
+|---|---|---|---|---|
+| 60 Mbit/s, outage, then jitter | 15 733 → 15 733 | 46 → 46 | 437 → 437 | 7.8 → 6.4 |
+| 60 Mbit/s, longer and rarer stalls | 15 733 → 15 733 | 48 → 48 | 613 → 613 | 4.2 → 4.2 |
+| 14 Mbit/s | 14 330 → 14 419 | 55 → 59 | 198 → 181 | 34.6 → 3.2 |
+| 12 Mbit/s | 12 498 → 12 243 | 55 → 59 | 205 → 181 | 34.6 → 5.6 |
+| 12 Mbit/s with jitter | 7 252 → 5 569 | 41 → 42 | 480 → 468 | 30.4 → 18.7 |
+| 6 Mbit/s | 6 198 → 6 059 | 54 → 59 | 205 → 181 | 35.3 → 3.9 |
+| 6 Mbit/s with jitter | 3 681 → 2 894 | 41 → 42 | 537 → 471 | 28.2 → 18.0 |
+| 2 Mbit/s | 2 042 → 2 048 | 56 → 59 | 204 → 182 | 35.3 → 3.5 |
+| 1 Mbit/s | 1 016 → 972 | 57 → 59 | 202 → 185 | 33.9 → 6.0 |
+
+- The model reproduces the real pair's 30 moves a minute on any link narrower
+  than the picture, and the waiting probe brings it to 3–6.
+- A steady narrow link gets every frame and a shorter queue for about the same
+  bitrate.
+- A narrow link that also stalls now gets 20–25 % less bitrate, for a slightly
+  shorter queue and 40 % fewer moves. This is the price of the waiting, and
+  the second figure to check on the real pair.
+- A link that widens is followed up more slowly after a long run of failed
+  probes: up to 16 seconds before each step near the old failure.
+
+### Not verified
+
+The amended build has not run on the real pair. The proof there is again an
+A/B of at least three runs, this time against the build of run 3.
