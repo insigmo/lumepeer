@@ -32,14 +32,14 @@ use lumepeer_core::constants::{
     ABR_FEEDBACK_INTERVAL_MS, ABR_FEEDBACK_STALE_AFTER_MS, AUDIO_CHANNELS, AUDIO_MAX_FRAME_BYTES,
     AUDIO_SAMPLE_RATE_HZ, ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_REFUSALS_BEFORE_FAULT,
     KEYFRAME_MIN_INTERVAL_MS, MAX_MEDIA_FRAME_BYTES, MAX_STREAM_PIXELS, MEDIA_ACK_BEST_WINDOW_MS,
-    MEDIA_QUEUE_JITTER_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MIN_MS,
-    MEDIA_REDIAL_BACKOFF_MS, RECONNECT_WINDOW_SECS, SECURE_DESKTOP_CAPTURE_INTERVAL_MS,
-    SOFTWARE_AV1_MAX_FPS,
+    MEDIA_ACK_FLOOR_WINDOW_MS, MEDIA_QUEUE_JITTER_SLACK_MAX_MS, MEDIA_QUEUE_SLACK_MAX_MS,
+    MEDIA_QUEUE_SLACK_MIN_MS, MEDIA_REDIAL_BACKOFF_MS, RECONNECT_WINDOW_SECS,
+    SECURE_DESKTOP_CAPTURE_INTERVAL_MS, SOFTWARE_AV1_MAX_FPS,
 };
 use lumepeer_core::protocol::{CursorShapeData, MediaUnavailableReason};
 use lumepeer_media::abr::{
-    AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkPressure, QualityTarget, ReceiverFeedback,
-    ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
+    AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkCause, LinkMove, LinkPressure,
+    QualityTarget, ReceiverFeedback, ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
 };
 use lumepeer_media::audio_meter::AudioMeter;
 use lumepeer_media::capture::{CaptureController, Frame, InputInjector, PixelFormat};
@@ -1673,6 +1673,7 @@ pub(crate) fn spawn_encode_loop_with(
                     connection.path_snapshot(),
                     acks.best(),
                     acks.slack(interval),
+                    acks.take_report(tick_started),
                     speed.cap_percent(),
                     link.cap_kbps(),
                 );
@@ -1681,22 +1682,39 @@ pub(crate) fn spawn_encode_loop_with(
             // brings it down until it can; without a preset the adaptive
             // controller has the bitrate, and any cap goes (ADR 0144).
             let link_moved = if control.manual_cap().is_some() {
-                link.due(tick_started, target.bitrate_kbps, target.fps)
+                link.due(
+                    tick_started,
+                    target.bitrate_kbps,
+                    target.fps,
+                    acks.delivered(),
+                )
             } else {
-                link.release().then_some(target.bitrate_kbps)
+                link.release().then_some(LinkMove {
+                    kbps: target.bitrate_kbps,
+                    cause: LinkCause::Released,
+                    held_percent: 0,
+                    sent_kbps: 0,
+                    delivered_kbps: 0,
+                    fastest_kbps: 0,
+                })
             };
-            if let Some(kbps) = link_moved {
-                match encoder.set_bitrate(kbps) {
+            if let Some(moved) = link_moved {
+                match encoder.set_bitrate(moved.kbps) {
                     Ok(()) => tracing::info!(
                         peer = %tag,
-                        kbps,
+                        kbps = moved.kbps,
                         capped = link.cap_kbps().is_some(),
+                        cause = ?moved.cause,
+                        held_pct = moved.held_percent,
+                        sent_kbps = moved.sent_kbps,
+                        delivered_kbps = moved.delivered_kbps,
+                        fastest_kbps = moved.fastest_kbps,
                         "the link moved the picture's bitrate"
                     ),
                     Err(error) => tracing::warn!(
                         peer = %tag,
                         %error,
-                        kbps,
+                        kbps = moved.kbps,
                         "encoder refused the link's bitrate"
                     ),
                 }
@@ -1707,9 +1725,14 @@ pub(crate) fn spawn_encode_loop_with(
             // much older on every click. Wait for the guest to say what it has
             // instead, and capture what is on screen then (ADR 0139).
             if acks.hold(acks.slack(interval), ACK_HOLD_TIMEOUT).await {
-                link.held(tick_started.elapsed());
+                let waited = tick_started.elapsed();
+                // A frame that is late on a path with nothing queued in it
+                // says nothing about its width (ADR 0191).
+                if acks.queued(Instant::now()) {
+                    link.held(waited);
+                }
                 backlog.skipped();
-                encode_stats.held();
+                encode_stats.held(waited);
                 continue;
             }
             // Is the link still on the previous frame? Then it cannot take
@@ -2155,7 +2178,8 @@ pub(crate) fn spawn_encode_loop_with(
                 bitstream.keyframe,
             );
             sent.wrote(bitstream.data.len());
-            link.sent(bitstream.data.len());
+            let frame_bytes = bitstream.data.len();
+            link.sent(frame_bytes);
             backlog.offered();
             // Recording rides the frame the guest is being sent (§17): the
             // container stores the same bitstream, written by the same task
@@ -2164,7 +2188,7 @@ pub(crate) fn spawn_encode_loop_with(
                 frame: bitstream,
                 recorder: recorder_now.clone(),
             });
-            acks.sent(Instant::now());
+            acks.sent(Instant::now(), frame_bytes);
             // The guest's own measurement wins whenever there is a fresh one;
             // the host-local stand-in only speaks for a link nobody is
             // reporting on (ADR 0015, ADR 0037).
@@ -2428,6 +2452,7 @@ fn log_encode_report(
     path: Option<lumepeer_net::PathSnapshot>,
     link_best: Option<Duration>,
     link_slack: Duration,
+    acked: Option<AckReport>,
     speed_cap_percent: u32,
     link_cap_kbps: Option<u32>,
 ) {
@@ -2445,6 +2470,9 @@ fn log_encode_report(
         keyframes = report.keyframes,
         skipped = report.skipped,
         held = report.held,
+        held_pct = report.held_percent,
+        delivered_kbps = ?acked.map(|acked| acked.kbps),
+        ack_ms = ?acked.map(|acked| acked.percentiles_ms),
         link_best_ms = ?link_best.map(|best| best.as_millis()),
         link_slack_ms = link_slack.as_millis(),
         capture_ms = %format_args!("{:.1}/{:.1}", report.capture_ms_avg, report.capture_ms_max),
@@ -2464,6 +2492,18 @@ fn log_encode_report(
         relay = ?path.map(|path| path.relay),
         "media: the last period of the encode loop (ms as avg/max)"
     );
+}
+
+/// What the guest's acknowledgements said over one period of the encode loop,
+/// for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AckReport {
+    /// How long an acknowledgement took, in milliseconds: half of them, nine
+    /// in ten, and all but one in a hundred, took no longer.
+    percentiles_ms: [u128; 3],
+    /// What the guest said it received, in kilobits a second — where the
+    /// report's own `kbps` is what the host handed to the link.
+    kbps: u64,
 }
 
 /// The pacing delay of one frame at `fps`.
@@ -2729,40 +2769,109 @@ struct AckState {
     /// Frames the guest has said it received, cumulatively.
     acked: u64,
     /// The frames not yet acknowledged, oldest first, with when each was
-    /// handed to the writer. Only kept while `live`.
-    in_flight: std::collections::VecDeque<(u64, Instant)>,
-    /// How long acknowledgements took over the last
-    /// [`MEDIA_ACK_BEST_WINDOW_MS`], as a monotonic queue: each entry is
-    /// quicker than every one after it, so the front is the minimum.
-    best: std::collections::VecDeque<(Instant, Duration)>,
-    /// The previous acknowledgement's delay, for [`Self::jitter`].
-    last_delay: Option<Duration>,
-    /// How much one acknowledgement's delay differs from the one before it,
-    /// as a moving average over the last eight or so — RFC 3550's
-    /// interarrival jitter, on acknowledgements (ADR 0144). A queue that
-    /// builds moves every delay up together and barely moves this; a path
-    /// whose round trip swings moves it by the swing.
-    jitter: Duration,
+    /// handed to the writer and its size. Only kept while `live`.
+    in_flight: std::collections::VecDeque<(u64, Instant, usize)>,
+    /// Bytes of every frame acknowledged, cumulatively.
+    delivered: u64,
+    /// The quickest acknowledgement of the last [`MEDIA_ACK_BEST_WINDOW_MS`]:
+    /// the link with nothing queued in it.
+    best: RecentLeast,
+    /// The quickest of the last [`MEDIA_ACK_FLOOR_WINDOW_MS`] (ADR 0191). A
+    /// queue is in front of every frame, so it moves this one up too; a path
+    /// whose round trip swings does not.
+    floor: RecentLeast,
+    /// How much longer than that floor each acknowledgement of the last
+    /// [`MEDIA_ACK_BEST_WINDOW_MS`] took, noted only while nothing was queued:
+    /// the link's own jitter.
+    over_floor: std::collections::VecDeque<(Instant, Duration)>,
+    /// [`queue_slack`] of the frame interval [`FrameAcks::slack`] was last
+    /// asked about.
+    queue_slack: Duration,
+    /// Every delay since the log last asked, how many bytes were
+    /// acknowledged since, and when that was. Read by nothing else.
+    log_delays: Vec<Duration>,
+    log_bytes: u64,
+    log_since: Option<Instant>,
 }
 
-impl AckState {
-    fn note_delay(&mut self, at: Instant, delay: Duration) {
-        while self.best.back().is_some_and(|&(_, slower)| slower >= delay) {
-            self.best.pop_back();
+/// The least of the delays noted recently, as a monotonic queue: each entry is
+/// less than every one after it, so the front is the minimum.
+#[derive(Debug, Default)]
+struct RecentLeast(std::collections::VecDeque<(Instant, Duration)>);
+
+impl RecentLeast {
+    fn note(&mut self, at: Instant, delay: Duration) {
+        while self.0.back().is_some_and(|&(_, slower)| slower >= delay) {
+            self.0.pop_back();
         }
-        self.best.push_back((at, delay));
+        self.0.push_back((at, delay));
     }
 
-    fn best(&mut self, now: Instant) -> Option<Duration> {
-        let window = Duration::from_millis(MEDIA_ACK_BEST_WINDOW_MS);
+    /// The least of the last `window`, or `None` when it saw nothing.
+    fn get(&mut self, now: Instant, window: Duration) -> Option<Duration> {
         while self
-            .best
+            .0
             .front()
             .is_some_and(|&(at, _)| now.saturating_duration_since(at) > window)
         {
-            self.best.pop_front();
+            self.0.pop_front();
         }
-        self.best.front().map(|&(_, delay)| delay)
+        self.0.front().map(|&(_, delay)| delay)
+    }
+}
+
+impl AckState {
+    fn best(&mut self, now: Instant) -> Option<Duration> {
+        self.best
+            .get(now, Duration::from_millis(MEDIA_ACK_BEST_WINDOW_MS))
+    }
+
+    fn floor(&mut self, now: Instant) -> Option<Duration> {
+        self.floor
+            .get(now, Duration::from_millis(MEDIA_ACK_FLOOR_WINDOW_MS))
+    }
+
+    /// Whether frames are standing in a queue: even the quickest
+    /// acknowledgement of the last quarter of a second was late, or there was
+    /// none at all with frames on their way (ADR 0191).
+    fn queued(&mut self, now: Instant) -> bool {
+        let Some(best) = self.best(now) else {
+            return false;
+        };
+        let slack = self
+            .queue_slack
+            .max(Duration::from_millis(MEDIA_QUEUE_SLACK_MIN_MS));
+        self.floor(now)
+            .map_or(!self.in_flight.is_empty(), |floor| floor > best + slack / 2)
+    }
+
+    /// One acknowledgement landed at `at`, `delay` after its frame was sent.
+    fn note_delay(&mut self, at: Instant, delay: Duration) {
+        self.best.note(at, delay);
+        self.floor.note(at, delay);
+        if !self.queued(at) {
+            let floor = self.floor(at).unwrap_or(delay);
+            self.over_floor.push_back((at, delay.saturating_sub(floor)));
+        }
+        let window = Duration::from_millis(MEDIA_ACK_BEST_WINDOW_MS);
+        while self
+            .over_floor
+            .front()
+            .is_some_and(|&(noted, _)| at.saturating_duration_since(noted) > window)
+        {
+            self.over_floor.pop_front();
+        }
+    }
+
+    /// What nine in ten acknowledgements stay within of the floor, while
+    /// nothing is queued.
+    fn jitter(&self) -> Duration {
+        let mut over: Vec<Duration> = self.over_floor.iter().map(|&(_, over)| over).collect();
+        if over.is_empty() {
+            return Duration::ZERO;
+        }
+        let index = over.len() * 9 / 10;
+        *over.select_nth_unstable(index).1
     }
 }
 
@@ -2789,13 +2898,13 @@ impl FrameAcks {
         self.changed.notify_waiters();
     }
 
-    /// One frame was handed to the writer at `at`.
-    fn sent(&self, at: Instant) {
+    /// One frame of `bytes` was handed to the writer at `at`.
+    fn sent(&self, at: Instant, bytes: usize) {
         let mut state = self.lock();
         state.sent = state.sent.saturating_add(1);
         if state.live {
             let seq = state.sent;
-            state.in_flight.push_back((seq, at));
+            state.in_flight.push_back((seq, at, bytes));
         }
     }
 
@@ -2813,17 +2922,17 @@ impl FrameAcks {
             while state
                 .in_flight
                 .front()
-                .is_some_and(|&(seq, _)| seq <= count)
+                .is_some_and(|&(seq, _, _)| seq <= count)
             {
                 newest = state.in_flight.pop_front();
+                let bytes = newest.map_or(0, |(_, _, bytes)| bytes as u64);
+                state.delivered = state.delivered.saturating_add(bytes);
+                state.log_bytes = state.log_bytes.saturating_add(bytes);
             }
-            if let Some((_, handed_over)) = newest {
+            if let Some((_, handed_over, _)) = newest {
                 let delay = at.saturating_duration_since(handed_over);
+                state.log_delays.push(delay);
                 state.note_delay(at, delay);
-                if let Some(previous) = state.last_delay.replace(delay) {
-                    let swing = delay.abs_diff(previous);
-                    state.jitter = (state.jitter * 7 + swing) / 8;
-                }
             }
         }
         self.changed.notify_waiters();
@@ -2834,7 +2943,7 @@ impl FrameAcks {
     /// has been on its way no more than `slack` longer than the best case.
     fn admits(&self, now: Instant, slack: Duration) -> bool {
         let mut state = self.lock();
-        let Some(&(_, oldest)) = state.in_flight.front() else {
+        let Some(&(_, oldest, _)) = state.in_flight.front() else {
             return true;
         };
         let Some(best) = state.best(now) else {
@@ -2858,24 +2967,62 @@ impl FrameAcks {
         true
     }
 
+    /// Whether a queue is standing in front of the link, rather than a frame
+    /// being late on it (ADR 0191).
+    fn queued(&self, now: Instant) -> bool {
+        self.lock().queued(now)
+    }
+
+    /// Every byte of picture the guest has said it received, or `None` while
+    /// it says nothing.
+    fn delivered(&self) -> Option<u64> {
+        let state = self.lock();
+        state.live.then_some(state.delivered)
+    }
+
     /// The link's best case right now, for the log.
     fn best(&self) -> Option<Duration> {
         self.lock().best(Instant::now())
     }
 
+    /// What was acknowledged since this was last asked, for the log. `None`
+    /// when nothing was: a still screen, a guest that sends none, or a link
+    /// that carried nothing.
+    fn take_report(&self, now: Instant) -> Option<AckReport> {
+        let (mut delays, bytes, since) = {
+            let mut state = self.lock();
+            (
+                std::mem::take(&mut state.log_delays),
+                std::mem::take(&mut state.log_bytes),
+                state.log_since.replace(now),
+            )
+        };
+        delays.sort_unstable();
+        let last = delays.len().checked_sub(1)?;
+        let millis = u64::try_from(now.saturating_duration_since(since?).as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        Some(AckReport {
+            percentiles_ms: [50, 90, 99].map(|percent| delays[last * percent / 100].as_millis()),
+            kbps: bytes.saturating_mul(BITS_PER_BYTE) / millis,
+        })
+    }
+
     /// How far behind its best case the link may fall at a frame interval of
-    /// `interval` before frames are held back: [`queue_slack`], widened to
-    /// twice the link's own jitter, up to [`MEDIA_QUEUE_JITTER_SLACK_MAX_MS`]
-    /// (ADR 0144).
+    /// `interval` before frames are held back: [`queue_slack`], widened to the
+    /// link's own jitter, up to [`MEDIA_QUEUE_JITTER_SLACK_MAX_MS`] (ADR 0144,
+    /// ADR 0191).
     ///
     /// A link whose round trip varies by a hundred milliseconds from one
     /// frame to the next is not falling behind every time a frame lands late,
     /// and holding the picture back for each of them left such a link idle
     /// most of the time.
     fn slack(&self, interval: Duration) -> Duration {
-        let jitter = self.lock().jitter;
-        queue_slack(interval)
-            .max((jitter * 2).min(Duration::from_millis(MEDIA_QUEUE_JITTER_SLACK_MAX_MS)))
+        let least = queue_slack(interval);
+        let mut state = self.lock();
+        state.queue_slack = least;
+        let jitter = state.jitter();
+        least.max(jitter.min(Duration::from_millis(MEDIA_QUEUE_JITTER_SLACK_MAX_MS)))
     }
 }
 
@@ -5710,7 +5857,7 @@ mod tests {
         let acks = FrameAcks::default();
         let start = Instant::now();
         for _ in 0..100 {
-            acks.sent(start);
+            acks.sent(start, 0);
         }
         assert!(acks.admits(start + ms(10_000), ms(16)));
         assert!(
@@ -5727,7 +5874,7 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         assert!(
             acks.admits(start + ms(500), ms(16)),
             "nothing is held before anything has been measured"
@@ -5737,7 +5884,7 @@ mod tests {
         assert_eq!(acks.lock().best(start + ms(40)), Some(ms(40)));
         assert!(acks.admits(start + ms(41), ms(16)), "nothing is in flight");
 
-        acks.sent(start + ms(50));
+        acks.sent(start + ms(50), 0);
         assert!(acks.admits(start + ms(50 + 40 + 16), ms(16)));
         assert!(
             !acks.admits(start + ms(50 + 40 + 17), ms(16)),
@@ -5762,14 +5909,14 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
-        acks.sent(start + ms(30));
-        acks.sent(start + ms(60));
+        acks.sent(start, 0);
+        acks.sent(start + ms(30), 0);
+        acks.sent(start + ms(60), 0);
         acks.acked(3, start + ms(80));
         assert_eq!(acks.lock().best(start + ms(80)), Some(ms(20)));
         assert!(acks.lock().in_flight.is_empty());
 
-        acks.sent(start + ms(100));
+        acks.sent(start + ms(100), 0);
         acks.acked(2, start + ms(500));
         assert_eq!(
             acks.lock().in_flight.len(),
@@ -5786,10 +5933,10 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         acks.acked(1, start + ms(10));
         let later = start + ms(10 + MEDIA_ACK_BEST_WINDOW_MS + 1);
-        acks.sent(later);
+        acks.sent(later, 0);
         acks.acked(2, later + ms(90));
         assert_eq!(acks.lock().best(later + ms(90)), Some(ms(90)));
     }
@@ -5800,13 +5947,13 @@ mod tests {
         let acks = FrameAcks::default();
         acks.opened();
         let start = Instant::now();
-        acks.sent(start);
+        acks.sent(start, 0);
         acks.acked(1, start + ms(5));
-        acks.sent(start + ms(10));
+        acks.sent(start + ms(10), 0);
         assert!(!acks.admits(start + ms(500), ms(16)));
         acks.closed();
         assert!(acks.admits(start + ms(500), ms(16)));
-        acks.sent(start + ms(600));
+        acks.sent(start + ms(600), 0);
         assert!(acks.lock().in_flight.is_empty());
     }
 
@@ -5825,8 +5972,8 @@ mod tests {
     }
 
     /// ADR 0144: a link whose acknowledgements arrive steadily keeps the
-    /// slack of ADR 0139; one whose round trip swings is given twice its
-    /// swing, up to the bound.
+    /// slack of ADR 0139; one whose round trip swings is given its swing
+    /// (ADR 0191), up to the bound.
     #[test]
     fn a_jittery_link_widens_the_slack_up_to_its_bound() {
         let interval = frame_interval(30);
@@ -5835,7 +5982,7 @@ mod tests {
         let start = Instant::now();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            steady.sent(sent);
+            steady.sent(sent, 0);
             steady.acked(frame + 1, sent + ms(110));
         }
         assert_eq!(steady.slack(interval), queue_slack(interval));
@@ -5845,7 +5992,7 @@ mod tests {
         jittery.opened();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            jittery.sent(sent);
+            jittery.sent(sent, 0);
             let delay = if frame % 2 == 0 { 215 } else { 311 };
             jittery.acked(frame + 1, sent + ms(delay));
         }
@@ -5859,11 +6006,389 @@ mod tests {
         wild.opened();
         for frame in 0..40u64 {
             let sent = start + ms(frame * 33);
-            wild.sent(sent);
-            let delay = if frame % 2 == 0 { 100 } else { 1_100 };
-            wild.acked(frame + 1, sent + ms(delay));
+            wild.sent(sent, 0);
+            wild.sent(sent + ms(1_000), 0);
+            wild.acked(frame * 2 + 1, sent + ms(1_099));
+            wild.acked(frame * 2 + 2, sent + ms(1_100));
         }
         assert_eq!(wild.slack(interval), ms(MEDIA_QUEUE_JITTER_SLACK_MAX_MS));
+    }
+
+    /// The log's own figures: the delays' percentiles and what the guest said
+    /// it received, over the period since they were last read.
+    #[test]
+    fn the_ack_report_covers_the_period_since_the_last_one() {
+        let acks = FrameAcks::default();
+        acks.opened();
+        let start = Instant::now();
+        assert_eq!(acks.take_report(start), None, "nothing was acknowledged");
+        for frame in 0..100u64 {
+            let sent = start + ms(frame * 10);
+            acks.sent(sent, 1_250);
+            acks.acked(frame + 1, sent + ms(100 + frame));
+        }
+        let report = acks.take_report(start + ms(1_000)).unwrap();
+        assert_eq!(report.percentiles_ms, [149, 189, 198]);
+        assert_eq!(report.kbps, 1_000, "125 000 bytes in a second");
+        assert_eq!(acks.take_report(start + ms(2_000)), None, "read once");
+    }
+
+    /// The preset's bitrate in the link tests below: `quality` at 1080p and
+    /// 59 frames a second.
+    const SHARP_KBPS: u32 = 15_733;
+
+    /// One second of [`simulate`].
+    #[derive(Debug, Clone, Copy, Default)]
+    struct SimSecond {
+        /// The bitrate the picture was held under when the second ended.
+        kbps: u32,
+        frames: u32,
+        /// The slowest acknowledgement that landed in it.
+        slowest_ms: u64,
+    }
+
+    /// The encode loop's two decisions — [`FrameAcks::admits`] and
+    /// [`LinkPressure::due`] — in virtual time against a modelled link, so a
+    /// minute of it takes no time and always goes the same way (ADR 0191).
+    ///
+    /// The link carries `rate_kbps(ms)` in order, 118 ms there and back, and
+    /// stops dead for every span of `stalls` (start, end, in ms): how Wi-Fi
+    /// retries and other people's traffic look from here. `still(ms)` is a
+    /// desktop on which only a cursor blinks.
+    fn simulate(
+        seconds: u64,
+        rate_kbps: impl Fn(u64) -> u64,
+        stalls: &[(u64, u64)],
+        still: impl Fn(u64) -> bool,
+    ) -> Vec<SimSecond> {
+        const ROUND_TRIP_US: u64 = 118_000;
+        const ENCODE_US: u64 = 10_000;
+        let fps = 59u8;
+        let interval = frame_interval(fps);
+        let step = u64::try_from(interval.as_micros()).unwrap();
+        let start = Instant::now();
+        let at = |us: u64| start + Duration::from_micros(us);
+        let moving = |us: u64| {
+            stalls
+                .iter()
+                .find(|&&(from, to)| (from * 1_000..to * 1_000).contains(&us))
+                .map_or(us, |&(_, to)| to * 1_000)
+        };
+
+        let acks = FrameAcks::default();
+        acks.opened();
+        let mut link = LinkPressure::default();
+        let mut landing: std::collections::VecDeque<(u64, u64, u64)> =
+            std::collections::VecDeque::new();
+        let mut seconds_seen = vec![SimSecond::default(); usize::try_from(seconds).unwrap()];
+        let (mut now, mut sent, mut link_free, mut last_landing) = (0u64, 0u64, 0u64, 0u64);
+        let mut kbps = SHARP_KBPS;
+
+        while now < seconds * 1_000_000 {
+            let mut land = |until: u64, seen: &mut Vec<SimSecond>| {
+                while landing.front().is_some_and(|&(due, _, _)| due <= until) {
+                    let (due, count, handed_over) = landing.pop_front().unwrap();
+                    acks.acked(count, at(due));
+                    if let Some(second) = seen.get_mut(usize::try_from(due / 1_000_000).unwrap()) {
+                        second.slowest_ms = second.slowest_ms.max((due - handed_over) / 1_000);
+                    }
+                }
+                landing.front().map(|&(due, _, _)| due)
+            };
+            let next_ack = land(now, &mut seconds_seen);
+            if let Some(moved) = link.due(at(now), SHARP_KBPS, fps, acks.delivered()) {
+                kbps = moved.kbps;
+            }
+            seconds_seen[usize::try_from(now / 1_000_000).unwrap()].kbps = kbps;
+            if !acks.admits(at(now), acks.slack(interval)) {
+                let timeout = now + u64::try_from(ACK_HOLD_TIMEOUT.as_micros()).unwrap();
+                let until = next_ack
+                    .map_or(timeout, |due| due.min(timeout))
+                    .max(now + 1);
+                land(until, &mut seconds_seen);
+                if acks.queued(at(until)) {
+                    link.held(Duration::from_micros(until - now));
+                }
+                now = until;
+                continue;
+            }
+            // The display's next present, then the encoder.
+            now = (now / step + 1) * step;
+            let bytes = if still(now / 1_000) {
+                // A small frame every third of a second.
+                if sent > 0 && now % 333_000 >= step {
+                    continue;
+                }
+                300
+            } else {
+                u64::from(kbps) * 125 / u64::from(fps)
+            };
+            now += ENCODE_US;
+            sent += 1;
+            acks.sent(at(now), usize::try_from(bytes).unwrap());
+            link.sent(usize::try_from(bytes).unwrap());
+            // Through the link a millisecond at a time: both its rate and its
+            // stalls may change under a frame.
+            let mut gone = moving(link_free.max(now));
+            let mut bits = bytes * 8;
+            while bits > 0 {
+                let a_millisecond = rate_kbps(gone / 1_000).max(1);
+                let took = bits.min(a_millisecond);
+                bits -= took;
+                gone = moving(gone + took * 1_000 / a_millisecond);
+            }
+            link_free = gone;
+            last_landing = last_landing.max(moving(gone + ROUND_TRIP_US));
+            landing.push_back((last_landing, sent, now));
+            if let Some(second) = seconds_seen.get_mut(usize::try_from(now / 1_000_000).unwrap()) {
+                second.frames += 1;
+            }
+        }
+        seconds_seen
+    }
+
+    /// Stalls of a path that is wide and noisy: a few a second, most of them
+    /// short, some long enough to outlast a quarter of a second. Always the
+    /// same ones.
+    fn jitter(from_ms: u64, to_ms: u64) -> Vec<(u64, u64)> {
+        let mut stalls = Vec::new();
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut at = from_ms;
+        while at < to_ms {
+            at += 60 + next(380);
+            // Squared, so short ones are common and long ones are not.
+            let share = next(1_000);
+            let length = 10 + 280 * share * share / 1_000_000;
+            stalls.push((at, at + length));
+            at += length;
+        }
+        stalls
+    }
+
+    fn median(mut values: Vec<u32>) -> u32 {
+        values.sort_unstable();
+        values[values.len() / 2]
+    }
+
+    fn kbps_of(seconds: &[SimSecond]) -> u32 {
+        median(seconds.iter().map(|second| second.kbps).collect())
+    }
+
+    fn frames_of(seconds: &[SimSecond]) -> u32 {
+        median(seconds.iter().map(|second| second.frames).collect())
+    }
+
+    /// The owner's case (ADR 0191): a link with room for four times the
+    /// picture, whose delay jumps about, and one short outage that takes the
+    /// bitrate down. Late acknowledgements are not a queue: the bitrate has
+    /// to come back and stay.
+    #[test]
+    fn a_wide_link_with_jitter_keeps_its_bitrate() {
+        let mut stalls = vec![(5_400, 7_900)];
+        stalls.extend(jitter(8_400, 60_000));
+        let seconds = simulate(60, |_| 60_000, &stalls, |_| false);
+        assert!(
+            seconds[8].kbps < SHARP_KBPS,
+            "the outage was supposed to take the bitrate down: {:?}",
+            seconds[8]
+        );
+        let after = &seconds[25..];
+        assert!(
+            kbps_of(after) >= SHARP_KBPS * 3 / 4,
+            "a link four times as wide as the picture was held at {} kbit/s: {:?}",
+            kbps_of(after),
+            after.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+        assert!(
+            after.iter().all(|second| second.kbps > 4_000),
+            "jitter alone took the bitrate down: {:?}",
+            after.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+    }
+
+    /// The same jitter with nothing before it must not take the bitrate down
+    /// in the first place.
+    #[test]
+    fn jitter_alone_never_collapses_the_bitrate() {
+        let seconds = simulate(60, |_| 60_000, &jitter(2_000, 60_000), |_| false);
+        assert!(
+            seconds[2..].iter().all(|second| second.kbps > 6_000),
+            "{:?}",
+            seconds.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+        assert!(kbps_of(&seconds[2..]) >= SHARP_KBPS * 3 / 4);
+    }
+
+    /// A bottleneck that is really there: the picture fits it within
+    /// seconds, runs close to its width, and the frames keep coming without
+    /// a queue in front of them.
+    #[test]
+    fn a_real_bottleneck_brings_the_bitrate_down_to_what_it_carries() {
+        let seconds = simulate(
+            60,
+            |at| if at < 10_000 { 60_000 } else { 6_000 },
+            &[],
+            |_| false,
+        );
+        assert_eq!(seconds[9].kbps, SHARP_KBPS, "nothing was wrong before it");
+        assert!(
+            seconds[13].kbps <= 6_000,
+            "three seconds into a 6 Mbit/s link: {:?}",
+            &seconds[10..14]
+        );
+        let settled = &seconds[15..];
+        let kbps = kbps_of(settled);
+        assert!(
+            (4_000..=6_600).contains(&kbps),
+            "a 6 Mbit/s link was given {kbps} kbit/s"
+        );
+        assert!(
+            frames_of(settled) >= 50,
+            "{} frames a second: {:?}",
+            frames_of(settled),
+            settled
+                .iter()
+                .map(|second| second.frames)
+                .collect::<Vec<_>>()
+        );
+        let slowest = settled.iter().map(|second| second.slowest_ms).max();
+        assert!(
+            slowest < Some(400),
+            "a queue of {slowest:?} ms stood in front of the link"
+        );
+    }
+
+    /// The bottleneck goes, and the bitrate comes back.
+    #[test]
+    fn a_bottleneck_that_goes_gives_the_bitrate_back() {
+        let seconds = simulate(
+            60,
+            |at| {
+                if (10_000..30_000).contains(&at) {
+                    2_000
+                } else {
+                    60_000
+                }
+            },
+            &[],
+            |_| false,
+        );
+        assert!(kbps_of(&seconds[15..30]) <= 2_200);
+        assert_eq!(
+            seconds[50].kbps,
+            SHARP_KBPS,
+            "twenty seconds after the link widened: {:?}",
+            seconds[30..]
+                .iter()
+                .map(|second| second.kbps)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// ADR 0153: a network that stops for a few seconds under a still desktop
+    /// costs a couple of halvings, not the floor, and it is all back within
+    /// seconds.
+    #[test]
+    fn an_outage_under_a_still_screen_does_not_reach_the_floor() {
+        let seconds = simulate(40, |_| 60_000, &[(10_000, 13_000)], |_| true);
+        assert!(
+            seconds.iter().all(|second| second.kbps >= SHARP_KBPS / 8),
+            "{:?}",
+            seconds.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+        assert_eq!(seconds[25].kbps, SHARP_KBPS);
+    }
+
+    /// ADR 0153, ADR 0191: jitter under a still desktop costs nothing.
+    #[test]
+    fn jitter_under_a_still_screen_leaves_the_bitrate_alone() {
+        let seconds = simulate(60, |_| 60_000, &jitter(2_000, 60_000), |_| true);
+        assert!(
+            seconds.iter().all(|second| second.kbps == SHARP_KBPS),
+            "{:?}",
+            seconds.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+    }
+
+    /// Moves of the cap, as far as a second's end shows them.
+    fn moves_of(seconds: &[SimSecond]) -> usize {
+        seconds
+            .windows(2)
+            .filter(|pair| pair[0].kbps != pair[1].kbps)
+            .count()
+    }
+
+    /// The real pair on 2026-12-21: a link a little narrower than the picture
+    /// was probed past its width every few seconds, and every probe was a
+    /// queue. Each probe that fails waits twice as long before the next, so
+    /// the cap settles under the width and stays there (ADR 0191).
+    #[test]
+    fn a_narrow_link_is_not_probed_past_its_width_every_few_seconds() {
+        let seconds = simulate(150, |_| 12_000, &[], |_| false);
+        let settled = &seconds[30..];
+        let moves = moves_of(settled);
+        assert!(
+            moves <= 16,
+            "{moves} moves of the cap in two minutes: {:?}",
+            settled.iter().map(|second| second.kbps).collect::<Vec<_>>()
+        );
+        let kbps = kbps_of(settled);
+        assert!(
+            (9_000..=12_600).contains(&kbps),
+            "a 12 Mbit/s link was given {kbps} kbit/s"
+        );
+        assert!(frames_of(settled) >= 50);
+    }
+
+    /// The wait is for the width that failed: a link that widens is followed
+    /// up again within seconds, whatever waits the old width had piled up.
+    #[test]
+    fn a_link_that_widens_after_failed_probes_is_followed_up() {
+        let seconds = simulate(
+            150,
+            |at| if at < 90_000 { 6_000 } else { 60_000 },
+            &[],
+            |_| false,
+        );
+        assert!(kbps_of(&seconds[30..90]) <= 6_600);
+        assert_eq!(
+            seconds[140].kbps,
+            SHARP_KBPS,
+            "fifty seconds after the link widened: {:?}",
+            seconds[90..]
+                .iter()
+                .map(|second| second.kbps)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The real pair on 2026-12-21: a two-second outage on a link that had
+    /// carried twice the picture left a "failure" at a few Mbit/s, and the way
+    /// back crept towards it in small steps for half a minute. An outage is
+    /// not a width: the bitrate is back within seconds (ADR 0191).
+    #[test]
+    fn a_short_outage_is_not_remembered_as_the_links_width() {
+        let seconds = simulate(40, |_| 60_000, &[(10_000, 12_000)], |_| false);
+        assert!(
+            seconds[13].kbps < SHARP_KBPS,
+            "the outage was supposed to take the bitrate down: {:?}",
+            &seconds[10..14]
+        );
+        assert_eq!(
+            seconds[18].kbps,
+            SHARP_KBPS,
+            "six seconds after a two-second outage: {:?}",
+            seconds[10..]
+                .iter()
+                .map(|second| second.kbps)
+                .collect::<Vec<_>>()
+        );
     }
 
     /// A capturer whose every frame is stamped with when it was taken, against

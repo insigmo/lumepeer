@@ -529,11 +529,16 @@ impl EncodeSpeed {
     }
 }
 
-/// Share of a window spent waiting on the link, in percent, at and above
-/// which [`LinkPressure`] calls the window pressed.
-const PRESSED_HELD_PERCENT: u32 = 50;
-/// Share at and below which it calls the window clear.
-const CLEAR_HELD_PERCENT: u32 = 10;
+/// Share of a window spent waiting on a queue in the link, in percent, at and
+/// above which [`LinkPressure`] calls the window pressed; below it the window
+/// is clear. Nothing in between: a share that was neither held a lowered
+/// bitrate where it was for good (ADR 0191). Low, because a picture a tenth
+/// wider than the link stands in a queue all the time it lasts.
+const PRESSED_HELD_PERCENT: u32 = 10;
+/// The same under frames too light to be what the link is stuck on
+/// (ADR 0153): there the bitrate has nothing to do with the waiting, and only
+/// a network that all but stopped is worth acting on.
+const STALLED_HELD_PERCENT: u32 = 50;
 /// Pressed windows in a row before the bitrate comes down: one is a Wi-Fi
 /// hiccup that is over before anything could act on it, and lowering the
 /// picture for it would cost seconds of softness to save nothing.
@@ -549,6 +554,79 @@ const RECOVERY_STEP_PERCENT: u32 = 150;
 /// (ADR 0153). A still desktop's frames are a few percent of it; a software
 /// encoder that undershoots its target by two thirds still makes a third.
 const HEAVY_FRAME_PERCENT: u64 = 25;
+/// How long a stretch of delivery the link's width is read from (ADR 0191).
+const DELIVERY_STRETCH: Duration = Duration::from_millis(250);
+/// How much faster than the encoder makes the picture the link has to deliver
+/// it in its best [`DELIVERY_STRETCH`], in percent, for the waiting not to be
+/// about its width (ADR 0191). A link that is too narrow never gets there; one
+/// that stopped for a moment delivers what it owed at once.
+const WIDE_ENOUGH_PERCENT: u64 = 110;
+/// What a link behind is given, in percent of what it was seen to carry: a
+/// little less, so the queue in front of it drains (ADR 0191).
+const CARRIED_PERCENT: u32 = 90;
+/// Share of the bitrate the link last failed at, in percent, past which the
+/// way back up goes by [`PROBE_STEP_PERCENT`] (ADR 0191).
+const NEAR_FAILED_PERCENT: u32 = 85;
+/// Each step back up near the bitrate the link last failed at, in percent of
+/// the cap: a full step there is a queue every few seconds.
+const PROBE_STEP_PERCENT: u32 = 110;
+/// How far past the bitrate it last failed at, in percent of it, the link has
+/// to carry the picture before that failure says nothing any more.
+const OUTGROWN_PERCENT: u32 = 150;
+/// Clear windows a step near the bitrate the link last failed at waits for at
+/// first (ADR 0191).
+const PROBE_WAIT_WINDOWS: u32 = CLEAR_WINDOWS;
+/// The most clear windows such a step waits for. Each step that ends in the
+/// link falling behind again doubles the wait up to here: on the real pair a
+/// step every clear second found the same width every few seconds, 27-31 moves
+/// of the cap a minute, and each one was a queue. Longer than this, and a
+/// link that widened is not followed up for most of a minute (ADR 0191).
+const PROBE_WAIT_MAX_WINDOWS: u32 = 16;
+/// Windows back the link's best delivery is remembered, to tell an outage from
+/// a width (ADR 0191).
+const PROVEN_WINDOWS: usize = 10;
+/// Share of the link's best delivery of the last [`PROVEN_WINDOWS`], in
+/// percent, below which a window that fell behind was an outage and not a
+/// width. On the real pair a short outage cut the cap to 1-3 Mbit/s on a link
+/// that had carried 25-30 Mbit/s seconds before, and the way back then crept
+/// up in small steps towards that "failure" for half a minute.
+const OUTAGE_PERCENT: u32 = 50;
+
+/// Why [`LinkPressure`] moved the bitrate, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkCause {
+    /// The loop waited on the link, and the picture's frames were heavy
+    /// enough to be what it could not carry.
+    Behind,
+    /// The loop waited on the link under frames too light to be the reason
+    /// (ADR 0153).
+    Stalled,
+    /// The link kept up, and the bitrate is on its way back.
+    Clear,
+    /// The same, in small steps: the link failed near this bitrate before.
+    Probing,
+    /// No preset pins the bitrate any more: the cap is gone with it.
+    Released,
+}
+
+/// One change of the bitrate by [`LinkPressure`], and what the window that
+/// made it measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkMove {
+    /// The bitrate to encode at from now on.
+    pub kbps: u32,
+    /// Why it moved.
+    pub cause: LinkCause,
+    /// Share of the window the loop waited on a queue in the link, in percent.
+    pub held_percent: u32,
+    /// What went to the link in the window.
+    pub sent_kbps: u32,
+    /// What the guest said it received in the window; what was sent, for a
+    /// guest that says nothing.
+    pub delivered_kbps: u32,
+    /// The same over the best quarter of a second.
+    pub fastest_kbps: u32,
+}
 
 /// Lowers the bitrate a preset pinned while the link cannot carry the
 /// picture, and gives it back as the link recovers (ADR 0144).
@@ -558,10 +636,15 @@ const HEAVY_FRAME_PERCENT: u64 = 25;
 /// of queueing frames, which keeps every frame current — and on a link that
 /// loses packets steadily a 25 KB frame took seconds to arrive, so the guest
 /// saw the same picture for as long as the loss lasted. The waiting is the
-/// signal: windows mostly spent waiting halve the bitrate, from what was
-/// actually sent rather than from the target, which a software encoder
-/// undershoots by two thirds. Smaller frames get through where large ones
-/// stall.
+/// signal, and what the guest received in the best quarter of a second is the
+/// measure: the bitrate goes to a little less than the share of it that
+/// arrived (ADR 0191). The best, because a link that keeps stopping for a
+/// moment loses the same share of any bitrate, and lowering it by that share
+/// again and again ended at the floor on a link with room for all of it.
+///
+/// On the way back the bitrate the link failed at is remembered, and passed in
+/// small steps. A step of a half from just below it was a queue every few
+/// seconds on every link narrower than the picture.
 ///
 /// Only while the picture's frames are what the link is stuck on (ADR 0153).
 /// A still desktop sends a few kilobits a second, and halving *that* threw a
@@ -579,8 +662,32 @@ pub struct LinkPressure {
     bytes: u64,
     /// Frames handed to the link in the window.
     frames: u64,
+    /// What the guest had received in all when the window started; `None`
+    /// while it says nothing.
+    delivered: Option<u64>,
+    /// When the current [`DELIVERY_STRETCH`] started, and what the guest had
+    /// received in all by then.
+    stretch: Option<(Instant, u64)>,
+    /// The fastest stretch that ended in the window.
+    fastest_kbps: Option<u32>,
+    /// The rate the encoder last produced at, had nothing held it back: what
+    /// the delivered rate is compared with. An encoder misses its target by
+    /// half in either direction, so the cap is not it.
+    offered_kbps: Option<u64>,
+    /// The bitrate the link last turned out to carry no more than.
+    failed_kbps: Option<u32>,
+    /// Clear windows the next step near [`Self::failed_kbps`] waits for; zero
+    /// means [`PROBE_WAIT_WINDOWS`].
+    probe_wait: u32,
+    /// Whether the last move of the cap was such a step, and nothing since
+    /// said whether the link carried it.
+    probed: bool,
+    /// The fastest delivery of each of the last [`PROVEN_WINDOWS`] windows.
+    proven: [u32; PROVEN_WINDOWS],
+    /// Where the next window's fastest delivery goes in [`Self::proven`].
+    proven_next: usize,
     /// Whether a window of the current run of pressed ones carried heavy
-    /// frames: then what was sent is the measure of the link.
+    /// frames: then what was delivered is the measure of the link.
     heavy: bool,
     /// Pressed windows in a row.
     pressed: u32,
@@ -597,7 +704,7 @@ impl LinkPressure {
         self.cap_kbps
     }
 
-    /// The loop waited `took` for the link.
+    /// The loop waited `took` for a queue in the link.
     pub fn held(&mut self, took: Duration) {
         self.held = self.held.saturating_add(took);
     }
@@ -617,12 +724,44 @@ impl LinkPressure {
         had
     }
 
+    /// Ends the current [`DELIVERY_STRETCH`] once it has run.
+    fn note_delivery(&mut self, now: Instant, delivered: Option<u64>) {
+        let Some(total) = delivered else {
+            self.stretch = None;
+            return;
+        };
+        let (from, before) = *self.stretch.get_or_insert((now, total));
+        let took = now.saturating_duration_since(from);
+        if took < DELIVERY_STRETCH {
+            return;
+        }
+        let millis = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let kbps = total.saturating_sub(before).saturating_mul(8) / millis;
+        self.fastest_kbps = self
+            .fastest_kbps
+            .max(Some(u32::try_from(kbps).unwrap_or(u32::MAX)));
+        self.stretch = Some((now, total));
+    }
+
     /// Closes the window once it has run, against the `ceiling_kbps` the
     /// preset pinned, on a picture paced at `fps`. The bitrate to encode at
     /// from now on, when the cap moved: the cap, or the ceiling once the cap
     /// is gone.
-    pub fn due(&mut self, now: Instant, ceiling_kbps: u32, fps: u8) -> Option<u32> {
-        let started = *self.started.get_or_insert(now);
+    ///
+    /// `delivered` is every byte the guest has said it received so far, or
+    /// `None` from a guest that says nothing.
+    pub fn due(
+        &mut self,
+        now: Instant,
+        ceiling_kbps: u32,
+        fps: u8,
+        delivered: Option<u64>,
+    ) -> Option<LinkMove> {
+        let started = *self.started.get_or_insert_with(|| {
+            self.delivered = delivered;
+            now
+        });
+        self.note_delivery(now, delivered);
         let elapsed = now.saturating_duration_since(started);
         if elapsed < KEEP_UP_WINDOW {
             return None;
@@ -631,39 +770,89 @@ impl LinkPressure {
         let bytes = std::mem::take(&mut self.bytes);
         let frames = std::mem::take(&mut self.frames);
         self.started = Some(now);
+        let millis = u64::try_from(elapsed.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let kbps = |bytes: u64| u32::try_from(bytes.saturating_mul(8) / millis).unwrap_or(u32::MAX);
+        let sent_kbps = kbps(bytes);
+        let before = std::mem::replace(&mut self.delivered, delivered);
+        let delivered_kbps = match (before, delivered) {
+            (Some(before), Some(total)) => kbps(total.saturating_sub(before)),
+            _ => sent_kbps,
+        };
+        let fastest_kbps = self.fastest_kbps.take().unwrap_or(delivered_kbps);
+        let proven_kbps = self.prove(fastest_kbps);
+        let held_percent = u32::try_from(held.as_millis().saturating_mul(100) / u128::from(millis))
+            .unwrap_or(u32::MAX);
+        let moved = |kbps, cause| LinkMove {
+            kbps,
+            cause,
+            held_percent,
+            sent_kbps,
+            delivered_kbps,
+            fastest_kbps,
+        };
+        if let Some(mean_frame) = bytes.checked_div(frames) {
+            let free = u64::try_from(elapsed.saturating_sub(held).as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            let full_rate = mean_frame.saturating_mul(u64::from(fps)) * 8 / 1_000;
+            self.offered_kbps = Some((bytes.saturating_mul(8) / free).min(full_rate).max(1));
+        }
 
-        if held * PERCENT >= elapsed * PRESSED_HELD_PERCENT {
+        let current = self
+            .cap_kbps
+            .map_or(ceiling_kbps, |cap| cap.min(ceiling_kbps));
+        // What the cap allows one frame: kilobits a second are 125 bytes.
+        let frame_budget = u64::from(current) * 125 / u64::from(fps.max(1));
+        let heavy = frames > 0
+            && bytes.saturating_mul(u64::from(PERCENT))
+                >= frame_budget.saturating_mul(frames) * HEAVY_FRAME_PERCENT;
+        let offered = self.offered_kbps.unwrap_or_else(|| u64::from(current));
+        let wide_enough =
+            heavy && u64::from(fastest_kbps) * u64::from(PERCENT) >= offered * WIDE_ENOUGH_PERCENT;
+
+        let pressed_at = if heavy || self.heavy {
+            PRESSED_HELD_PERCENT
+        } else {
+            STALLED_HELD_PERCENT
+        };
+
+        if held * PERCENT >= elapsed * pressed_at && !wide_enough {
             self.clear = 0;
             self.pressed = self.pressed.saturating_add(1);
-            let current = self
-                .cap_kbps
-                .map_or(ceiling_kbps, |cap| cap.min(ceiling_kbps));
-            // What the cap allows one frame: kilobits a second are 125 bytes.
-            let frame_budget = u64::from(current) * 125 / u64::from(fps.max(1));
-            if frames > 0
-                && bytes.saturating_mul(u64::from(PERCENT))
-                    >= frame_budget.saturating_mul(frames) * HEAVY_FRAME_PERCENT
-            {
-                self.heavy = true;
-            }
+            self.heavy |= heavy;
             if self.pressed < PRESSED_WINDOWS {
                 return None;
             }
-            let millis = u64::try_from(elapsed.as_millis())
-                .unwrap_or(u64::MAX)
-                .max(1);
-            let sent_kbps = u32::try_from(bytes.saturating_mul(8) / millis).unwrap_or(u32::MAX);
-            let basis = if self.heavy {
-                current.min(sent_kbps)
+            let probed = std::mem::take(&mut self.probed);
+            let (lowered, cause) = if self.heavy {
+                let carried = u64::from(current) * u64::from(fastest_kbps) / offered;
+                let carried = u32::try_from(carried).unwrap_or(u32::MAX).min(current);
+                if fastest_kbps.saturating_mul(PERCENT) < proven_kbps.saturating_mul(OUTAGE_PERCENT)
+                {
+                    // An outage: the way back is a clear link's, as if nothing
+                    // had failed. A link that really narrowed fails again
+                    // once its old width is out of the window, and that
+                    // failure is remembered.
+                    self.failed_kbps = None;
+                    self.probe_wait = 0;
+                } else {
+                    self.failed_at(carried, probed);
+                }
+                (
+                    carried.saturating_mul(CARRIED_PERCENT) / PERCENT,
+                    LinkCause::Behind,
+                )
             } else {
-                current
+                (current / 2, LinkCause::Stalled)
             };
-            let lowered = (basis / 2).max(ABR_MIN_BITRATE_KBPS);
+            let lowered = lowered.max(ABR_MIN_BITRATE_KBPS);
             if lowered >= current {
                 return None;
             }
             self.cap_kbps = Some(lowered);
-            return Some(lowered);
+            return Some(moved(lowered, cause));
         }
         self.pressed = 0;
         self.heavy = false;
@@ -671,17 +860,104 @@ impl LinkPressure {
             self.clear = 0;
             return None;
         };
-        if held * PERCENT > elapsed * CLEAR_HELD_PERCENT {
-            self.clear = 0;
-            return None;
-        }
+        let (kbps, cause) = self.cleared(cap, ceiling_kbps)?;
+        Some(moved(kbps, cause))
+    }
+
+    /// One more clear window under `cap`: a step back up once enough of them
+    /// ran.
+    fn cleared(&mut self, cap: u32, ceiling_kbps: u32) -> Option<(u32, LinkCause)> {
         self.clear = self.clear.saturating_add(1);
-        if self.clear < CLEAR_WINDOWS {
+        let needed = if self.near_failed(cap) {
+            self.probe_wait()
+        } else {
+            CLEAR_WINDOWS
+        };
+        if self.clear < needed {
             return None;
         }
-        let raised = cap.saturating_mul(RECOVERY_STEP_PERCENT) / PERCENT;
+        let (kbps, cause) = self.raise(cap, ceiling_kbps);
+        self.probed = cause == LinkCause::Probing;
+        if self.probed {
+            // Each step near the failure waits its whole wait again.
+            self.clear = 0;
+        }
+        Some((kbps, cause))
+    }
+
+    /// Notes the window's `fastest` delivery; the best of the windows before.
+    fn prove(&mut self, fastest: u32) -> u32 {
+        let best = self.proven.iter().copied().max().unwrap_or(0);
+        self.proven[self.proven_next] = fastest;
+        self.proven_next = (self.proven_next + 1) % PROVEN_WINDOWS;
+        best
+    }
+
+    /// The link turned out to carry no more than `carried`; `probed` says
+    /// whether a step past its last failure is what found that out.
+    fn failed_at(&mut self, carried: u32, probed: bool) {
+        let previous = self.failed_kbps.replace(carried);
+        let same_width = previous.is_some_and(|previous| {
+            carried.saturating_mul(PERCENT) >= previous.saturating_mul(NEAR_FAILED_PERCENT)
+        });
+        // A step that found the same width again doubles the wait
+        // before the next one. One that ended in a stall far below it
+        // says nothing about the width and leaves the wait alone, and
+        // a link that narrowed by itself starts over.
+        self.probe_wait = match (probed, same_width) {
+            (true, true) => self
+                .probe_wait()
+                .saturating_mul(2)
+                .min(PROBE_WAIT_MAX_WINDOWS),
+            (true, false) => self.probe_wait(),
+            (false, _) => PROBE_WAIT_WINDOWS,
+        };
+    }
+
+    /// Clear windows the next step near the failed bitrate waits for.
+    fn probe_wait(&self) -> u32 {
+        if self.probe_wait == 0 {
+            PROBE_WAIT_WINDOWS
+        } else {
+            self.probe_wait
+        }
+    }
+
+    /// Whether a full step from `cap` would come near the bitrate the link
+    /// last failed at, once a failure it has outgrown is forgotten.
+    fn near_failed(&mut self, cap: u32) -> bool {
+        self.failed_kbps = self
+            .failed_kbps
+            .filter(|failed| cap <= failed.saturating_mul(OUTGROWN_PERCENT) / PERCENT);
+        if self.failed_kbps.is_none() {
+            self.probe_wait = 0;
+        }
+        self.failed_kbps.is_some_and(|failed| {
+            cap.saturating_mul(RECOVERY_STEP_PERCENT) / PERCENT
+                > failed.saturating_mul(NEAR_FAILED_PERCENT) / PERCENT
+        })
+    }
+
+    /// One step of `cap` back towards `ceiling_kbps`: small near the bitrate
+    /// the link last failed at (ADR 0191).
+    fn raise(&mut self, cap: u32, ceiling_kbps: u32) -> (u32, LinkCause) {
+        let step = |percent| cap.saturating_mul(percent) / PERCENT;
+        let (raised, cause) = if self.near_failed(cap) {
+            // A step that passed the old failure and held says the link has
+            // room again: the next one waits half as long.
+            if self.failed_kbps.is_some_and(|failed| cap > failed) {
+                self.probe_wait = (self.probe_wait() / 2).max(PROBE_WAIT_WINDOWS);
+            }
+            (step(PROBE_STEP_PERCENT), LinkCause::Probing)
+        } else {
+            (step(RECOVERY_STEP_PERCENT), LinkCause::Clear)
+        };
         self.cap_kbps = (raised < ceiling_kbps).then_some(raised);
-        Some(raised.min(ceiling_kbps))
+        if self.cap_kbps.is_none() {
+            self.failed_kbps = None;
+            self.probe_wait = 0;
+        }
+        (raised.min(ceiling_kbps), cause)
     }
 }
 
@@ -1210,13 +1486,14 @@ mod tests {
         ceiling: u32,
     ) -> Option<u32> {
         // Opens the window the first time; mid-window it says nothing.
-        assert_eq!(link.due(*at, ceiling, LINK_FPS), None);
+        assert_eq!(link.due(*at, ceiling, LINK_FPS, None), None);
         link.held(ms(held_ms));
         if kbps > 0 {
             link.sent(usize::try_from(u64::from(kbps) * 1_000 / 8).expect("fits"));
         }
         *at += ms(1_000);
-        link.due(*at, ceiling, LINK_FPS)
+        link.due(*at, ceiling, LINK_FPS, None)
+            .map(|moved| moved.kbps)
     }
 
     /// Brings `link` to the floor the way a link frozen under a picture does.
@@ -1226,31 +1503,90 @@ mod tests {
         assert_eq!(link.cap_kbps(), Some(ABR_MIN_BITRATE_KBPS));
     }
 
-    /// ADR 0144: one stalled second is a hiccup; from the second one on the
-    /// bitrate halves from what was actually sent, down to the floor.
+    /// One second in which a queue stood for `held_ms`, 30 frames of `kbps`
+    /// in all were made and `delivered_kbps` of them arrived.
+    fn measured_window(
+        link: &mut LinkPressure,
+        at: &mut Instant,
+        delivered: &mut u64,
+        (held_ms, kbps, delivered_kbps): (u64, u32, u32),
+    ) -> Option<LinkMove> {
+        assert_eq!(link.due(*at, 8_000, LINK_FPS, Some(*delivered)), None);
+        link.held(ms(held_ms));
+        for _ in 0..LINK_FPS {
+            link.sent(usize::try_from(kbps * 125 / u32::from(LINK_FPS)).expect("fits"));
+        }
+        *at += ms(1_000);
+        *delivered += u64::from(delivered_kbps) * 125;
+        link.due(*at, 8_000, LINK_FPS, Some(*delivered))
+    }
+
+    /// ADR 0191: one stalled second is a hiccup; from the second one on the
+    /// bitrate goes to a little less than what arrived, and near that rate it
+    /// comes back in small steps.
     #[test]
-    fn a_link_that_keeps_stalling_halves_the_bitrate_from_what_was_sent() {
+    fn a_link_behind_is_given_a_little_less_than_it_carried() {
         let mut link = LinkPressure::default();
         let mut at = Instant::now();
-        assert_eq!(link_window(&mut link, &mut at, 900, 2_400, 8_000), None);
-        assert_eq!(
-            link_window(&mut link, &mut at, 900, 2_400, 8_000),
-            Some(1_200)
-        );
-        assert_eq!(
-            link_window(&mut link, &mut at, 900, 1_200, 8_000),
-            Some(600)
-        );
-        assert_eq!(
-            link_window(&mut link, &mut at, 900, 600, 8_000),
-            Some(ABR_MIN_BITRATE_KBPS)
-        );
-        assert_eq!(
-            link_window(&mut link, &mut at, 900, 300, 8_000),
-            None,
-            "on the floor"
-        );
-        assert_eq!(link.cap_kbps(), Some(ABR_MIN_BITRATE_KBPS));
+        let mut total = 0;
+        let mut window = |measured| measured_window(&mut link, &mut at, &mut total, measured);
+        assert_eq!(window((300, 8_000, 5_000)), None);
+        let cut = window((300, 8_000, 5_000)).expect("two seconds behind");
+        assert_eq!(cut.cause, LinkCause::Behind);
+        assert_eq!(cut.delivered_kbps, 5_000);
+        assert!((4_450..=4_550).contains(&cut.kbps), "{cut:?}");
+
+        assert_eq!(window((0, 4_500, 4_500)), None);
+        let up = window((0, 4_500, 4_500)).expect("two clear seconds");
+        assert_eq!(up.cause, LinkCause::Probing);
+        assert!((4_900..=5_000).contains(&up.kbps), "{up:?}");
+    }
+
+    /// ADR 0191: a link that stops for a moment and then delivers everything
+    /// it owed at once is wide enough, however long the loop waited.
+    #[test]
+    fn a_link_that_catches_up_at_once_is_not_behind() {
+        let mut link = LinkPressure::default();
+        let mut at = Instant::now();
+        let mut total = 0u64;
+        assert_eq!(link.due(at, 8_000, LINK_FPS, Some(total)), None);
+        for second in 0..5 {
+            for quarter in 0..4 {
+                // 8000 kbit/s made, nothing for half a second, then all of it.
+                for _ in 0..8 {
+                    link.sent(31_250);
+                }
+                link.held(ms(100));
+                at += ms(250);
+                total += if quarter < 2 { 0 } else { 500_000 };
+                assert_eq!(
+                    link.due(at, 8_000, LINK_FPS, Some(total)),
+                    None,
+                    "second {second}"
+                );
+            }
+        }
+        assert_eq!(link.cap_kbps(), None);
+    }
+
+    /// ADR 0191: an encoder that makes twice its target is not a link that
+    /// carries half of it, and one that makes half is not a link to spare.
+    #[test]
+    fn what_a_link_carried_is_measured_against_what_the_encoder_made() {
+        for made in [4_000, 8_000, 16_000] {
+            let mut link = LinkPressure::default();
+            let mut at = Instant::now();
+            let mut total = 0;
+            let half = (300, made, made / 2);
+            assert_eq!(measured_window(&mut link, &mut at, &mut total, half), None);
+            let cut = measured_window(&mut link, &mut at, &mut total, half)
+                .expect("two seconds behind")
+                .kbps;
+            assert!(
+                (3_500..=3_700).contains(&cut),
+                "half of {made} kbit/s arrived, and 8000 became {cut}"
+            );
+        }
     }
 
     /// ADR 0144: a link that carries nothing at all after a picture goes
@@ -1291,8 +1627,9 @@ mod tests {
     }
 
     /// ADR 0144: two clear seconds, then a step up every clear second, until
-    /// the preset's own bitrate is back and the cap is gone; a middling
-    /// second holds where it is.
+    /// the preset's own bitrate is back and the cap is gone. ADR 0191: a
+    /// second with some waiting in it is clear like any other, and one behind
+    /// starts the count again.
     #[test]
     fn a_clear_link_gets_its_bitrate_back_a_step_a_second() {
         let mut link = LinkPressure::default();
@@ -1302,12 +1639,13 @@ mod tests {
         assert_eq!(link_window(&mut link, &mut at, 0, 300, 8_000), None);
         assert_eq!(link_window(&mut link, &mut at, 0, 300, 8_000), Some(450));
         assert_eq!(
-            link_window(&mut link, &mut at, 300, 450, 8_000),
-            None,
-            "neither pressed nor clear"
+            link_window(&mut link, &mut at, 50, 450, 8_000),
+            Some(675),
+            "an occasional wait"
         );
-        assert_eq!(link_window(&mut link, &mut at, 0, 450, 8_000), None);
-        assert_eq!(link_window(&mut link, &mut at, 0, 450, 8_000), Some(675));
+        assert_eq!(link_window(&mut link, &mut at, 300, 675, 8_000), None);
+        assert_eq!(link_window(&mut link, &mut at, 0, 675, 8_000), None);
+        assert_eq!(link_window(&mut link, &mut at, 0, 675, 8_000), Some(1_012));
         let mut steps = 0;
         while link.cap_kbps().is_some() {
             link_window(&mut link, &mut at, 0, 1_000, 8_000);
