@@ -108,6 +108,9 @@ pub struct AppState {
     /// of closing it — and with no tray there would be nothing left to bring
     /// it back from.
     pub tray: bool,
+    /// Whether this machine uses H.265 (ADR 0190), as the settings show it
+    /// and the update check hears it.
+    pub h265: std::sync::Arc<lumepeer_runtime::h265::H265Switch>,
 }
 
 /// The platform's host-role guard, or a placeholder where there is none.
@@ -468,11 +471,17 @@ fn setup_app(
     } else {
         network::ActorPolicy::not_hosting(settings.obfuscated())
     };
+    // Beside the remembered hosts, in the profile: the person's own choice
+    // and what this client heard from the update channel (ADR 0190).
+    let h265 = std::sync::Arc::new(lumepeer_runtime::h265::H265Switch::open(
+        tauri::Manager::path(app).app_local_data_dir().ok(),
+    ));
     let network = runtime
         .block_on(bootstrap::spawn_actor(
             app.handle().clone(),
             settings,
             policy,
+            std::sync::Arc::clone(&h265),
         ))
         .unwrap_or_else(|error| {
             // Into the log file as well: a GUI start has nowhere to show
@@ -517,7 +526,8 @@ fn setup_app(
     if let Some(panel) = &host_panel {
         let panel = std::sync::Arc::clone(panel);
         let app = app.handle().clone();
-        std::thread::spawn(move || host_panel::stay_attached(&panel, &app));
+        let h265 = std::sync::Arc::clone(&h265);
+        std::thread::spawn(move || host_panel::stay_attached(&panel, &app, &h265));
     }
     app.manage(AppState {
         network,
@@ -527,6 +537,7 @@ fn setup_app(
         hosting: may_host,
         host_panel,
         tray,
+        h265,
     });
     // Managed separately from `AppState` because it needs an `AppHandle` of
     // its own to reach the actor from the grab's drain task, and `AppState`
@@ -723,6 +734,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::update_install,
         commands::autostart_status,
         commands::autostart_set,
+        commands::h265_status,
+        commands::h265_set,
+        commands::view_h265_failed,
         commands::mac_permissions,
         commands::mac_permission_request,
         commands::host_bar_expand,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-h265-set"
+description = "Enables the h265_set command without any pre-configured scope."
+commands.allow = ["h265_set"]
+
+[[permission]]
+identifier = "deny-h265-set"
+description = "Denies the h265_set command without any pre-configured scope."
+commands.deny = ["h265_set"]

@@ -33,7 +33,7 @@ export type PathKind = 'direct' | 'relay' | 'mixed' | 'unknown';
 export type TransportKind = 'iroh' | 'obfuscated';
 
 /** A video codec, as the Rust side names it (§11; ADR 0067). */
-export type VideoCodec = 'h264' | 'av1' | 'vp9';
+export type VideoCodec = 'h264' | 'av1' | 'h265' | 'vp9';
 
 /** One transport the connect tried and gave up on before this session. */
 export interface TransportFallback {
@@ -87,6 +87,7 @@ const PATH_KEY: Readonly<Record<PathKind, TranslationKey>> = {
 const CODEC_NAME: Readonly<Record<VideoCodec, string>> = {
   h264: 'H.264',
   av1: 'AV1',
+  h265: 'H.265',
   vp9: 'VP9',
 };
 

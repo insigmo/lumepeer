@@ -142,6 +142,7 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         keystore: Box::new(clone_keystore(&keystore)),
         remembered_password_keystore: Box::new(clone_keystore(&keystore)),
         audit: None,
+        h265: Arc::default(),
     };
 
     let handle = spawn_actor_with(

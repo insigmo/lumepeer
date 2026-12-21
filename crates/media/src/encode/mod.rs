@@ -26,6 +26,9 @@ pub enum VideoCodec {
     /// ADR 0072), and the one codec a host encodes in software: libaom, where
     /// it has no hardware encoder for the session (ADR 0141, ADR 0162).
     Av1,
+    /// From a hardware encoder only, on Windows, in a build with the `h265`
+    /// feature (ADR 0190).
+    H265,
 }
 
 /// Where the encoding happens (§18).

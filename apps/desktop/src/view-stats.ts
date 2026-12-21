@@ -120,6 +120,7 @@ const BYTES_PER_KB = 1024;
 const CODEC_NAME: Readonly<Record<WireCodec, string>> = {
   [WireCodec.H264]: 'H.264',
   [WireCodec.Av1]: 'AV1',
+  [WireCodec.H265]: 'H.265',
   [WireCodec.Vp9]: 'VP9',
 };
 

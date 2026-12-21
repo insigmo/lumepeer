@@ -601,6 +601,11 @@ pub const FEATURE_CODEC_AV1: &str = "codec-av1";
 /// (ADR 0067). Same compatibility shape as [`FEATURE_CODEC_AV1`].
 pub const FEATURE_CODEC_VP9: &str = "codec-vp9";
 
+/// `Hello.features` string a guest sends to say its `WebView` decodes H.265
+/// (ADR 0190). Same compatibility shape as [`FEATURE_CODEC_AV1`]. Only a
+/// build made with the `h265` feature ever sends it.
+pub const FEATURE_CODEC_H265: &str = "codec-h265";
+
 /// `Hello.features` string a guest sends to say its sandboxed decoder worker
 /// decodes AV1 (§11.3; ADR 0162), whatever its `WebView` does.
 ///
@@ -1822,6 +1827,9 @@ pub enum MediaCodec {
     /// hardware support (`lumepeer_media::encode::VideoCodec::Av1`; §11,
     /// ADR 0072). Gated on [`FEATURE_CODEC_AV1`].
     Av1 = 1,
+    /// Optional; H.265, from a hardware encoder only. Gated on
+    /// [`FEATURE_CODEC_H265`] (ADR 0190).
+    H265 = 2,
     /// Optional; VP9. Gated on [`FEATURE_CODEC_VP9`].
     Vp9 = 3,
 }
@@ -1844,10 +1852,8 @@ impl TryFrom<u8> for MediaCodec {
         match byte {
             0 => Ok(Self::H264),
             1 => Ok(Self::Av1),
-            // 2 was H.265, removed in ADR 0072 and deliberately left
-            // unassigned rather than reused: a peer still naming it is
-            // refused as malformed, which is the honest answer, and no
-            // future codec inherits a byte an older peer reads as HEVC.
+            // H.265's own byte again, kept free by ADR 0072 for this.
+            2 => Ok(Self::H265),
             3 => Ok(Self::Vp9),
             _ => Err(CoreError::Malformed),
         }
@@ -3364,6 +3370,7 @@ mod tests {
         for (codec, byte) in [
             (MediaCodec::H264, 0u8),
             (MediaCodec::Av1, 1),
+            (MediaCodec::H265, 2),
             (MediaCodec::Vp9, 3),
         ] {
             assert_eq!(codec.to_wire(), byte);
@@ -3375,7 +3382,7 @@ mod tests {
     /// never a value some downstream `match` has to guess about or panic on.
     #[test]
     fn an_unrecognized_codec_byte_is_malformed_not_a_panic() {
-        for codec in [2u8, 4, 5, 200, u8::MAX] {
+        for codec in [4u8, 5, 200, u8::MAX] {
             assert!(matches!(
                 MediaCodec::try_from(codec),
                 Err(CoreError::Malformed)
@@ -3394,7 +3401,7 @@ mod tests {
     /// message.
     #[test]
     fn media_codec_message_roundtrips() {
-        for codec in [0u8, 1, 3] {
+        for codec in [0u8, 1, 2, 3] {
             let original = envelope(MessageKind::MediaCodec { codec });
             let bytes = original.encode().unwrap();
             assert_eq!(MessageEnvelope::decode(&bytes).unwrap(), original);

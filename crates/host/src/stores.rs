@@ -95,6 +95,7 @@ pub async fn open() -> Option<(ActorStores, PathBuf)> {
             keystore: Box::new(keystore),
             remembered_password_keystore: Box::new(open_keystore(&secret)),
             audit,
+            h265: std::sync::Arc::default(),
         },
         directory,
     ))

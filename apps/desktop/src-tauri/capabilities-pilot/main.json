@@ -90,6 +90,8 @@
     "allow-update-install",
     "allow-autostart-status",
     "allow-autostart-set",
+    "allow-h265-status",
+    "allow-h265-set",
     "allow-mac-permissions",
     "allow-mac-permission-request"
   ]

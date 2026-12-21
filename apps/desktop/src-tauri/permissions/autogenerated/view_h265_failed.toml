@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-h265-failed"
+description = "Enables the view_h265_failed command without any pre-configured scope."
+commands.allow = ["view_h265_failed"]
+
+[[permission]]
+identifier = "deny-view-h265-failed"
+description = "Denies the view_h265_failed command without any pre-configured scope."
+commands.deny = ["view_h265_failed"]

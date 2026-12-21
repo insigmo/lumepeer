@@ -37,6 +37,25 @@ export interface SystemCommands {
   updateInstall(): Promise<void>;
   /** The version of this build, as the bundle states it. */
   appVersion(): Promise<string>;
+  /** Where H.265 stands (ADR 0190); absent where there is no core to ask. */
+  h265Status?(): Promise<H265Status>;
+  /** The person's H.265 switch (ADR 0190). */
+  h265Set?(enabled: boolean): Promise<void>;
+}
+
+/** Where H.265 stands on this machine (ADR 0190). */
+export interface H265Status {
+  /** Whether this build has H.265; the switch is shown only if it does. */
+  built: boolean;
+  /** The person's switch. */
+  on: boolean;
+  /** Whether the update channel turned it off for now. */
+  off_by_channel: boolean;
+}
+
+/** Whether H.265 is used from the next session on, by this status. */
+export function h265InUse(status: H265Status | null): boolean {
+  return status !== null && status.built && status.on && !status.off_by_channel;
 }
 
 export const tauriSystemCommands: SystemCommands = {
@@ -59,6 +78,14 @@ export const tauriSystemCommands: SystemCommands = {
   async appVersion() {
     const { getVersion } = await import("@tauri-apps/api/app");
     return getVersion();
+  },
+  async h265Status() {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (await invoke("h265_status")) as H265Status;
+  },
+  async h265Set(enabled: boolean) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("h265_set", { args: { enabled } });
   },
 };
 
@@ -91,6 +118,9 @@ interface State {
   /** This build's version, once the bundle has said; `null` until then. */
   version: string | null;
   versionRequested: boolean;
+  /** Where H.265 stands, or `null` until asked and answered (ADR 0190). */
+  h265: H265Status | null;
+  h265Error: boolean;
 }
 
 const state: State = {
@@ -105,6 +135,8 @@ const state: State = {
   updateError: null,
   version: null,
   versionRequested: false,
+  h265: null,
+  h265Error: false,
 };
 
 let onChange: (() => void) | undefined;
@@ -127,6 +159,15 @@ export function resetSystemSettings(): void {
   state.updateError = null;
   state.version = null;
   state.versionRequested = false;
+  state.h265 = null;
+  state.h265Error = false;
+}
+
+let onH265Change: ((status: H265Status) => void) | undefined;
+
+/** Lets main.ts tell the core again what this WebView decodes (ADR 0190). */
+export function onH265Switched(callback: (status: H265Status) => void): void {
+  onH265Change = callback;
 }
 
 // Whether to ask the channel once at launch (ADR 0117). On unless turned off,
@@ -280,6 +321,15 @@ export function systemSettings(
         onChange?.();
       },
     );
+    void commands.h265Status?.().then(
+      (status) => {
+        state.h265 = status;
+        onChange?.();
+      },
+      (error: unknown) => {
+        console.error("h265_status failed:", error);
+      },
+    );
   }
 
   const theme = getStoredTheme();
@@ -389,9 +439,65 @@ export function systemSettings(
               </p>`
             : ""
         }
+        ${h265Row(locale, commands)}
       </section>
       `}
     </div>
+  `;
+}
+
+/**
+ * The H.265 switch (ADR 0190): only in a build that has H.265, and on until
+ * the person turns it off. What it changes starts with the next connection.
+ */
+function h265Row(locale: Locale, commands: SystemCommands): TemplateResult | string {
+  const status = state.h265;
+  if (status === null || !status.built) {
+    return "";
+  }
+  return html`
+    <label class="setting-row">
+      <span class="setting-text">
+        <span class="setting-label">${t(locale, "system.h265")}</span>
+        <span class="setting-note">${t(locale, "system.h265Note")}</span>
+        ${status.off_by_channel
+          ? html`<span class="setting-note" data-testid="h265-off-by-channel"
+              >${t(locale, "system.h265OffByChannel")}</span
+            >`
+          : ""}
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        class="switch"
+        data-testid="h265-toggle"
+        .checked=${status.on}
+        @change=${(event: Event) => {
+          const input = event.target as HTMLInputElement;
+          const wanted = input.checked;
+          state.h265Error = false;
+          void (commands.h265Set?.(wanted) ?? Promise.resolve()).then(
+            () => {
+              const now = { ...status, on: wanted };
+              state.h265 = now;
+              onH265Change?.(now);
+              onChange?.();
+            },
+            (error: unknown) => {
+              console.error("h265_set failed:", error);
+              state.h265Error = true;
+              input.checked = status.on;
+              onChange?.();
+            },
+          );
+        }}
+      />
+    </label>
+    ${state.h265Error
+      ? html`<p class="system-error" role="status" data-testid="h265-error">
+          ${t(locale, "system.h265Failed")}
+        </p>`
+      : ""}
   `;
 }
 

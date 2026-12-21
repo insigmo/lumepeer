@@ -12,6 +12,8 @@ import {
   appVersion,
   availableUpdate,
   checkForUpdatesAtLaunch,
+  h265InUse,
+  onH265Switched,
   onSystemStateChange,
   resetSystemSettings,
   systemSettings,
@@ -66,6 +68,58 @@ afterEach(() => {
   resetSystemSettings();
   localStorage.clear();
   delete document.documentElement.dataset.theme;
+});
+
+describe('the H.265 switch (ADR 0190)', () => {
+  const status = { built: true, on: true, off_by_channel: false };
+
+  it('is not shown in a build without H.265', async () => {
+    commands.h265Status = vi.fn().mockResolvedValue({ ...status, built: false });
+    mount();
+    await settle();
+    expect(container.querySelector('[data-testid="h265-toggle"]')).toBeNull();
+  });
+
+  it('is on by default and turns off from the next connection', async () => {
+    const set = vi.fn().mockResolvedValue(undefined);
+    commands.h265Status = vi.fn().mockResolvedValue(status);
+    commands.h265Set = set;
+    const switched = vi.fn();
+    onH265Switched(switched);
+    mount();
+    await settle();
+    const toggle = container.querySelector('[data-testid="h265-toggle"]') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(container.textContent).toContain(t('en', 'system.h265Note'));
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change'));
+    await settle();
+    expect(set).toHaveBeenCalledWith(false);
+    expect(switched).toHaveBeenCalledWith({ ...status, on: false });
+    expect(h265InUse({ ...status, on: false })).toBe(false);
+  });
+
+  it('springs back when the switch could not be changed', async () => {
+    commands.h265Status = vi.fn().mockResolvedValue(status);
+    commands.h265Set = vi.fn().mockRejectedValue(new Error('no'));
+    mount();
+    await settle();
+    const toggle = container.querySelector('[data-testid="h265-toggle"]') as HTMLInputElement;
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change'));
+    await settle();
+    expect((container.querySelector('[data-testid="h265-toggle"]') as HTMLInputElement).checked).toBe(true);
+    expect(container.querySelector('[data-testid="h265-error"]')).not.toBeNull();
+  });
+
+  it('says when the update channel has turned it off for now', async () => {
+    commands.h265Status = vi.fn().mockResolvedValue({ ...status, off_by_channel: true });
+    mount();
+    await settle();
+    expect(container.querySelector('[data-testid="h265-off-by-channel"]')).not.toBeNull();
+    expect(h265InUse({ ...status, off_by_channel: true })).toBe(false);
+    expect(h265InUse(status)).toBe(true);
+  });
 });
 
 describe('system settings', () => {
