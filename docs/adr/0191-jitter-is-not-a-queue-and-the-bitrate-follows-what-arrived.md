@@ -185,3 +185,55 @@ B as first written → B with the waiting probe:
 
 The amended build has not run on the real pair. The proof there is again an
 A/B of at least three runs, this time against the build of run 3.
+
+## An outage is not a width (2026-12-21)
+
+### What the real pair showed
+
+Four A/B runs on `beta`, the same set-up as above. A is this ADR as first
+written, B adds the waiting probe.
+
+| run (link) | A: fps host/guest, sent kbit/s, ack p90 ms, cap moves a minute | B: the same |
+|---|---|---|
+| 1 (16 Mbit/s loses 4 %) | 56/52, 23 492, 156, 27 | 58/53, 26 519, 132, 18 |
+| 2 (clear) | 59/58, 31 028, 126, 14 | 59/58, 31 031, 125, 10 |
+| 3 (clear; the host's log restarted halfway, second half only) | 59/60, 31 426, 122, 8 | 59/58, 31 413, 124, 8 |
+| 4 (clear) | 58/57, 30 065, 133, 14 | 58/57, 21 512, 132, 18 |
+
+In run 4 B sent less. A short outage on a link that had carried 25–30 Mbit/s
+cut the cap to 1–3 Mbit/s and left that as the rate the link failed at. The
+way back then went in tenths, each waiting two clear seconds: 1.0 to
+1.9 Mbit/s took twelve seconds.
+
+### Decision
+
+The link's fastest delivery of each of the last `PROVEN_WINDOWS` (10) windows
+is kept. A cut whose own fastest delivery is under `OUTAGE_PERCENT` (50 %) of
+the best of them is an outage: the cap still comes down, but no failure is
+remembered and the wait starts over, so the way back goes in steps of a half.
+A link that really narrowed fails again once its old width has left the
+window, and that failure is remembered.
+
+Waiting only before the step that passes the old failure was tried first. It
+moved the cap more often and broke two of the model's tests.
+
+### Consequences
+
+The model, B with the waiting probe → with this:
+
+| link | cap, kbit/s (median) | fps | slowest ack p90, ms | cap moves a minute |
+|---|---|---|---|---|
+| 60 Mbit/s, one 2 s outage | back 14 s after it → 3 s after it | | | |
+| 60 Mbit/s, outage, then jitter | 15 733 → 15 733 | 46 → 46 | 437 → 437 | 6.4 → 6.4 |
+| 14, 12, 6, 2, 1 Mbit/s | unchanged | 59 | 181–185 | 3–6 |
+| 12 Mbit/s with jitter | 5 569 → 5 042 | 42 → 44 | 468 → 458 | 18.7 → 15.2 |
+| 6 Mbit/s with jitter | 2 894 → 3 654 | 42 → 41 | 471 → 520 | 18.0 → 20.1 |
+
+- A link that drops from 60 to 6 Mbit/s overshoots to 8–9 Mbit/s twice in its
+  first ten seconds before its width is remembered.
+- The jittery narrow links move both ways, by 10–25 %.
+
+### Not verified
+
+Not run on the real pair. The proof there is a run like run 4, where an
+outage hits B.

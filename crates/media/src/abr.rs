@@ -582,6 +582,15 @@ const PROBE_WAIT_WINDOWS: u32 = CLEAR_WINDOWS;
 /// of the cap a minute, and each one was a queue. Longer than this, and a
 /// link that widened is not followed up for most of a minute (ADR 0191).
 const PROBE_WAIT_MAX_WINDOWS: u32 = 16;
+/// Windows back the link's best delivery is remembered, to tell an outage from
+/// a width (ADR 0191).
+const PROVEN_WINDOWS: usize = 10;
+/// Share of the link's best delivery of the last [`PROVEN_WINDOWS`], in
+/// percent, below which a window that fell behind was an outage and not a
+/// width. On the real pair a short outage cut the cap to 1-3 Mbit/s on a link
+/// that had carried 25-30 Mbit/s seconds before, and the way back then crept
+/// up in small steps towards that "failure" for half a minute.
+const OUTAGE_PERCENT: u32 = 50;
 
 /// Why [`LinkPressure`] moved the bitrate, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,6 +682,10 @@ pub struct LinkPressure {
     /// Whether the last move of the cap was such a step, and nothing since
     /// said whether the link carried it.
     probed: bool,
+    /// The fastest delivery of each of the last [`PROVEN_WINDOWS`] windows.
+    proven: [u32; PROVEN_WINDOWS],
+    /// Where the next window's fastest delivery goes in [`Self::proven`].
+    proven_next: usize,
     /// Whether a window of the current run of pressed ones carried heavy
     /// frames: then what was delivered is the measure of the link.
     heavy: bool,
@@ -768,6 +781,7 @@ impl LinkPressure {
             _ => sent_kbps,
         };
         let fastest_kbps = self.fastest_kbps.take().unwrap_or(delivered_kbps);
+        let proven_kbps = self.prove(fastest_kbps);
         let held_percent = u32::try_from(held.as_millis().saturating_mul(100) / u128::from(millis))
             .unwrap_or(u32::MAX);
         let moved = |kbps, cause| LinkMove {
@@ -815,7 +829,17 @@ impl LinkPressure {
             let (lowered, cause) = if self.heavy {
                 let carried = u64::from(current) * u64::from(fastest_kbps) / offered;
                 let carried = u32::try_from(carried).unwrap_or(u32::MAX).min(current);
-                self.failed_at(carried, probed);
+                if fastest_kbps.saturating_mul(PERCENT) < proven_kbps.saturating_mul(OUTAGE_PERCENT)
+                {
+                    // An outage: the way back is a clear link's, as if nothing
+                    // had failed. A link that really narrowed fails again
+                    // once its old width is out of the window, and that
+                    // failure is remembered.
+                    self.failed_kbps = None;
+                    self.probe_wait = 0;
+                } else {
+                    self.failed_at(carried, probed);
+                }
                 (
                     carried.saturating_mul(CARRIED_PERCENT) / PERCENT,
                     LinkCause::Behind,
@@ -859,6 +883,14 @@ impl LinkPressure {
             self.clear = 0;
         }
         Some((kbps, cause))
+    }
+
+    /// Notes the window's `fastest` delivery; the best of the windows before.
+    fn prove(&mut self, fastest: u32) -> u32 {
+        let best = self.proven.iter().copied().max().unwrap_or(0);
+        self.proven[self.proven_next] = fastest;
+        self.proven_next = (self.proven_next + 1) % PROVEN_WINDOWS;
+        best
     }
 
     /// The link turned out to carry no more than `carried`; `probed` says

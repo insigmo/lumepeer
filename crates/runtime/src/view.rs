@@ -6368,6 +6368,29 @@ mod tests {
         );
     }
 
+    /// The real pair on 2026-12-21: a two-second outage on a link that had
+    /// carried twice the picture left a "failure" at a few Mbit/s, and the way
+    /// back crept towards it in small steps for half a minute. An outage is
+    /// not a width: the bitrate is back within seconds (ADR 0191).
+    #[test]
+    fn a_short_outage_is_not_remembered_as_the_links_width() {
+        let seconds = simulate(40, |_| 60_000, &[(10_000, 12_000)], |_| false);
+        assert!(
+            seconds[13].kbps < SHARP_KBPS,
+            "the outage was supposed to take the bitrate down: {:?}",
+            &seconds[10..14]
+        );
+        assert_eq!(
+            seconds[18].kbps,
+            SHARP_KBPS,
+            "six seconds after a two-second outage: {:?}",
+            seconds[10..]
+                .iter()
+                .map(|second| second.kbps)
+                .collect::<Vec<_>>()
+        );
+    }
+
     /// A capturer whose every frame is stamped with when it was taken, against
     /// `epoch`, so the far end can tell how old a picture is when it lands.
     #[derive(Debug)]
