@@ -89,6 +89,7 @@ pub async fn open() -> Option<(ActorStores, PathBuf)> {
 
     Some((
         ActorStores {
+            wake_path: lumepeer_runtime::wake_store::beside(Some(&history_path(&directory))),
             history_path: Some(history_path(&directory)),
             address_book_path: Some(address_book_path(&directory)),
             invite_path: Some(invite_path(&directory)),

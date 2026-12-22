@@ -544,6 +544,9 @@ pub struct HistoryEntryDto {
     /// a presence check or a connect — and `None` until something has asked
     /// (ADR 0127).
     pub online: Option<bool>,
+    /// Whether this node knows how to wake that host while it sleeps
+    /// (ADR 0193).
+    pub can_wake: bool,
 }
 
 /// Argument of [`history_connect`].
@@ -602,6 +605,13 @@ pub struct HostCheckDto {
     pub path: &'static str,
     /// `iroh` or `obfuscated`; `null` when nothing answered.
     pub transport: Option<&'static str>,
+}
+
+/// Argument of [`history_wake`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct HistoryWakeArgs {
+    /// Label of the remembered host, as `connection_history` handed it out.
+    pub peer: String,
 }
 
 /// Guest-side state of this node's own outgoing connect attempt (§21
@@ -1194,6 +1204,7 @@ pub async fn connection_history(
             has_password: e.has_password,
             trusted: e.trusted,
             online: e.online,
+            can_wake: e.can_wake,
         })
         .collect())
 }
@@ -1392,6 +1403,27 @@ pub async fn history_check(
         path: check.path.code(),
         transport: check.transport.map(TransportKind::code),
     })
+}
+
+/// Wakes one remembered host — "wake" on the card of one that is offline
+/// (ADR 0193) — and answers whether the packet went out anywhere: through a
+/// network card of this machine, or from another node that was asked.
+///
+/// Not whether the host woke. Nothing says that but the host itself, and the
+/// webview asks it with [`history_check`].
+///
+/// # Errors
+/// Rejects calls from other windows; [`IpcError`] for a label that names no
+/// remembered host, one that never said how to wake it, or a gone actor.
+#[tauri::command]
+pub async fn history_wake(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: HistoryWakeArgs,
+) -> Result<bool, IpcError> {
+    check_window(&window)?;
+    let report = state.network.history_wake(args.peer).await?;
+    Ok(report.cards > 0 || report.relays > 0)
 }
 
 /// What a `RebootRequest` asks for, as the webview names it (ADR 0084).
@@ -5029,6 +5061,22 @@ pub fn autostart_status(
 ) -> Result<bool, IpcError> {
     check_window(&window)?;
     Ok(state.autostart.is_enabled())
+}
+
+/// Whether this machine would wake for a magic packet, as its own system
+/// settings say (ADR 0193). Read only: nothing here changes them.
+///
+/// # Errors
+/// Rejects calls from any window but the main one; [`IpcError`] when the task
+/// that asks the system did not finish.
+#[tauri::command]
+pub async fn wake_readiness(
+    window: Window,
+) -> Result<crate::wake_readiness::WakeReadiness, IpcError> {
+    check_window(&window)?;
+    tauri::async_runtime::spawn_blocking(crate::wake_readiness::read)
+        .await
+        .map_err(|_| IpcError::poisoned())
 }
 
 /// Argument of [`autostart_set`].

@@ -95,6 +95,11 @@ pub struct HistoryEntry {
     /// `ActorCommand::History`.
     #[serde(skip)]
     pub online: Option<bool>,
+    /// Whether this node knows a network card to wake that host through
+    /// (ADR 0193). `#[serde(skip)]` like `has_password`: `crate::wake_store`
+    /// is what knows, and the actor fills it in.
+    #[serde(skip)]
+    pub can_wake: bool,
     /// Whether this node may raise a **new** session with that host by itself
     /// after the link goes away — a machine restarting, most of the time
     /// (ADR 0084).
@@ -261,6 +266,7 @@ impl ConnectionHistory {
                 // Answered by the actor from this run's own evidence, for the
                 // same reason.
                 online: None,
+                can_wake: false,
                 trusted,
                 device,
             },
@@ -970,6 +976,7 @@ mod tests {
             addrs: Vec::new(),
             has_password: false,
             online: None,
+            can_wake: false,
             trusted,
             device: None,
         };

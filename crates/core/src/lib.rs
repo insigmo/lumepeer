@@ -22,6 +22,7 @@ pub mod protocol;
 pub mod remote_path;
 pub mod session;
 pub mod unattended;
+pub mod wake;
 
 /// Peer identity: the Iroh endpoint public key. Long-term identity material
 /// itself lives only in the OS keystore (§7, §11.2).

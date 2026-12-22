@@ -579,7 +579,22 @@ export type TranslationKey =
   | 'invite.qr.expires'
   | 'invite.qr.copyLink'
   | 'invite.qr.failed'
-  | 'invite.link.filled';
+  | 'invite.link.filled'
+  // Waking a sleeping host over the network (ADR 0193)
+  | 'history.wake'
+  | 'history.wake.hint'
+  | 'history.wake.running'
+  | 'history.wake.woke'
+  | 'history.wake.silent'
+  | 'history.wake.unsent'
+  | 'system.wake'
+  | 'system.wakeReady'
+  | 'system.wakeOffWindows'
+  | 'system.wakeOffLinux'
+  | 'system.wakeOffMacos'
+  | 'system.wakeUnknown'
+  | 'system.wakeNone'
+  | 'system.wakeFastStartup';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

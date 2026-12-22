@@ -51,3 +51,4 @@ pub mod session_agent;
 pub mod system_power;
 pub mod unattended_store;
 pub mod view;
+pub mod wake_store;

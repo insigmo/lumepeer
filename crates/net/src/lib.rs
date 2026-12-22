@@ -29,12 +29,15 @@ pub mod terminal;
 pub mod ticket;
 pub mod tunnel;
 pub mod video_datagram;
+pub mod wake;
 
 pub use connection::{
     Channel, ControlConnection, ControlReader, ControlWriter, HelloInfo, guest_handshake,
     guest_resume_handshake, host_handshake,
 };
-pub use endpoint::{ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, PeerEndpoint};
+pub use endpoint::{
+    ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, ALPN_WAKE, PeerEndpoint,
+};
 pub use error::{NetError, Result};
 pub use media::{
     DATAGRAM_SWITCH, DatagramRequest, MediaFrameReader, MediaFrameWriter, STREAM_ACKS,

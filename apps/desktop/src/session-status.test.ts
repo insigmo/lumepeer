@@ -8,7 +8,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import { rememberThumbnail, thumbnailOf } from './peer-thumbnails';
-import { HOST_CHECK_SHOWN_MS, sessionStatus, type HistoryEntry, type SessionStatus } from './session-status';
+import { HOST_CHECK_SHOWN_MS, HOST_WAKE_WAIT_MS, sessionStatus, type HistoryEntry, type SessionStatus } from './session-status';
 
 let container: HTMLElement;
 
@@ -643,6 +643,91 @@ describe('checking a remembered host', () => {
   it('is not offered while a connect is in progress', () => {
     renderHost('host-check-busy', () => {}, true);
     expect(checkButton()?.disabled).toBe(true);
+  });
+});
+
+// ADR 0193: the wake button of a host that sleeps.
+describe('waking a remembered host', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderHost(entry: Partial<HistoryEntry>, onRefresh: () => void = () => {}): void {
+    render(sessionStatus([], 'en', onRefresh, [{ ...ENTRY, ...entry }], () => {}), container);
+  }
+  const button = (): HTMLButtonElement | null =>
+    container.querySelector<HTMLButtonElement>('[data-testid="history-wake"]');
+  const outcome = (): string | undefined =>
+    container.querySelector<HTMLElement>('[data-testid="history-wake-result"]')?.dataset['outcome'];
+
+  /** The two commands a wake uses: what the packets did, and what each check finds. */
+  function answer(sent: boolean, check: () => string): void {
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === 'history_wake'
+          ? sent
+          : { outcome: check(), rtt_ms: null, path: 'unknown', transport: null },
+      ),
+    );
+  }
+
+  it('is offered only for a host that did not answer and can be woken', () => {
+    renderHost({ online: false, can_wake: true });
+    expect(button()?.getAttribute('aria-label')).toBe('Wake: host-ab12');
+    for (const entry of [
+      { online: false, can_wake: false },
+      { online: true, can_wake: true },
+      { online: null, can_wake: true },
+      { online: false },
+    ]) {
+      renderHost(entry);
+      expect(button()).toBeNull();
+    }
+  });
+
+  it('sends the packet, waits for the host and says it woke up', async () => {
+    const sleeping = { peer_label: 'host-wakes', online: false, can_wake: true };
+    let up = false;
+    answer(true, () => (up ? 'online' : 'offline'));
+    renderHost(sleeping);
+    button()?.click();
+    renderHost(sleeping);
+    expect(outcome()).toBe('running');
+    expect(button()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(invoke).toHaveBeenCalledWith('history_wake', { args: { peer: 'host-wakes' } });
+    renderHost(sleeping);
+    expect(outcome()).toBe('running');
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    renderHost({ ...sleeping, online: true });
+    expect(outcome()).toBe('woke');
+  });
+
+  it('gives up after a minute and a half, says what to check, and offers it again', async () => {
+    const sleeping = { peer_label: 'host-silent', online: false, can_wake: true };
+    answer(true, () => 'offline');
+    renderHost(sleeping);
+    button()?.click();
+    await vi.advanceTimersByTimeAsync(HOST_WAKE_WAIT_MS + 5_000);
+    renderHost(sleeping);
+    expect(outcome()).toBe('silent');
+    expect(button()).not.toBeNull();
+  });
+
+  it('says so at once when nothing could send the packet', async () => {
+    const sleeping = { peer_label: 'host-unsent', online: false, can_wake: true };
+    answer(false, () => 'offline');
+    renderHost(sleeping);
+    button()?.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    renderHost(sleeping);
+    expect(outcome()).toBe('unsent');
   });
 });
 

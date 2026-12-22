@@ -75,6 +75,10 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 webpki-roots = "1"
 k256 = { version = "0.14", default-features = false, features = ["schnorr", "std"] }
 sha2 = "0.11"
+# The machine's network cards and the network each is on, for Wake-on-LAN
+# (ADR 0193). Already in the tree via iroh's `netwatch`; the same version, so
+# there is one copy of the platform calls this crate may not make itself.
+netdev = "0.46"
 
 [dev-dependencies]
 proptest.workspace = true

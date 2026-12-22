@@ -12,14 +12,15 @@ use crate::constants::{
     FILE_OFFER_MAX_BYTES, MANIFEST_PATH_MAX_BYTES, MAX_CONTROL_FRAME_BYTES,
     MAX_CURSOR_SHAPE_PIXELS, MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES,
     MAX_DISPLAY_MODES_PER_HOST, MAX_ENCODER_CHOICES, MAX_MONITORS_PER_HOST, MAX_STREAM_PIXELS,
-    STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_COLS_MAX, TERMINAL_ROWS_MAX,
-    TUNNEL_HOST_MAX_BYTES, UNATTENDED_CODE_MAX_BYTES, UNATTENDED_PASSWORD_MAX_BYTES,
-    UNATTENDED_PROOF_MAX_ITERATIONS, UNATTENDED_PROOF_MAX_LANES, UNATTENDED_PROOF_MAX_MEMORY_KIB,
-    UNATTENDED_PROOF_MAX_MESSAGE_BYTES, UNATTENDED_PROOF_MAX_OUTPUT_BYTES,
-    UNATTENDED_PROOF_MAX_SALT_BYTES, UNATTENDED_PROOF_MIN_OUTPUT_BYTES,
-    UNATTENDED_PROOF_MIN_SALT_BYTES,
+    MAX_WAKE_TARGETS, STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_COLS_MAX,
+    TERMINAL_ROWS_MAX, TUNNEL_HOST_MAX_BYTES, UNATTENDED_CODE_MAX_BYTES,
+    UNATTENDED_PASSWORD_MAX_BYTES, UNATTENDED_PROOF_MAX_ITERATIONS, UNATTENDED_PROOF_MAX_LANES,
+    UNATTENDED_PROOF_MAX_MEMORY_KIB, UNATTENDED_PROOF_MAX_MESSAGE_BYTES,
+    UNATTENDED_PROOF_MAX_OUTPUT_BYTES, UNATTENDED_PROOF_MAX_SALT_BYTES,
+    UNATTENDED_PROOF_MIN_OUTPUT_BYTES, UNATTENDED_PROOF_MIN_SALT_BYTES,
 };
 use crate::error::{CoreError, Result};
+use crate::wake::WakeTarget;
 
 /// Logical identifiers at or above this value denote pointer buttons rather
 /// than keys.
@@ -363,7 +364,12 @@ pub const PROTOCOL_MAJOR: u16 = 1;
 /// 24: appended [`MessageKind::PeerLicense`] after `EncoderSelect`, for the
 /// paid licenses of ADR 0173. Retired with them (ADR 0186): never sent, and
 /// ignored when it arrives.
-pub const PROTOCOL_MINOR: u16 = 24;
+///
+/// 25: appended [`MessageKind::WakeTargets`] after `PeerLicense`: a machine
+/// says which network cards it can be woken through. Gated on the minor alone,
+/// in both directions, like minor 21. See
+/// `docs/adr/0193-a-sleeping-machine-is-woken-from-its-own-network.md`.
+pub const PROTOCOL_MINOR: u16 = 25;
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::MediaUnavailable`].
@@ -1503,6 +1509,18 @@ pub enum MessageKind {
         /// Whatever an older host put here; never read.
         proof: Vec<u8>,
     },
+    /// Either side: the network cards this machine can be woken through while
+    /// it sleeps (ADR 0193). New in minor 25.
+    ///
+    /// Said once per session: by a host to the guest it admitted, and by a
+    /// guest to a host it marked trusted. The other side keeps it, replacing
+    /// what it knew. It authorizes nothing: whether anybody may have this
+    /// machine woken is `crate::wake::may_wake`.
+    WakeTargets {
+        /// At most [`MAX_WAKE_TARGETS`], and never empty: a machine with no
+        /// such card sends nothing.
+        targets: Vec<WakeTarget>,
+    },
 }
 
 /// One encoder a guest can ask its host to use (ADR 0143).
@@ -1717,6 +1735,8 @@ impl MessageKind {
             // What each machine is called: both ends say it about themselves
             // (ADR 0121).
             | Self::DeviceInfo { .. }
+            // And what each can be woken through (ADR 0193).
+            | Self::WakeTargets { .. }
             // Retired, and once sent by either side (ADR 0186).
             | Self::LicenseWarn { .. } => None,
         }
@@ -2368,6 +2388,14 @@ impl MessageEnvelope {
                     return Err(CoreError::Malformed);
                 }
             }
+            MessageKind::WakeTargets { targets } => {
+                if targets.is_empty()
+                    || targets.len() > MAX_WAKE_TARGETS
+                    || !targets.iter().all(WakeTarget::is_valid)
+                {
+                    return Err(CoreError::Malformed);
+                }
+            }
             // Never read (ADR 0186), and still bounded.
             MessageKind::PeerLicense { proof } => {
                 if proof.len() > RETIRED_LICENSE_PROOF_MAX_BYTES {
@@ -2656,6 +2684,9 @@ mod tests {
             MessageKind::DeviceInfo {
                 name: "BETA-PC".to_owned(),
                 os: "windows".to_owned(),
+            },
+            MessageKind::WakeTargets {
+                targets: Vec::new(),
             },
         ] {
             assert_eq!(either.direction(), None, "{either:?}");

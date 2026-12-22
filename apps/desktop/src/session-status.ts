@@ -179,6 +179,8 @@ export interface HistoryEntry {
    * row from an older answer reads as "no", which is the safe direction.
    */
   trusted?: boolean;
+  /** Whether this node knows how to wake that host while it sleeps (ADR 0193). */
+  can_wake?: boolean;
   /**
    * Whether that host answered the last time this node reached for it — a
    * presence check or a connect (ADR 0127). `null` until something has
@@ -258,6 +260,112 @@ const hostChecks = new Map<string, { answer: HostCheck | 'running' | 'failed'; a
 async function checkHost(peer: string): Promise<HostCheck> {
   const { invoke } = await import('@tauri-apps/api/core');
   return (await invoke('history_check', { args: { peer } })) as HostCheck;
+}
+
+/**
+ * How long a woken host is waited for (ADR 0193). A machine wakes within
+ * seconds, and its network, its Lumepeer and the check that finds them take
+ * the rest.
+ */
+export const HOST_WAKE_WAIT_MS = 90_000;
+
+/** Pause between two checks of a host that is being woken. */
+const HOST_WAKE_POLL_MS = 2_000;
+
+/**
+ * Hosts being woken, and how it ended, by host label; kept here and shown for
+ * as long as an answered check is, for the same reasons as `hostChecks`.
+ */
+const hostWakes = new Map<string, { state: 'running' | 'woke' | 'silent' | 'unsent'; at: number }>();
+
+const WAKE_TEXT = {
+  running: 'history.wake.running',
+  woke: 'history.wake.woke',
+  silent: 'history.wake.silent',
+  unsent: 'history.wake.unsent',
+} as const;
+
+/**
+ * Sends the wake-up packets and waits for the host to answer a check. The
+ * checks start at once: another node that was asked for help may take longer
+ * to answer than the host takes to wake from the first packet.
+ */
+async function wakeHost(peer: string): Promise<'woke' | 'silent' | 'unsent'> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const until = Date.now() + HOST_WAKE_WAIT_MS;
+  let unsent = false;
+  void (invoke('history_wake', { args: { peer } }) as Promise<boolean>).then(
+    (sent) => {
+      unsent = !sent;
+    },
+    (error: unknown) => {
+      console.error('history_wake failed:', error);
+      unsent = true;
+    },
+  );
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, HOST_WAKE_POLL_MS));
+    if (unsent) {
+      return 'unsent';
+    }
+    const check = await checkHost(peer);
+    if (check.outcome === 'online') {
+      return 'woke';
+    }
+  }
+  return 'silent';
+}
+
+/** Wakes one host and re-polls when that starts and when it is over. */
+function startHostWake(peer: string, onChange: () => void): void {
+  hostWakes.set(peer, { state: 'running', at: Date.now() });
+  onChange();
+  void wakeHost(peer)
+    .catch((error: unknown): 'unsent' => {
+      console.error('waking a host failed:', error);
+      return 'unsent';
+    })
+    .then((state) => {
+      hostWakes.set(peer, { state, at: Date.now() });
+      onChange();
+    });
+}
+
+/**
+ * The wake button of a host that is offline and said how to wake it, and the
+ * line it leaves (ADR 0193). On the card rather than in its menu: for a host
+ * that is off, it is the one thing to do.
+ */
+function hostWakeRow(entry: HistoryEntry, name: string, locale: Locale, onRefresh: () => void): TemplateResult | '' {
+  const peer = entry.peer_label;
+  const wake = hostWakes.get(peer);
+  const running = wake?.state === 'running';
+  const note = wake !== undefined && (running || Date.now() - wake.at < HOST_CHECK_SHOWN_MS) ? wake.state : null;
+  const offered = !running && entry.online === false && entry.can_wake === true;
+  if (note === null && !offered) {
+    return '';
+  }
+  return html`
+    <div class="peer-card-status">
+      ${note === null
+        ? ''
+        : html`<span class="host-check-note" role="status" data-testid="history-wake-result" data-outcome=${note}
+            >${t(locale, WAKE_TEXT[note])}</span
+          >`}
+      ${offered
+        ? html`<button
+            type="button"
+            class="host-wake"
+            data-testid="history-wake"
+            title=${t(locale, 'history.wake.hint')}
+            aria-label=${`${t(locale, 'history.wake')}: ${name}`}
+            @click=${() => startHostWake(peer, onRefresh)}
+          >
+            ${t(locale, 'history.wake')}
+          </button>`
+        : ''}
+    </div>
+  `;
 }
 
 /** Runs one check and re-polls once it starts and once it answers, whatever it answered. */
@@ -1039,7 +1147,7 @@ export function sessionStatus(
                       `,
                     ])}
                   </div>
-                  ${hostCheckNote(entry.peer_label, locale)}
+                  ${hostWakeRow(entry, name, locale, onRefresh)} ${hostCheckNote(entry.peer_label, locale)}
                 </li>
               `;
             })}

@@ -137,6 +137,7 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
     // the same copy, since nothing here writes to it.
     let stores = ActorStores {
         history_path: None,
+        wake_path: None,
         address_book_path: None,
         invite_path: None,
         keystore: Box::new(clone_keystore(&keystore)),

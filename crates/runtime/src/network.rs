@@ -43,6 +43,7 @@ use lumepeer_core::constants::{
     SAVED_HOST_LOOKUP_TIMEOUT_SECS, SAVED_HOST_REFRESH_SECS, SAVED_HOSTS_PER_REFRESH,
     STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_OUTPUT_MAX_BYTES,
     TERMINAL_SCROLLBACK_BYTES, TRANSPORT_PROBE_ATTEMPTS, TUNNEL_IDLE_TIMEOUT_SECS,
+    WAKE_RELAY_TIMEOUT_SECS, WAKE_RELAYS_AT_ONCE,
 };
 use lumepeer_core::protocol::{
     ClipboardFileEntry, CursorShapeData, DirEntry, DirListRefusal, DisplayModeInfo,
@@ -61,6 +62,7 @@ use lumepeer_core::remote_path::{
 };
 use lumepeer_core::session::{ReconnectDecision, SessionManager, SessionState, TunnelTarget};
 use lumepeer_core::unattended::{UnattendedAccess, UnattendedError};
+use lumepeer_core::wake::{WakeTarget, may_wake};
 use lumepeer_core::{CoreError, NodeId};
 use lumepeer_media::audio_meter::{AudioMeter, AudioMeterSnapshot};
 use lumepeer_media::capture::{
@@ -84,6 +86,9 @@ use lumepeer_net::terminal::{
 };
 use lumepeer_net::ticket::TicketRegistry;
 use lumepeer_net::tunnel::{StreamId, read_frame, write_close, write_frame};
+use lumepeer_net::wake::{WakeAnswer, WakeAsked};
+#[cfg(not(test))]
+use lumepeer_net::wake::{own_targets, send_magic_packets};
 use lumepeer_net::{
     Channel, ControlConnection, InviteTicket, NetError, PeerConnection, PeerEndpoint,
 };
@@ -104,6 +109,7 @@ use crate::view::{
     encode_view_response, lock_capture, slot_for_poll, spawn_encode_loop_with,
     spawn_media_receiver, window_label,
 };
+use crate::wake_store::WakeStore;
 
 /// First `PROTOCOL_MINOR` that carries `MessageKind::FileTransferStart`, and
 /// therefore the floor for offering a file to a host (§9.1; ADR 0032).
@@ -256,6 +262,26 @@ const ENCODER_FAILED_MINOR: u16 = 22;
 /// A peer below it would read either as malformed and close the connection
 /// (§9.1).
 const ENCODER_CHOICE_MINOR: u16 = 23;
+
+/// First `PROTOCOL_MINOR` that carries `MessageKind::WakeTargets` (ADR 0193).
+///
+/// Read in both directions, like [`DEVICE_INFO_MINOR`].
+const WAKE_TARGETS_MINOR: u16 = 25;
+
+/// Stands in for this machine's own cards in the tests: a build machine has
+/// whatever it has, and its real ones are nobody's test data.
+#[cfg(test)]
+fn own_targets() -> Vec<WakeTarget> {
+    tests::OWN_CARDS.to_vec()
+}
+
+/// Stands in for the broadcast in the tests, which must not reach the network
+/// they run on.
+#[cfg(test)]
+fn send_magic_packets(targets: &[WakeTarget]) -> usize {
+    tests::record_wake(targets);
+    1
+}
 
 /// Whether a guest can decode `MediaUnavailable(reason)`: it advertised
 /// `FEATURE_MEDIA_UNAVAILABLE`, and for `CaptureDenied` or `EncoderFailed` it
@@ -438,6 +464,17 @@ impl PathKind {
             Self::Unknown => "unknown",
         }
     }
+}
+
+/// What was sent to wake one saved host (ADR 0193). Not whether it woke:
+/// nothing acknowledges a magic packet, and only a check that finds the host
+/// there says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WakeReport {
+    /// Network cards of this machine the packet left through.
+    pub cards: usize,
+    /// Other nodes that sent it into their own network.
+    pub relays: usize,
 }
 
 /// What checking one saved host found, because somebody asked (ADR 0167).
@@ -1447,6 +1484,12 @@ enum ActorCommand {
         label: String,
         reply: oneshot::Sender<Result<HostCheck, ActorError>>,
     },
+    /// Guest side: send the packets that wake one remembered host (ADR 0193).
+    /// Answers when they are out, not when the host is up.
+    HistoryWake {
+        label: String,
+        reply: oneshot::Sender<Result<WakeReport, ActorError>>,
+    },
     /// Guest side: ask the watched host to restart or shut down (ADR 0084).
     RebootRequest {
         label: String,
@@ -2121,6 +2164,26 @@ impl ActorHandle {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(ActorCommand::HistoryCheck { label, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)?
+    }
+
+    /// Guest side: sends the magic packet for one remembered host from this
+    /// machine, and asks every trusted host that is online to send it into its
+    /// own network (ADR 0193).
+    ///
+    /// Returns when the packets are out. Whether the host woke is what
+    /// [`Self::history_check`] finds.
+    ///
+    /// # Errors
+    /// [`ActorError::UnknownPeer`] when `label` names no remembered host;
+    /// [`ActorError::Unsupported`] when that host never said which cards it
+    /// has; [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn history_wake(&self, label: String) -> Result<WakeReport, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::HistoryWake { label, reply })
             .await
             .map_err(|_| ActorError::ChannelClosed)?;
         rx.await.map_err(|_| ActorError::ChannelClosed)?
@@ -5282,6 +5345,14 @@ enum ActorEvent {
         /// Whether the host finished a QUIC handshake on any transport.
         online: bool,
     },
+    /// This machine's network cards are read, for the peer they are to be
+    /// told to (ADR 0193).
+    OwnCardsRead {
+        peer: NodeId,
+        targets: Vec<WakeTarget>,
+    },
+    /// Another node asked this one to wake a machine (ADR 0193).
+    WakeAsked { asked: Box<WakeAsked>, peer: NodeId },
 }
 
 /// Outcome of one accepted incoming connection, before the actor sees it.
@@ -5379,6 +5450,8 @@ enum Accepted {
         connection: Box<PeerConnection>,
         peer: NodeId,
     },
+    /// Wake ALPN: the question is read, nothing decided (ADR 0193).
+    Wake { asked: Box<WakeAsked>, peer: NodeId },
 }
 
 /// The audit log as the actor holds it: a sink plus the persistent salt every
@@ -5400,7 +5473,7 @@ impl std::fmt::Debug for AuditContext {
     }
 }
 
-/// Guest side: how to reach one host on any of the five ALPNs, whichever
+/// Guest side: how to reach one host on any of the six ALPNs, whichever
 /// transport its session was established over (gap-tasks/21 task 2; ADR 0080).
 ///
 /// A session is more than its control channel: `rd/media/1` follows a grant,
@@ -5457,17 +5530,28 @@ impl HostDialer {
     /// # Errors
     /// [`NetError::Dial`] if the channel cannot be opened.
     async fn connect_control(&self, by_lookup: bool) -> Result<PeerConnection, NetError> {
+        self.connect_first(lumepeer_net::ALPN_CONTROL, by_lookup)
+            .await
+    }
+
+    /// [`Self::connect_control`] on `alpn`, for the one channel besides
+    /// control that reaches a host with no session there (ADR 0193).
+    ///
+    /// # Errors
+    /// [`NetError::Dial`] if the channel cannot be opened.
+    async fn connect_first(
+        &self,
+        alpn: &[u8],
+        by_lookup: bool,
+    ) -> Result<PeerConnection, NetError> {
         match self {
             Self::Iroh { endpoint, addr } if by_lookup => {
                 endpoint
-                    .connect(
-                        iroh::EndpointAddr::from(addr.id),
-                        lumepeer_net::ALPN_CONTROL,
-                    )
+                    .connect(iroh::EndpointAddr::from(addr.id), alpn)
                     .await
             }
-            Self::Iroh { .. } => self.connect(lumepeer_net::ALPN_CONTROL).await,
-            Self::Obfuscated(endpoint) => endpoint.connect_control().await,
+            Self::Iroh { .. } => self.connect(alpn).await,
+            Self::Obfuscated(endpoint) => endpoint.connect_first(alpn).await,
         }
     }
 
@@ -6191,6 +6275,9 @@ struct Actor {
     /// item 5). Nothing is recorded on the host side — see
     /// `connection_history`'s module docs.
     history: ConnectionHistory,
+    /// How to wake the machines this node has met, whichever side dialed
+    /// (ADR 0193).
+    wake: WakeStore,
     /// Host side: the unattended credentials of §8, and the only thing that
     /// decides an unattended admission (ADR 0033).
     ///
@@ -7015,6 +7102,144 @@ impl Actor {
                 "no transport to dial this host over".to_owned(),
             )))
         })
+    }
+
+    /// Whether `peer` is past the point where the two machines tell each other
+    /// about themselves: this node dialed it, or admitted it (ADR 0193).
+    fn may_name_cards(&self, peer: &NodeId) -> bool {
+        self.host_dialers.contains_key(peer) || self.sessions.state(peer) == SessionState::Active
+    }
+
+    /// Reads which network cards this machine can be woken through, to tell
+    /// `peer` when that is done (ADR 0193). Off the loop: it asks the
+    /// operating system.
+    fn announce_cards(&self, peer: NodeId) {
+        if self
+            .connections
+            .get(&peer)
+            .is_none_or(|c| c.peer_minor < WAKE_TARGETS_MINOR)
+        {
+            return;
+        }
+        let events = self.events_tx.clone();
+        tokio::spawn(async move {
+            let targets = tokio::task::spawn_blocking(own_targets)
+                .await
+                .unwrap_or_default();
+            if !targets.is_empty() {
+                let _ = events
+                    .send(ActorEvent::OwnCardsRead { peer, targets })
+                    .await;
+            }
+        });
+    }
+
+    /// Guest side: sends what wakes one saved host — from this machine, and
+    /// through every trusted host that is there to ask (ADR 0193).
+    fn wake_saved_host(
+        &self,
+        host_tag: &str,
+        reply: oneshot::Sender<Result<WakeReport, ActorError>>,
+    ) {
+        if self.history.code_of(host_tag).is_none() {
+            let _ = reply.send(Err(ActorError::UnknownPeer));
+            return;
+        }
+        let targets = self.wake.targets_of(host_tag).to_vec();
+        if targets.is_empty() {
+            let _ = reply.send(Err(ActorError::Unsupported));
+            return;
+        }
+        let relays = self.wake_relays(host_tag);
+        let peer = host_tag.to_owned();
+        tokio::spawn(async move {
+            let macs: Vec<[u8; 6]> = targets.iter().map(|target| target.mac).collect();
+            let mut asking = tokio::task::JoinSet::new();
+            for plan in relays {
+                asking.spawn(ask_to_wake(plan, macs.clone()));
+            }
+            let cards = tokio::task::spawn_blocking(move || send_magic_packets(&targets))
+                .await
+                .unwrap_or_default();
+            let relays = asking
+                .join_all()
+                .await
+                .into_iter()
+                .filter(|sent| *sent)
+                .count();
+            tracing::info!(%peer, cards, relays, "sent the packets that wake a saved host");
+            let _ = reply.send(Ok(WakeReport { cards, relays }));
+        });
+    }
+
+    /// The dials that reach the nodes worth asking to wake `asleep`: saved
+    /// hosts the person here trusts, or keeps a password for, that are online,
+    /// at most [`WAKE_RELAYS_AT_ONCE`] (ADR 0193).
+    ///
+    /// Only those, because the question tells whoever gets it the hardware
+    /// address of another machine.
+    fn wake_relays(&self, asleep: &str) -> Vec<DialPlan> {
+        self.history
+            .entries()
+            .iter()
+            .filter(|entry| {
+                entry.peer_label != asleep
+                    && (entry.trusted || self.remembered_password_tags.contains(&entry.peer_label))
+            })
+            .filter_map(|entry| {
+                // Verified exactly as a connect verifies it (ADR 0122).
+                let ticket = InviteTicket::from_code(&entry.code).ok()?;
+                let addr = ticket.verify_issuer().ok()?;
+                if self.connections.contains_key(&addr.id) {
+                    return DialPlan::new(self.host_dialers.get(&addr.id).cloned());
+                }
+                if self.presence.get(&entry.peer_label) != Some(&true) {
+                    return None;
+                }
+                self.dial_plan(&ticket, &addr)
+            })
+            .take(WAKE_RELAYS_AT_ONCE)
+            .collect()
+    }
+
+    /// Host side: another node asked this one to wake a machine. Whether it
+    /// may is `lumepeer_core::wake::may_wake`, card by card (ADR 0193).
+    fn on_wake_asked(&self, asked: WakeAsked, peer: &NodeId) {
+        let tag = self.label_of(peer);
+        let mut allowed = Vec::new();
+        let mut refusal = None;
+        for mac in &asked.request.macs {
+            match may_wake(self.address_book.book(), self.wake.all(), peer, *mac) {
+                Ok(()) => allowed.extend(self.wake.all().find(|target| target.mac == *mac)),
+                Err(why) => refusal = Some(why),
+            }
+        }
+        tokio::spawn(async move {
+            let answer = match refusal {
+                Some(why) if allowed.is_empty() => {
+                    tracing::warn!(peer = %tag, %why, "refused to wake a machine for another node");
+                    WakeAnswer::Refused(why)
+                }
+                _ => {
+                    let cards = tokio::task::spawn_blocking(move || send_magic_packets(&allowed))
+                        .await
+                        .unwrap_or_default();
+                    tracing::info!(peer = %tag, cards, "sent a magic packet because a trusted device asked");
+                    if cards == 0 {
+                        WakeAnswer::Failed
+                    } else {
+                        WakeAnswer::Sent
+                    }
+                }
+            };
+            // The asker closes once it has read; one that never does keeps
+            // this connection no longer than a handshake may take.
+            let _ = tokio::time::timeout(
+                Duration::from_secs(CONTROL_HANDSHAKE_TIMEOUT_SECS),
+                asked.answer(answer),
+            )
+            .await;
+        });
     }
 
     /// Says in the log how each live session is actually reaching its peer —
@@ -10359,6 +10584,13 @@ impl Actor {
                 tracing::info!(peer = %host_tag, online, "checked a saved host on request");
                 self.presence.insert(host_tag, online);
             }
+            ActorEvent::OwnCardsRead { peer, targets } => {
+                // Asked again here: the session may have ended meanwhile.
+                if self.may_name_cards(&peer) {
+                    self.send_to(&peer, MessageKind::WakeTargets { targets });
+                }
+            }
+            ActorEvent::WakeAsked { asked, peer } => self.on_wake_asked(*asked, &peer),
         }
     }
 
@@ -12225,6 +12457,12 @@ impl Actor {
                         self.history.set_device(&host_tag(&peer), device);
                     }
                 }
+                // Told only to a host the person here marked trusted: any
+                // other has no use for this machine's network address
+                // (ADR 0193).
+                if self.history.is_trusted(&host_tag(&peer)) {
+                    self.announce_cards(peer);
+                }
                 // Only set when this grant followed a credential submission
                 // with "remember" checked (§8; ADR 0033; docs/bugs/02-connect-
                 // form.md, task 6) — a grant reached through the ordinary
@@ -12829,6 +13067,16 @@ impl Actor {
                     self.peer_devices.remove(&peer);
                 }
             },
+            // Either side: what the peer can be woken through (ADR 0193). Not
+            // from a guest nobody has admitted yet: it would fill the list of
+            // machines this node wakes for others.
+            MessageKind::WakeTargets { ref targets } => {
+                if self.may_name_cards(&peer) {
+                    self.wake.learn(&host_tag(&peer), targets);
+                } else {
+                    tracing::debug!(peer = %tag, "a guest not admitted yet named its network cards");
+                }
+            }
             // Retired (ADR 0186): an older peer's plans mean nothing here.
             MessageKind::LicenseWarn { .. }
             | MessageKind::LicenseDeny { .. }
@@ -13118,6 +13366,7 @@ impl Actor {
                         } else {
                             self.presence.get(&entry.peer_label).copied()
                         },
+                        can_wake: !self.wake.targets_of(&entry.peer_label).is_empty(),
                         ..entry.clone()
                     })
                     .collect();
@@ -13128,6 +13377,7 @@ impl Actor {
                 let _ = reply.send(());
             }
             ActorCommand::HistoryCheck { label, reply } => self.check_saved_host(label, reply),
+            ActorCommand::HistoryWake { label, reply } => self.wake_saved_host(&label, reply),
             ActorCommand::HistoryConnect {
                 label,
                 surface,
@@ -13151,6 +13401,7 @@ impl Actor {
                 // runs whether or not a row was there: the two stores are
                 // written independently, so one can outlive the other.
                 self.forget_password(&label);
+                self.wake.forget(&label);
                 let _ = reply.send(self.history.remove(&label));
             }
             ActorCommand::HistoryForgetPassword { label, reply } => {
@@ -16452,6 +16703,7 @@ impl Actor {
         // not a moment before this host admitted it: an invite alone does
         // not say what the machine behind it is called (ADR 0121).
         self.announce_device(peer);
+        self.announce_cards(peer);
         self.send_to(&peer, MessageKind::ConsentGrant(role));
         // Right behind the grant, so the guest's window never acts on the
         // role alone for longer than one message (ADR 0123).
@@ -16735,6 +16987,7 @@ impl Actor {
         if !self.address_book.remove(&peer) {
             return Err(ActorError::UnknownPeer);
         }
+        self.wake.forget(&host_tag(&peer));
         tracing::info!(peer = %label, "address book entry removed");
         Ok(())
     }
@@ -19307,6 +19560,7 @@ async fn handshake_and_dispatch(
         Some(Accepted::Terminal { connection, peer }) => {
             ActorEvent::Terminal(TerminalEvent::Connected { connection, peer })
         }
+        Some(Accepted::Wake { asked, peer }) => ActorEvent::WakeAsked { asked, peer },
         None => return,
     };
     let _ = tx.send(event).await;
@@ -19375,6 +19629,20 @@ async fn classify_incoming(
                 connection: Box::new(connection),
                 peer,
             });
+        }
+        // One short question, read under the caller's deadline and answered
+        // by the actor, which holds the address book (ADR 0193).
+        Some(Channel::Wake) => {
+            return match WakeAsked::read(connection).await {
+                Ok(asked) => Some(Accepted::Wake {
+                    asked: Box::new(asked),
+                    peer,
+                }),
+                Err(error) => {
+                    tracing::warn!(peer = %tag, %error, "a wake request did not read");
+                    None
+                }
+            };
         }
         None => {
             tracing::warn!(peer = %tag, "closing a connection on an unknown ALPN");
@@ -19535,7 +19803,8 @@ fn close_as_leaving(control: &ControlConnection) {
 /// [`PRESENCE_ATTEMPT_TIMEOUT_SECS`] each: a single lost packet is no more
 /// evidence that a host is off than it is against a transport.
 async fn probe_host(plan: DialPlan) -> bool {
-    let Some((_dialer, connection)) = first_handshake(plan).await else {
+    let Some((_dialer, connection)) = first_handshake(plan, lumepeer_net::ALPN_CONTROL).await
+    else {
         return false;
     };
     close_as_presence(&connection);
@@ -19550,7 +19819,8 @@ async fn probe_host(plan: DialPlan) -> bool {
 /// path a session would actually use. The obfuscated transport is one direct
 /// path and is read at once.
 async fn check_host(plan: DialPlan) -> HostCheck {
-    let Some((_dialer, connection)) = first_handshake(plan).await else {
+    let Some((_dialer, connection)) = first_handshake(plan, lumepeer_net::ALPN_CONTROL).await
+    else {
         return HostCheck::without_path(HostCheckOutcome::Offline);
     };
     let settled = tokio::time::Instant::now() + Duration::from_millis(HOST_CHECK_SETTLE_MS);
@@ -19564,15 +19834,30 @@ async fn check_host(plan: DialPlan) -> HostCheck {
     check
 }
 
+/// Asks the node `plan` reaches to wake the machine that has the cards `macs`,
+/// and answers whether it sent the packet (ADR 0193).
+///
+/// A node too old for `rd/wake/1` refuses the ALPN in the TLS handshake, which
+/// reads here as one that did not answer.
+async fn ask_to_wake(plan: DialPlan, macs: Vec<[u8; 6]>) -> bool {
+    let asked = tokio::time::timeout(Duration::from_secs(WAKE_RELAY_TIMEOUT_SECS), async {
+        let (_dialer, connection) = first_handshake(plan, lumepeer_net::ALPN_WAKE).await?;
+        let answer = lumepeer_net::wake::ask(&connection, macs).await;
+        tracing::info!(?answer, "asked another node to wake a saved host");
+        answer.ok()
+    });
+    matches!(asked.await, Ok(Some(WakeAnswer::Sent)))
+}
+
 /// The transports of `plan` in order, until one of them finishes a QUIC
-/// handshake with the host, as [`probe_host`] describes; that connection, and
-/// the dialer it came through, kept alive beside it.
-async fn first_handshake(plan: DialPlan) -> Option<(HostDialer, PeerConnection)> {
+/// handshake with the host on `alpn`, as [`probe_host`] describes; that
+/// connection, and the dialer it came through, kept alive beside it.
+async fn first_handshake(plan: DialPlan, alpn: &[u8]) -> Option<(HostDialer, PeerConnection)> {
     for stage in std::iter::once(plan.first).chain(plan.rest) {
         for attempt in 1..=TRANSPORT_PROBE_ATTEMPTS {
             let dialed = tokio::time::timeout(
                 Duration::from_secs(PRESENCE_ATTEMPT_TIMEOUT_SECS),
-                stage.dialer.connect_control(attempt.is_multiple_of(2)),
+                stage.dialer.connect_first(alpn, attempt.is_multiple_of(2)),
             )
             .await;
             if let Ok(Ok(connection)) = dialed {
@@ -19937,6 +20222,9 @@ pub fn default_capture(portal_grant: Option<std::path::PathBuf>) -> HostMedia {
 pub struct ActorStores {
     /// Guest side: where the remembered-hosts list lives (ADR 0016).
     pub history_path: Option<std::path::PathBuf>,
+    /// Where the network cards of the machines this node has met are kept,
+    /// for waking them (ADR 0193): [`crate::wake_store::beside`] the history.
+    pub wake_path: Option<std::path::PathBuf>,
     /// Host side: where the address book lives (§8; ADR 0034).
     pub address_book_path: Option<std::path::PathBuf>,
     /// Host side: where the live invite is remembered (ADR 0062). `None` is
@@ -19980,6 +20268,7 @@ impl ActorStores {
     pub fn in_memory() -> Self {
         Self {
             history_path: None,
+            wake_path: None,
             address_book_path: None,
             invite_path: None,
             keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
@@ -20094,6 +20383,7 @@ pub fn spawn_actor_with(
 ) -> ActorHandle {
     let ActorStores {
         history_path,
+        wake_path,
         address_book_path,
         invite_path,
         keystore,
@@ -20328,6 +20618,7 @@ pub fn spawn_actor_with(
         #[cfg(target_os = "windows")]
         stay_awake_hosting: false,
         history,
+        wake: WakeStore::open(wake_path),
         unattended,
         unattended_store,
         unattended_pending: std::collections::HashSet::new(),
@@ -26146,6 +26437,157 @@ mod tests {
                 Err(ActorError::UnknownPeer)
             ),
             "a label that names no remembered host must dial nothing"
+        );
+    }
+
+    /// The card every actor in these tests says its machine has.
+    pub(super) const OWN_CARDS: [WakeTarget; 1] = [WakeTarget {
+        mac: [0x3c, 0x52, 0x82, 0x01, 0x02, 0x03],
+        addr: [192, 168, 77, 5],
+        prefix: 24,
+    }];
+
+    static WOKEN: std::sync::Mutex<Vec<[u8; 6]>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn record_wake(targets: &[WakeTarget]) {
+        WOKEN
+            .lock()
+            .unwrap()
+            .extend(targets.iter().map(|target| target.mac));
+    }
+
+    fn was_woken(mac: [u8; 6]) -> bool {
+        WOKEN.lock().unwrap().contains(&mac)
+    }
+
+    /// ADR 0193: a host tells the guest it admitted which cards it has, the
+    /// guest keeps that past the session, and the row can be woken from then
+    /// on — and not once it is forgotten.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_host_that_admitted_this_node_can_be_woken_afterwards() {
+        let (host, _host_endpoint, _capture) = actor().await;
+        let (guest, _guest_endpoint, _guest_capture) = actor().await;
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        guest.invite_connect(invite.code).await.unwrap();
+        let session = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+        host.grant(session.clone(), Role::ViewOnly).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::Connected).await;
+
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        let row = loop {
+            let row = only_history_row(&guest).await;
+            if row.can_wake {
+                break row.peer_label;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the host never named its cards"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        host.revoke(session).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::Idle).await;
+
+        let report = guest.history_wake(row.clone()).await.unwrap();
+        assert_eq!(
+            report,
+            WakeReport {
+                cards: 1,
+                relays: 0
+            }
+        );
+        assert!(was_woken(OWN_CARDS[0].mac));
+
+        assert!(guest.history_remove(row.clone()).await.unwrap());
+        assert!(matches!(
+            guest.history_wake(row).await,
+            Err(ActorError::UnknownPeer)
+        ));
+    }
+
+    /// ADR 0193: a node wakes a machine for a device its own person trusts,
+    /// and only a machine it has met itself. A stranger's hardware address is
+    /// refused, and so is anybody who is not trusted.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_wakes_only_machines_it_met_and_only_for_a_trusted_device() {
+        use lumepeer_core::wake::WakeRefusal;
+
+        let met = [0x3c, 0x52, 0x82, 0x0a, 0x0b, 0x0c];
+        let foreign = [0x3c, 0x52, 0x82, 0x0a, 0x0b, 0xff];
+        let trusted = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let stranger = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+
+        let scratch = Scratch::new("wake-relay");
+        let (book, wake) = (scratch.join("address_book.json"), scratch.join("wake.json"));
+        AddressBookStore::open(Some(book.clone())).upsert(
+            &trusted.node_id(),
+            AddressEntry {
+                label: "laptop".to_owned(),
+                tags: Vec::new(),
+                notes: String::new(),
+                trusted: true,
+            },
+        );
+        WakeStore::open(Some(wake.clone())).learn(
+            "a-machine-it-met",
+            &[WakeTarget {
+                mac: met,
+                ..OWN_CARDS[0]
+            }],
+        );
+
+        let secret = iroh::SecretKey::generate();
+        let endpoint = PeerEndpoint::bind_local(secret.clone()).await.unwrap();
+        let addr = endpoint.addr();
+        let capture = test_capture();
+        let node = spawn_actor_with(
+            endpoint,
+            SigningKey::from_bytes(&secret.to_bytes()),
+            Arc::new(DetachedViewWindows),
+            test_media(&capture),
+            crate::clipboard_os::no_clipboard(),
+            ActorStores {
+                address_book_path: Some(book),
+                wake_path: Some(wake),
+                ..ActorStores::in_memory()
+            },
+            ActorPolicy::hosting(false),
+        );
+        let ask = async |from: &PeerEndpoint, macs: Vec<[u8; 6]>| {
+            let connection = from
+                .connect(addr.clone(), lumepeer_net::ALPN_WAKE)
+                .await
+                .unwrap();
+            tokio::time::timeout(TIMEOUT, lumepeer_net::wake::ask(&connection, macs))
+                .await
+                .unwrap()
+                .unwrap()
+        };
+
+        assert_eq!(
+            ask(&trusted, vec![foreign]).await,
+            WakeAnswer::Refused(WakeRefusal::UnknownMachine)
+        );
+        assert_eq!(
+            ask(&stranger, vec![met]).await,
+            WakeAnswer::Refused(WakeRefusal::NotTrusted)
+        );
+        assert!(!was_woken(met), "a refused request must send nothing");
+
+        // The asker names every card it knows of the machine; the one this
+        // node met is enough, and the only one it sends for.
+        assert_eq!(ask(&trusted, vec![foreign, met]).await, WakeAnswer::Sent);
+        assert!(was_woken(met));
+        assert!(!was_woken(foreign));
+        assert!(
+            node.status().await.unwrap().is_empty(),
+            "waking another machine must never look like a session"
         );
     }
 

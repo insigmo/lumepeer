@@ -2487,6 +2487,7 @@ input[type='checkbox'].switch:disabled {
   font-size: var(--fs-micro);
 }
 
+.connections-list .host-wake,
 .connections-list .record-allow,
 .connections-list .record-deny {
   appearance: none;

@@ -1112,10 +1112,19 @@ impl GuestObfuscatedEndpoint {
     /// # Errors
     /// As [`Self::connect`].
     pub async fn connect_control(&self) -> Result<PeerConnection> {
+        self.connect_first(crate::endpoint::ALPN_CONTROL).await
+    }
+
+    /// [`Self::connect_control`] for another channel that opens a path to the
+    /// host by itself, with no session there yet (ADR 0193).
+    ///
+    /// # Errors
+    /// As [`Self::connect`].
+    pub async fn connect_first(&self, alpn: &[u8]) -> Result<PeerConnection> {
         if let Some(rendezvous) = &self.rendezvous {
             self.start_rendezvous(rendezvous);
         }
-        self.connect(crate::endpoint::ALPN_CONTROL).await
+        self.connect(alpn).await
     }
 
     /// This endpoint's push channel, opened on first use (ADR 0116). `None`

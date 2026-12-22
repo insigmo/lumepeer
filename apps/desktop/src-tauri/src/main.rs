@@ -62,6 +62,7 @@ mod system_host;
 #[cfg(target_os = "windows")]
 mod system_input_worker;
 mod view_windows;
+mod wake_readiness;
 
 // The session runtime itself lives in `crates/runtime` (ADR 0085 §1): the
 // actor, the stores, capture, encode and every decision, with no idea what a
@@ -669,6 +670,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::history_set_trusted,
         commands::history_probe,
         commands::history_check,
+        commands::history_wake,
         commands::connect_status,
         commands::connect_cancel,
         commands::report_decoder_codecs,
@@ -739,6 +741,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::update_install,
         commands::autostart_status,
         commands::autostart_set,
+        commands::wake_readiness,
         commands::h265_status,
         commands::h265_set,
         commands::view_h265_failed,

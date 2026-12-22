@@ -41,6 +41,17 @@ export interface SystemCommands {
   h265Status?(): Promise<H265Status>;
   /** The person's H.265 switch (ADR 0190). */
   h265Set?(enabled: boolean): Promise<void>;
+  /** Whether this machine would wake for a magic packet (ADR 0193). */
+  wakeReadiness?(): Promise<WakeReadiness>;
+}
+
+/** What this machine's own settings say about waking it (ADR 0193). */
+export interface WakeReadiness {
+  card: "ready" | "off" | "unknown" | "none";
+  /** Windows' fast startup, which a magic packet does not end. */
+  fast_startup: boolean;
+  /** Where the setting is differs: `windows`, `macos` or `linux`. */
+  os: string;
 }
 
 /** Where H.265 stands on this machine (ADR 0190). */
@@ -87,6 +98,10 @@ export const tauriSystemCommands: SystemCommands = {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("h265_set", { args: { enabled } });
   },
+  async wakeReadiness() {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (await invoke("wake_readiness")) as WakeReadiness;
+  },
 };
 
 interface State {
@@ -121,6 +136,8 @@ interface State {
   /** Where H.265 stands, or `null` until asked and answered (ADR 0190). */
   h265: H265Status | null;
   h265Error: boolean;
+  /** Whether this machine can be woken, or `null` until answered (ADR 0193). */
+  wake: WakeReadiness | null;
 }
 
 const state: State = {
@@ -137,6 +154,7 @@ const state: State = {
   versionRequested: false,
   h265: null,
   h265Error: false,
+  wake: null,
 };
 
 let onChange: (() => void) | undefined;
@@ -161,6 +179,7 @@ export function resetSystemSettings(): void {
   state.versionRequested = false;
   state.h265 = null;
   state.h265Error = false;
+  state.wake = null;
 }
 
 let onH265Change: ((status: H265Status) => void) | undefined;
@@ -330,6 +349,15 @@ export function systemSettings(
         console.error("h265_status failed:", error);
       },
     );
+    void commands.wakeReadiness?.().then(
+      (readiness) => {
+        state.wake = readiness;
+        onChange?.();
+      },
+      (error: unknown) => {
+        console.error("wake_readiness failed:", error);
+      },
+    );
   }
 
   const theme = getStoredTheme();
@@ -439,9 +467,52 @@ export function systemSettings(
               </p>`
             : ""
         }
-        ${h265Row(locale, commands)}
+        ${wakeRow(locale)} ${h265Row(locale, commands)}
       </section>
       `}
+    </div>
+  `;
+}
+
+/** The words for a network card that does not wake this machine, by system. */
+function wakeOffKey(os: string): TranslationKey {
+  switch (os) {
+    case "windows":
+      return "system.wakeOffWindows";
+    case "macos":
+      return "system.wakeOffMacos";
+    default:
+      return "system.wakeOffLinux";
+  }
+}
+
+/**
+ * Whether another computer could wake this one, and what stands in the way
+ * (ADR 0193). Words and no switch: the setting is the system's, and turning it
+ * on lets anybody on the network start this machine.
+ */
+function wakeRow(locale: Locale): TemplateResult | string {
+  const wake = state.wake;
+  if (wake === null) {
+    return "";
+  }
+  const card: Record<WakeReadiness["card"], TranslationKey> = {
+    ready: "system.wakeReady",
+    off: wakeOffKey(wake.os),
+    unknown: "system.wakeUnknown",
+    none: "system.wakeNone",
+  };
+  return html`
+    <div class="setting-row" data-testid="wake-readiness" data-card=${wake.card}>
+      <span class="setting-text">
+        <span class="setting-label">${t(locale, "system.wake")}</span>
+        <span class="setting-note">${t(locale, card[wake.card])}</span>
+        ${wake.fast_startup && wake.card !== "none"
+          ? html`<span class="setting-note" data-testid="wake-fast-startup"
+              >${t(locale, "system.wakeFastStartup")}</span
+            >`
+          : ""}
+      </span>
     </div>
   `;
 }

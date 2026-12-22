@@ -349,6 +349,32 @@ pub const PRESENCE_ATTEMPT_TIMEOUT_SECS: u64 = 10;
 /// of those in one breath. Four keeps a short list instant and a long one to
 /// a few rounds of [`PRESENCE_ATTEMPT_TIMEOUT_SECS`].
 pub const PRESENCE_PROBES_AT_ONCE: usize = 4;
+/// How many network cards one machine may say it can be woken through
+/// (ADR 0193). A laptop on a dock has two or three.
+pub const MAX_WAKE_TARGETS: usize = 8;
+/// How many machines a node remembers the network cards of (ADR 0193).
+///
+/// Hosts it connected to and guests that connected to it share the list, so
+/// it is wider than the fifty rows of the saved-host list.
+pub const MAX_WAKE_MACHINES: usize = 100;
+/// The UDP port magic packets go to (ADR 0193): "discard", the one every
+/// network card and every other sender of them agrees on.
+pub const WAKE_UDP_PORT: u16 = 9;
+/// How many times one magic packet is sent, because nobody acknowledges a
+/// broadcast (ADR 0193).
+pub const WAKE_PACKET_REPEATS: u32 = 3;
+/// Pause between two of those (ADR 0193).
+pub const WAKE_PACKET_GAP_MS: u64 = 200;
+/// Longest message on `rd/wake/1` in either direction (ADR 0193):
+/// [`MAX_WAKE_TARGETS`] hardware addresses one way, a word the other.
+pub const WAKE_MESSAGE_MAX_BYTES: usize = 64;
+/// Bound on asking one other node to send the packet, from the dial to the
+/// answer (ADR 0193): two attempts of a presence check, which is the same dial.
+pub const WAKE_RELAY_TIMEOUT_SECS: u64 = PRESENCE_ATTEMPT_TIMEOUT_SECS * 2;
+/// How many trusted nodes are asked to wake one machine (ADR 0193). The first
+/// that is on its network is enough; the bound keeps a long list of hosts from
+/// becoming that many dials at once.
+pub const WAKE_RELAYS_AT_ONCE: usize = 4;
 /// How long a requested check of one saved host holds the handshake it got,
 /// waiting for iroh to move off a relay, before reading the path (ADR 0167).
 ///

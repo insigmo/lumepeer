@@ -230,6 +230,7 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         .ok()?;
     let audit = crate::bootstrap::open_audit_log(audit, keystore.as_ref()).await;
     let stores = ActorStores {
+        wake_path: lumepeer_runtime::wake_store::beside(history.as_deref()),
         history_path: history,
         address_book_path: address_book,
         invite_path: invite_dir.map(|dir| {

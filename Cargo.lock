@@ -3812,6 +3812,7 @@ dependencies = [
  "lumepeer-media",
  "n0-future",
  "n0-mainline",
+ "netdev 0.46.3",
  "noq",
  "noq-proto",
  "postcard",

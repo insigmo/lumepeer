@@ -1,6 +1,6 @@
 //! Wrapper over `iroh::Endpoint` (design doc §4, §4.1).
 //!
-//! One endpoint serves five ALPNs, each on its own QUIC connection, so that
+//! One endpoint serves six ALPNs, each on its own QUIC connection, so that
 //! media load, a file transfer, a tunnel or a shell's output can never delay a
 //! revoke on the control channel.
 
@@ -37,14 +37,21 @@ pub const ALPN_TUNNEL: &[u8] = b"rd/tunnel/1";
 /// terminal behind the tunnel grant, and a `cat` of a large file would then
 /// compete with a forwarded database session for the same stream.
 pub const ALPN_TERMINAL: &[u8] = b"rd/term/1";
+/// Wake channel ALPN: one question, one answer (ADR 0193). A node asks
+/// another to send a magic packet into its network.
+///
+/// The only ALPN that is not part of a session: nothing is shown, nobody is
+/// asked, and the two nodes need not be connected otherwise.
+pub const ALPN_WAKE: &[u8] = b"rd/wake/1";
 
 /// Every ALPN this build speaks, in the order they may be opened.
-pub const SUPPORTED_ALPNS: [&[u8]; 5] = [
+pub const SUPPORTED_ALPNS: [&[u8]; 6] = [
     ALPN_CONTROL,
     ALPN_MEDIA,
     ALPN_FILE,
     ALPN_TUNNEL,
     ALPN_TERMINAL,
+    ALPN_WAKE,
 ];
 
 fn alpn_list() -> Vec<Vec<u8>> {

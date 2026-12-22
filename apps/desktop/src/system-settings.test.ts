@@ -70,6 +70,39 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
 });
 
+describe('waking this computer over the network (ADR 0193)', () => {
+  const row = (): HTMLElement | null => container.querySelector<HTMLElement>('[data-testid="wake-readiness"]');
+
+  it('says what stands in the way on this system, and changes nothing', async () => {
+    const cases = [
+      ['ready', 'windows', t('en', 'system.wakeReady')],
+      ['off', 'windows', t('en', 'system.wakeOffWindows')],
+      ['off', 'macos', t('en', 'system.wakeOffMacos')],
+      ['off', 'linux', t('en', 'system.wakeOffLinux')],
+      ['unknown', 'linux', t('en', 'system.wakeUnknown')],
+      ['none', 'linux', t('en', 'system.wakeNone')],
+    ] as const;
+    for (const [card, os, words] of cases) {
+      resetSystemSettings();
+      commands.wakeReadiness = vi.fn().mockResolvedValue({ card, os, fast_startup: false });
+      mount();
+      await settle();
+      expect(row()?.textContent).toContain(words);
+      expect(row()?.querySelector('input, button')).toBeNull();
+      expect(container.querySelector('[data-testid="wake-fast-startup"]')).toBeNull();
+    }
+  });
+
+  it('warns about fast startup beside whatever the card says', async () => {
+    commands.wakeReadiness = vi.fn().mockResolvedValue({ card: 'ready', os: 'windows', fast_startup: true });
+    mount();
+    await settle();
+    expect(container.querySelector('[data-testid="wake-fast-startup"]')?.textContent).toBe(
+      t('en', 'system.wakeFastStartup'),
+    );
+  });
+});
+
 describe('the H.265 switch (ADR 0190)', () => {
   const status = { built: true, on: true, off_by_channel: false };
 

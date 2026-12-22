@@ -123,6 +123,7 @@ pub async fn spawn_actor(
     // `Box<dyn Keystore>` outright instead of sharing one behind an `Arc`
     // (docs/bugs/02-connect-form.md, task 6).
     let stores = ActorStores {
+        wake_path: lumepeer_runtime::wake_store::beside(history.as_deref()),
         history_path: history,
         address_book_path: address_book,
         invite_path: invite_dir.map(|dir| {

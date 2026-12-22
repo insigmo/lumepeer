@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-history-wake"
+description = "Enables the history_wake command without any pre-configured scope."
+commands.allow = ["history_wake"]
+
+[[permission]]
+identifier = "deny-history-wake"
+description = "Denies the history_wake command without any pre-configured scope."
+commands.deny = ["history_wake"]
