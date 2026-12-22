@@ -1059,6 +1059,8 @@ pub struct X11Injector {
     /// [`monitor_rects`] never yields a zero-sized rectangle, so a re-read
     /// cannot leave nothing to scale against.
     monitor: MonitorRect,
+    /// Wheel units short of a whole notch, across and up (ADR 0196).
+    wheel_owed: (i32, i32),
     /// The host's own keyboard layout, as `keysym -> (keycode, shift level)`.
     /// Read once at connect: this is what lets a guest's character be typed on
     /// whatever layout the host happens to have loaded.
@@ -1109,6 +1111,7 @@ impl X11Injector {
         Ok(Self {
             screen,
             monitor,
+            wheel_owed: (0, 0),
             connection,
             layout,
             scratch,
@@ -1405,12 +1408,14 @@ impl InputInjector for X11Injector {
             }
             InputDetail::Wheel { dx, dy } => {
                 // X11 has no wheel axis: a scroll is a button click per notch.
-                for (delta, negative, positive) in [
-                    (dy, BUTTON_WHEEL_DOWN, BUTTON_WHEEL_UP),
-                    (dx, BUTTON_WHEEL_LEFT, BUTTON_WHEEL_RIGHT),
+                let across = super::wheel_notches(&mut self.wheel_owed.0, dx);
+                let up = super::wheel_notches(&mut self.wheel_owed.1, dy);
+                for (notches, negative, positive) in [
+                    (up, BUTTON_WHEEL_DOWN, BUTTON_WHEEL_UP),
+                    (across, BUTTON_WHEEL_LEFT, BUTTON_WHEEL_RIGHT),
                 ] {
-                    let button = if delta < 0 { negative } else { positive };
-                    for _ in 0..delta.unsigned_abs() {
+                    let button = if notches < 0 { negative } else { positive };
+                    for _ in 0..notches.unsigned_abs() {
                         self.fake(BUTTON_PRESS, button, 0, 0)?;
                         self.fake(BUTTON_RELEASE, button, 0, 0)?;
                     }

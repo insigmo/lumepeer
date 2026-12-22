@@ -26,7 +26,12 @@ import { detectLocale, dirOf, t, type Locale } from './i18n';
 import { rememberThumbnail, thumbnailFrom } from './peer-thumbnails';
 import { mountTerminal, type TerminalControls } from './terminal';
 import { followTheme } from './theme';
-import { mountToolbar, tauriToolbarCommands, type ToolbarControls } from './toolbar';
+import {
+  ECONOMY_PICTURE_CEILING,
+  mountToolbar,
+  tauriToolbarCommands,
+  type ToolbarControls,
+} from './toolbar';
 import {
   decodeViewChunk,
   NativeDecoder,
@@ -37,7 +42,17 @@ import {
   WireCodec,
 } from './view-decoder';
 import { installHotkeys, loadBindings, localChords, onBindingsChange } from './view-hotkeys';
+import { KeyBar } from './view-keys';
 import { DecodeMeter, statsOverlay, statsRows, type MediaStats } from './view-stats';
+import {
+  loadTouchMode,
+  onMobileData,
+  pinchZoom,
+  saveTouchMode,
+  TouchInput,
+  type ConnectionInfo,
+  type TouchMode,
+} from './view-touch';
 import {
   clampPan,
   cursorCssFor,
@@ -51,6 +66,8 @@ import {
   imageRenderingFor,
   installPan,
   isLocalTextTarget,
+  isTouch,
+  keepPictureSize,
   NATIVE_PICTURE_CEILING,
   nextDisplayMode,
   paintCursor,
@@ -97,6 +114,17 @@ const THUMBNAIL_INTERVAL_MS = 15_000;
  */
 const STATS_POLL_INTERVAL_MS = 500;
 
+/**
+ * How often the window asks what system the host runs, until it is told: the
+ * host names it in a message of its own shortly after the session opens.
+ */
+const HOST_OS_POLL_MS = 1000;
+/** How many times it asks. A host too old to say never will. */
+const HOST_OS_TRIES = 10;
+
+/** Narrower than this, a window opens with its toolbar folded, in CSS pixels. */
+const NARROW_WINDOW_PX = 600;
+
 const params = new URLSearchParams(window.location.search);
 const peer = params.get('peer') ?? '';
 /**
@@ -126,6 +154,7 @@ const overlay = document.querySelector<HTMLElement>('#overlay');
 const recordingIndicator = document.querySelector<HTMLElement>('#recording-indicator');
 const statsElement = document.querySelector<HTMLElement>('#stats-overlay');
 const chatPanel = document.querySelector<HTMLElement>('#chat-panel');
+const keysPanel = document.querySelector<HTMLElement>('#keys-panel');
 const terminalPanel = document.querySelector<HTMLElement>('#terminal-panel');
 const terminalChrome = document.querySelector<HTMLElement>('#terminal-chrome');
 const terminalScreen = document.querySelector<HTMLElement>('#terminal-screen');
@@ -150,8 +179,8 @@ async function endSession(): Promise<void> {
 
 // Pointer motion is sent at most once per frame, newest position only. A
 // high-rate mouse otherwise floods the host's single input queue, and a click
-// waits behind every move sent before it. A press first sends the pending
-// move, so the click still lands where the pointer is.
+// waits behind every move sent before it. A press and a wheel first send the
+// pending move, so both still land where the pointer is.
 let pendingMove: { x: number; y: number; modifiers: number } | null = null;
 let moveFrame = 0;
 
@@ -182,6 +211,7 @@ const sink: InputSink = {
     );
   },
   wheel(dx, dy, modifiers) {
+    flushMove();
     void invoker().then((invoke) => invoke('input_wheel', { args: { peer, dx, dy, modifiers } }));
   },
 };
@@ -478,6 +508,11 @@ function applyLayout(): void {
   // scale it is being drawn at — the stylesheet's `pixelated` is right at 1:1
   // and above and wrong for every fitted window below it.
   canvas.style.imageRendering = imageRenderingFor(layout, frameSize, viewport, ratio);
+  if (touchCursor) {
+    // The picture moved under a cursor no finger is holding: it stays on the
+    // same pixel of the host's screen. After the move, which this measures.
+    pointerAt = touch?.cursorAt() ?? null;
+  }
   placeCursor();
   // Every reason this runs - a resize, a zoom, a display-mode change, a frame
   // that arrived at a new size - is a reason the host's idea of the picture
@@ -508,6 +543,15 @@ const STREAM_SIZE_SETTLE_MS = 250;
  * smaller ceiling measures (ADR 0018, ADR 0060).
  */
 let pictureCeiling: { width: number; height: number } = FALLBACK_PICTURE_CEILING;
+/** Whether the data saver is on, which has a smaller ceiling of its own (ADR 0196). */
+let economy = false;
+
+/** The picture size to ask for now, or `null` while there is none to measure. */
+function wantedStreamSize(): { width: number; height: number } | null {
+  const ceiling = economy ? ECONOMY_PICTURE_CEILING : pictureCeiling;
+  return streamSizeFor(layout, viewportBox(), window.devicePixelRatio || 1, ceiling);
+}
+
 /** The size the host was last told about, so a repeat costs nothing. */
 let sentStreamSize: { width: number; height: number } | null = null;
 let streamSizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -525,7 +569,7 @@ function syncStreamSize(): void {
   if (terminalOnly) {
     return;
   }
-  const wanted = streamSizeFor(layout, viewportBox(), window.devicePixelRatio || 1, pictureCeiling);
+  const wanted = wantedStreamSize();
   if (
     !wanted ||
     (sentStreamSize?.width === wanted.width && sentStreamSize.height === wanted.height)
@@ -539,7 +583,7 @@ function syncStreamSize(): void {
     }
     // Recomputed rather than captured: the window may have moved again while
     // this was waiting, and the point of waiting is to send where it landed.
-    const now = streamSizeFor(layout, viewportBox(), window.devicePixelRatio || 1, pictureCeiling);
+    const now = wantedStreamSize();
     if (!now || (sentStreamSize?.width === now.width && sentStreamSize.height === now.height)) {
       return;
     }
@@ -597,6 +641,87 @@ async function setFullscreen(on: boolean): Promise<void> {
 }
 
 const input = canvas ? new ViewInput(canvas, sink, document, pictureOnScreen) : undefined;
+
+/** Whether a finger is this device's main pointer: a phone or a tablet. */
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+let touchMode: TouchMode = loadTouchMode(localStorage, coarse);
+/**
+ * Whether there is a touch screen to offer the touch controls for. A WebView
+ * that does not say so has it proved by the first finger.
+ */
+let touchSeen = navigator.maxTouchPoints > 0;
+/** Whether the cursor on screen is the one fingers move, not a mouse's. */
+let touchCursor = false;
+const keys = keysPanel
+  ? new KeyBar(keysPanel, sink, locale, () => input?.enabled ?? false)
+  : undefined;
+
+const touch =
+  surface && !terminalOnly
+    ? new TouchInput(surface, sink, {
+        mode: () => touchMode,
+        owns: (target) => target === surface || target === canvas,
+        live: () => input?.enabled ?? false,
+        picture: pictureOnScreen,
+        viewport: viewportBox,
+        overflows: () =>
+          pictureOverflows(layout, frameSize, viewportBox(), window.devicePixelRatio || 1),
+        panBy: panView,
+        zoomAbout(factor, focus): void {
+          const mode = layout.mode;
+          layout = pinchZoom(
+            layout,
+            factor,
+            focus,
+            frameSize,
+            viewportBox(),
+            window.devicePixelRatio || 1,
+          );
+          applyLayout();
+          if (layout.mode !== mode) {
+            toolbar?.redraw();
+          }
+        },
+        modifiers: () => keys?.modifiers() ?? 0,
+        clicked: () => keys?.used(),
+        cursorMoved(at): void {
+          touchCursor = at !== null;
+          pointerAt = at;
+          placeCursor();
+        },
+      })
+    : undefined;
+
+/** Moves the picture by this many CSS pixels, as far as it goes. */
+function panView(dx: number, dy: number): void {
+  layout = { ...layout, offsetX: layout.offsetX + dx, offsetY: layout.offsetY + dy };
+  applyLayout();
+}
+
+/** Takes the size of the frame now being painted, and lays the picture out for it. */
+function frameArrived(width: number, height: number): void {
+  layout = keepPictureSize(layout, frameSize, { width, height });
+  frameSize = { width, height };
+  applyLayout();
+}
+
+/** Asks what system the host runs, for the names of its modifier keys. */
+async function learnHostOs(): Promise<void> {
+  for (let attempt = 0; attempt < HOST_OS_TRIES && !stopped; attempt += 1) {
+    try {
+      const invoke = await invoker();
+      const os = (await invoke('view_host_os', { args: { peer } })) as string | null;
+      if (os !== null) {
+        keys?.setHostOs(os);
+        return;
+      }
+    } catch {
+      // The session ended; the window is on its way out.
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, HOST_OS_POLL_MS));
+  }
+}
 let status: ViewStatus = 'waiting';
 // Whether the host says it is recording. Repainted only on a change, like the
 // overlay: the badge is on every frame, the DOM work is not.
@@ -767,8 +892,7 @@ async function tick(): Promise<void> {
       // frame, thirty times a second, for an answer that changed perhaps
       // twice a session.
       if (frameResized(frame, frameSize)) {
-        frameSize = { width: frame.width, height: frame.height };
-        applyLayout();
+        frameArrived(frame.width, frame.height);
       }
     }
   } catch {
@@ -805,6 +929,12 @@ function applySessionFlags(frame: {
   }
   // The grant is live: a host that lowered the role mid-session takes the
   // listeners away again on the very next answer (§8.1).
+  if (input?.enabled && !frame.input) {
+    // Before the grant is gone on this side too: these are the releases of
+    // what a finger and the extra keys are still holding down.
+    touch?.abandon();
+    keys?.releaseAll();
+  }
   input?.setEnabled(frame.input);
   // The host is the only one who knows, and it says so every time: a
   // recording that started a moment ago is on screen a moment later (§17).
@@ -971,6 +1101,11 @@ function terminalStatusLoop(): void {
   });
 }
 
+/** What the device says of its connection, where the WebView says it at all. */
+function connection(): ConnectionInfo | undefined {
+  return (navigator as Navigator & { connection?: ConnectionInfo }).connection;
+}
+
 async function main(): Promise<void> {
   if (terminalOnly) {
     // The picture's own elements go, rather than being left behind empty: a
@@ -1064,10 +1199,31 @@ async function main(): Promise<void> {
       toggleFullscreen(): void {
         void setFullscreen(!fullscreen);
       },
+      touchMode: () => (touchSeen ? touchMode : null),
+      toggleTouchMode(): void {
+        touchMode = touchMode === 'trackpad' ? 'direct' : 'trackpad';
+        saveTouchMode(localStorage, touchMode);
+        toolbar?.redraw();
+      },
+      keysVisible: () => keys?.visible ?? false,
+      toggleKeys(): void {
+        keys?.toggle();
+        toolbar?.redraw();
+      },
+      openingQuality: () => (coarse && onMobileData(connection()) ? 'economy' : 'quality'),
+      qualityChanged(preset): void {
+        economy = preset === 'economy';
+        syncStreamSize();
+      },
       bind(controls): void {
         toolbar = controls;
       },
     });
+    if (coarse && window.innerWidth < NARROW_WINDOW_PX) {
+      // On a phone the whole row would lie across the picture; the pill in
+      // its place opens it.
+      (toolbar as ToolbarControls | null)?.toggleCollapsed();
+    }
   }
   // Panning and zooming are local: neither reaches the host, and both are
   // arranged so the plain left button — which does — is never taken.
@@ -1076,10 +1232,7 @@ async function main(): Promise<void> {
       surface,
       {
         layout: () => layout,
-        panBy(dx, dy): void {
-          layout = { ...layout, offsetX: layout.offsetX + dx, offsetY: layout.offsetY + dy };
-          applyLayout();
-        },
+        panBy: panView,
         canPan: () =>
           pictureOverflows(layout, frameSize, viewportBox(), window.devicePixelRatio || 1),
       },
@@ -1099,16 +1252,37 @@ async function main(): Promise<void> {
   }
   if (!terminalOnly) {
     window.addEventListener('resize', applyLayout);
+    window.addEventListener('blur', () => {
+      // The releases of what is held would go to a window no longer in front.
+      touch?.abandon();
+      keys?.releaseAll();
+    });
+    void learnHostOs();
   }
   // Where the local cursor is drawn. Tracked on the surface rather than on the
   // canvas so the pointer leaving the picture hides it instead of freezing it
   // at the edge.
   if (surface && !terminalOnly) {
+    touch?.attach();
+    surface.addEventListener('pointerdown', (event) => {
+      if (isTouch(event) && !touchSeen) {
+        touchSeen = true;
+        toolbar?.redraw();
+      }
+    });
     surface.addEventListener('pointermove', (event) => {
+      if (isTouch(event)) {
+        return;
+      }
+      touchCursor = false;
       pointerAt = { x: event.clientX, y: event.clientY };
       placeCursor();
     });
-    surface.addEventListener('pointerleave', () => {
+    surface.addEventListener('pointerleave', (event) => {
+      // A finger leaves whenever it lifts, and the cursor it moved stays.
+      if (isTouch(event)) {
+        return;
+      }
       pointerAt = null;
       placeCursor();
     });
@@ -1254,10 +1428,7 @@ async function main(): Promise<void> {
     nativeCodecs = supportedOptionalCodecs({ h265: false });
     nativeDecoder = new NativeDecoder(
       canvas,
-      (width, height) => {
-        frameSize = { width, height };
-        applyLayout();
-      },
+      frameArrived,
       decodeMeter,
     );
     nativeLoop();

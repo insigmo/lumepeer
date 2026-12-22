@@ -63,6 +63,9 @@ export const P = {
   // wears.
   record: svg`<circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />`,
   keyboard: svg`<path d="M10 8h.01" /><path d="M12 12h.01" /><path d="M14 8h.01" /><path d="M16 12h.01" /><path d="M18 8h.01" /><path d="M6 8h.01" /><path d="M7 16h10" /><path d="M8 12h.01" /><rect width="20" height="16" x="2" y="4" rx="2" />`,
+  touchpad: svg`<path d="M2 14h20" /><path d="M12 20v-6" /><rect width="20" height="16" x="2" y="4" rx="2" />`,
+  pointer: svg`<path d="M22 14a8 8 0 0 1-8 8" /><path d="M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2" /><path d="M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1" /><path d="M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10" /><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />`,
+  command: svg`<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />`,
   maximize: svg`<path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" />`,
   minimize: svg`<path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" />`,
   chevronUp: svg`<path d="m18 15-6-6-6 6" />`,
@@ -111,6 +114,9 @@ export const SOUND_ICON = lucide(P.volume2);
 export const SOUND_OFF_ICON = lucide(P.volumeX);
 export const RECORD_ICON = lucide(P.record);
 export const KEYBOARD_ICON = lucide(P.keyboard);
+export const TOUCHPAD_ICON = lucide(P.touchpad);
+export const POINTER_ICON = lucide(P.pointer);
+export const KEYS_ICON = lucide(P.command);
 export const MAXIMIZE_ICON = lucide(P.maximize);
 export const MINIMIZE_ICON = lucide(P.minimize);
 export const CHEVRON_UP_ICON = lucide(P.chevronUp);

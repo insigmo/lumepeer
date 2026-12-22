@@ -42,6 +42,12 @@ function toolbarHooks(): ToolbarHooks {
     cursorChannel: () => false,
     localCursor: () => true,
     toggleLocalCursor: () => {},
+    touchMode: () => null,
+    toggleTouchMode: () => {},
+    keysVisible: () => false,
+    toggleKeys: () => {},
+    openingQuality: () => 'quality',
+    qualityChanged: () => {},
     bind: () => {},
   };
 }

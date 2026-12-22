@@ -1,0 +1,34 @@
+[package]
+name = "browser-spike-guest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Batch 10 spike (ADR 0200): a Lumepeer guest compiled to wasm32, over iroh's relay path. Not part of the product, the workspace or any release build."
+
+# Standalone on purpose, like tools/codec-bench and tools/session-probe.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lumepeer-core = { path = "../../../crates/core" }
+iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring"] }
+n0-future = "=0.3.2"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+data-encoding = "2"
+tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+web-time = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+# `rand` 0.10 in lumepeer-core has no source of randomness in a browser until
+# this feature is on.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"

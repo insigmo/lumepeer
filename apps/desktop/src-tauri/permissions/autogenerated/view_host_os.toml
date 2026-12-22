@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-host-os"
+description = "Enables the view_host_os command without any pre-configured scope."
+commands.allow = ["view_host_os"]
+
+[[permission]]
+identifier = "deny-view-host-os"
+description = "Denies the view_host_os command without any pre-configured scope."
+commands.deny = ["view_host_os"]

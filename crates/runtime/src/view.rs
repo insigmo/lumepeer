@@ -123,6 +123,9 @@ pub struct EncodeControl {
     /// guest's preset is `quality` (ADR 0187). Its picture is then never
     /// reduced, and its bitrate grows with the pixels and the frames.
     sharp_kbps: Arc<Mutex<Option<u32>>>,
+    /// The most the guest's preset lets this picture cost, in kilobits a
+    /// second, if it named a ceiling (ADR 0196).
+    max_kbps: Arc<Mutex<Option<u32>>>,
     /// The picture size the guest said it will draw, in its own device
     /// pixels, if it asked for one (§11; ADR 0060). `None` is a guest that
     /// never asked, which is the only case that still gets the
@@ -188,6 +191,7 @@ impl EncodeControl {
             manual_cap: Arc::new(Mutex::new(None)),
             fps_cap: Arc::new(Mutex::new(None)),
             sharp_kbps: Arc::new(Mutex::new(None)),
+            max_kbps: Arc::new(Mutex::new(None)),
             size_cap: Arc::new(Mutex::new(None)),
             // Deny until told otherwise: the actor seeds this from the
             // session's live `secure_desktop` grant the moment it accepts the
@@ -349,6 +353,24 @@ impl EncodeControl {
             .sharp_kbps
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = kbps;
+    }
+
+    /// `kbps`, or the ceiling the guest's preset names where that is lower
+    /// (ADR 0196).
+    #[must_use]
+    pub fn under_ceiling(&self, kbps: u32) -> u32 {
+        self.max_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .map_or(kbps, |max| max.min(kbps))
+    }
+
+    /// Sets the most the guest's preset lets this picture cost, or lifts it.
+    pub fn set_max_kbps(&self, max: Option<u32>) {
+        *self
+            .max_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = max;
     }
 
     /// The picture size the guest asked for right now, if any (§11; ADR 0060).
@@ -1506,7 +1528,9 @@ pub(crate) fn spawn_encode_loop_with(
             EncoderConfig {
                 codec,
                 fps: built_fps,
-                ..EncoderConfig::default()
+                // The first keyframe is the largest frame of all, so it too
+                // is held under a data saver's ceiling (ADR 0196).
+                bitrate_kbps: control.under_ceiling(ENCODE_DEFAULT_BITRATE_KBPS),
             },
         ) {
             Ok(built) => built,
@@ -2230,6 +2254,7 @@ pub(crate) fn spawn_encode_loop_with(
                 .map_or(ENCODE_DEFAULT_BITRATE_KBPS, |reference| {
                     sharp_bitrate_kbps(reference, timing.size.0, timing.size.1, preset_fps)
                 });
+            let preset_kbps = control.under_ceiling(preset_kbps);
             let preset = pinned_target(control.manual_cap(), preset_fps, preset_kbps);
             let moved = ceiling_moved.take();
             let settled = match preset {
@@ -3772,6 +3797,24 @@ pub fn spawn_audio_loop(
     })
 }
 
+/// Runs an audio device's `start` where it may block, and hands the device
+/// back.
+///
+/// Opening a device asks the operating system's audio service, and a service
+/// that is not running answers only after seconds: with Windows Audio stopped
+/// it took five. On a tokio worker that wait held up whatever the worker had
+/// just been told to run next, which was the connection the picture travels
+/// on, so a host without working sound showed its guest nothing for as long.
+async fn start_device<D: Send + 'static>(
+    mut device: D,
+    start: impl FnOnce(&mut D) -> lumepeer_media::error::Result<()> + Send + 'static,
+) -> Result<D, String> {
+    tokio::task::spawn_blocking(move || start(&mut device).map(|()| device))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
 /// The body of [`spawn_audio_loop`], over whichever capturer it was handed.
 #[allow(
     clippy::too_many_lines,
@@ -3786,7 +3829,6 @@ async fn run_audio_loop(
     video_stream: impl Future<Output = bool>,
     meter: Arc<AudioMeter>,
 ) {
-    let mut capturer = Some(capturer);
     let mut encoder = match lumepeer_media::audio::OpusEncoder::new() {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -3810,14 +3852,14 @@ async fn run_audio_loop(
     meter.stream_opened();
     // `start` is fallible on the platform side; a refusal ends this loop
     // before any packet flows, leaving the session video-only (§18).
-    let Some(started) = capturer.as_mut() else {
-        return;
+    let mut capturer = match start_device(capturer, |device| device.start()).await {
+        Ok(started) => Some(started),
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "audio capture refused to start");
+            meter.device_failed(&error);
+            return;
+        }
     };
-    if let Err(error) = started.start() {
-        tracing::warn!(peer = %tag, %error, "audio capture refused to start");
-        meter.device_failed(&error.to_string());
-        return;
-    }
     meter.device_open();
     tracing::info!(peer = %tag, "audio loop started");
 
@@ -4174,15 +4216,14 @@ async fn run_mic_loop(
     tag: String,
     meter: Arc<AudioMeter>,
 ) {
-    let mut capturer = Some(capturer);
-    let Some(started) = capturer.as_mut() else {
-        return;
+    let mut capturer = match start_device(capturer, |device| device.start()).await {
+        Ok(started) => Some(started),
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "microphone capture refused to start");
+            meter.device_failed(&error);
+            return;
+        }
     };
-    if let Err(error) = started.start() {
-        tracing::warn!(peer = %tag, %error, "microphone capture refused to start");
-        meter.device_failed(&error.to_string());
-        return;
-    }
     meter.device_open();
     tracing::info!(peer = %tag, "mic loop started");
 
@@ -4396,7 +4437,7 @@ async fn play_guest_mic(
     };
     // Playback is a platform backend like capture is: a target without
     // one refuses here and the mic simply stays off (§18).
-    let mut player = match lumepeer_media::playout::platform_player() {
+    let player = match lumepeer_media::playout::platform_player() {
         Ok(player) => player,
         Err(error) => {
             tracing::warn!(peer = %tag, %error, "no playback backend: guest mic stays off");
@@ -4404,11 +4445,14 @@ async fn play_guest_mic(
             return;
         }
     };
-    if let Err(error) = player.start() {
-        tracing::warn!(peer = %tag, %error, "no playback device: guest mic stays off");
-        meter.device_failed(&error.to_string());
-        return;
-    }
+    let mut player = match start_device(player, |device| device.start()).await {
+        Ok(started) => started,
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "no playback device: guest mic stays off");
+            meter.device_failed(&error);
+            return;
+        }
+    };
     meter.device_open();
     loop {
         let payload = match reader.read_frame().await {
@@ -4533,6 +4577,19 @@ mod tests {
         control.set_sharp_kbps(None);
         control.set_fps_cap(Some(30));
         assert_eq!(named_fps(&control, 240), 30);
+    }
+
+    /// ADR 0196: a ceiling only ever lowers a bitrate, and lifting it gives
+    /// the preset's own back.
+    #[test]
+    fn a_bitrate_ceiling_only_lowers() {
+        let control = EncodeControl::new(iroh::SecretKey::generate().public(), None);
+        assert_eq!(control.under_ceiling(8_000), 8_000);
+        control.set_max_kbps(Some(1_500));
+        assert_eq!(control.under_ceiling(8_000), 1_500);
+        assert_eq!(control.under_ceiling(900), 900);
+        control.set_max_kbps(None);
+        assert_eq!(control.under_ceiling(8_000), 8_000);
     }
 
     #[test]
@@ -4671,6 +4728,99 @@ mod tests {
         }
 
         fn stop(&mut self) {}
+    }
+
+    /// A device whose service does not answer: `start` blocks, then refuses.
+    #[derive(Debug)]
+    struct DeadService;
+
+    impl DeadService {
+        const SILENCE: Duration = Duration::from_millis(600);
+
+        fn ask() -> lumepeer_media::error::Result<()> {
+            std::thread::sleep(Self::SILENCE);
+            Err(lumepeer_media::MediaError::Audio(
+                "the audio service did not answer".to_owned(),
+            ))
+        }
+    }
+
+    impl lumepeer_media::capture_audio::AudioCapturer for DeadService {
+        fn start(&mut self) -> lumepeer_media::error::Result<()> {
+            Self::ask()
+        }
+        fn next_chunk(
+            &mut self,
+        ) -> lumepeer_media::error::Result<lumepeer_media::capture_audio::PcmChunk> {
+            unreachable!("it never started")
+        }
+        fn stop(&mut self) {}
+    }
+
+    impl lumepeer_media::capture_audio::MicCapturer for DeadService {
+        fn start(&mut self) -> lumepeer_media::error::Result<()> {
+            Self::ask()
+        }
+        fn next_chunk(
+            &mut self,
+        ) -> lumepeer_media::error::Result<lumepeer_media::capture_audio::PcmChunk> {
+            unreachable!("it never started")
+        }
+        fn stop(&mut self) {}
+    }
+
+    /// The longest the runtime went without running anything else while
+    /// `work` ran. One thread, so a blocked worker shows every time.
+    async fn longest_stall(work: impl Future<Output = ()> + Send + 'static) -> Duration {
+        let work = tokio::spawn(work);
+        let mut longest = Duration::ZERO;
+        while !work.is_finished() {
+            let asked = Instant::now();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            longest = longest.max(asked.elapsed());
+        }
+        work.await.unwrap();
+        longest
+    }
+
+    /// A host whose audio service is stopped still sends its picture: opening
+    /// the sound must not hold up the thread the connection is driven on.
+    #[tokio::test]
+    async fn a_dead_audio_service_does_not_hold_the_connection_up() {
+        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let addr = host.addr();
+        let accepting = tokio::spawn(async move {
+            let connection = host.accept().await.unwrap().unwrap();
+            (host, connection)
+        });
+        let _guest_side = guest.connect(addr, lumepeer_net::ALPN_MEDIA).await.unwrap();
+        let (_host, host_side) = accepting.await.unwrap();
+
+        let sound = longest_stall(run_audio_loop(
+            Box::new(DeadService),
+            host_side,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            async { true },
+            Arc::default(),
+        ))
+        .await;
+        assert!(sound < DeadService::SILENCE / 2, "stalled for {sound:?}");
+
+        let mic = longest_stall(run_mic_loop(
+            Box::new(DeadService),
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            Arc::default(),
+        ))
+        .await;
+        assert!(mic < DeadService::SILENCE / 2, "stalled for {mic:?}");
     }
 
     /// Speakers that hand every chunk they are given to the test.
@@ -7005,6 +7155,56 @@ mod tests {
         }
         task.abort();
         assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+
+    /// ADR 0196: a ceiling named before the stream opens holds the encoder
+    /// from its first frame, and the preset's pinned bitrate never lifts it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bitrate_ceiling_holds_the_encoder_from_its_first_frame() {
+        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let (dialed, accepted) = tokio::join!(
+            guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
+            host.accept()
+        );
+        let guest_side = dialed.unwrap();
+        let host_side = accepted.unwrap().unwrap();
+        let peer = guest.node_id();
+        let capture: SharedCapture = Arc::new(Mutex::new(CaptureController::new(
+            Box::new(ChangingCapturer),
+            lumepeer_media::capture::CaptureTarget::PrimaryDisplay,
+        )));
+        lock_capture(&capture).add_viewer(peer).unwrap();
+        let control = EncodeControl::new(peer, None);
+        control.set_manual_cap(Some(100));
+        control.set_fps_cap(Some(30));
+        control.set_max_kbps(Some(1_500));
+        let watched = control.clone();
+        let (faults, _faults_rx) = mpsc::channel(4);
+        let task = spawn_encode_loop_with(
+            host_side,
+            capture,
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            VideoCodec::H264,
+            peer,
+            faults,
+            control,
+            |config| {
+                assert_eq!(config.bitrate_kbps, 1_500);
+                Ok(Box::new(StampEncoder { bytes: 500 }) as Box<dyn VideoEncoder>)
+            },
+        );
+        let mut reader = accept_media_stream(&guest_side).await.unwrap();
+        for _ in 0..10 {
+            reader.read_frame().await.unwrap();
+        }
+        task.abort();
+        assert_eq!(watched.target().bitrate_kbps, 1_500);
     }
 
     /// ADR 0144: a frame the encoder skipped is not sent at all.

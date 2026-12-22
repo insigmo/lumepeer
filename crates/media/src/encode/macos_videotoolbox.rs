@@ -1,5 +1,6 @@
-//! macOS `VideoToolbox` hardware H.264 encoder (design doc §5.1, §11,
-//! §18/§19 phase 4; ADR 0066).
+//! macOS `VideoToolbox` hardware encoder, H.264 and, in a build with the
+//! `h265` feature, H.265 (design doc §5.1, §11, §18/§19 phase 4; ADR 0066,
+//! ADR 0199).
 //!
 //! The third sibling of [`super::windows`] (Media Foundation, ADR 0011) and
 //! [`super::linux_vaapi`] (VA-API, ADR 0040), built to the same rule the other
@@ -26,6 +27,7 @@
 //! latency, and a picture that depends on one that has not been sent yet is
 //! exactly the delay that decision exists to refuse.
 
+use super::VideoCodec;
 use crate::error::{MediaError, Result};
 
 /// Annex-B four-byte start code. Three-byte start codes are legal too, but a
@@ -40,12 +42,29 @@ const H264_NAL_TYPE_MASK: u8 = 0x1F;
 /// decodable on its own.
 const H264_NAL_TYPE_IDR: u8 = 5;
 
+/// `nal_unit_type` of the H.265 pictures a decoder can start at: BLA, IDR and
+/// CRA, with the two values the specification reserves for more of them.
+const H265_NAL_TYPES_IRAP: std::ops::RangeInclusive<u8> = 16..=23;
+
+/// Whether the NAL unit `header` begins belongs to a picture that decodes on
+/// its own.
+fn starts_a_random_access_picture(codec: VideoCodec, header: u8) -> bool {
+    match codec {
+        VideoCodec::H264 => header & H264_NAL_TYPE_MASK == H264_NAL_TYPE_IDR,
+        // The type is the six bits after the first one, which is always zero.
+        VideoCodec::H265 => H265_NAL_TYPES_IRAP.contains(&((header >> 1) & 0x3F)),
+        // Has no NAL units, and this backend does not encode it.
+        VideoCodec::Av1 => false,
+    }
+}
+
 /// Widest NAL length prefix AVCC defines (ISO/IEC 14496-15: 1, 2 or 4 bytes,
 /// with 3 legal but unused in practice).
 const MAX_NAL_LENGTH_SIZE: usize = 4;
 
-/// Rewrites one AVCC access unit as Annex-B and reports whether it carries an
-/// IDR slice.
+/// Rewrites one AVCC access unit as Annex-B and reports whether it carries a
+/// picture a decoder can start at. H.265 is packed the same way (`hvcC`), and
+/// only that question is answered differently.
 ///
 /// `avcc` is a run of NAL units, each preceded by its length in
 /// `length_size` big-endian bytes — the layout `VideoToolbox` hands back and
@@ -63,7 +82,7 @@ const MAX_NAL_LENGTH_SIZE: usize = 4;
 /// [`MediaError::Encode`] if `length_size` is not a legal AVCC prefix width,
 /// or if a length field runs off the end of the sample. Neither is something
 /// a healthy encoder produces, so both are reported rather than papered over.
-fn avcc_to_annex_b(avcc: &[u8], length_size: usize) -> Result<(Vec<u8>, bool)> {
+fn avcc_to_annex_b(avcc: &[u8], length_size: usize, codec: VideoCodec) -> Result<(Vec<u8>, bool)> {
     if length_size == 0 || length_size > MAX_NAL_LENGTH_SIZE {
         return Err(MediaError::Encode(format!(
             "VideoToolbox reported a {length_size}-byte NAL length prefix, which AVCC does not define"
@@ -104,7 +123,7 @@ fn avcc_to_annex_b(avcc: &[u8], length_size: usize) -> Result<(Vec<u8>, bool)> {
 
         if nal
             .first()
-            .is_some_and(|header| header & H264_NAL_TYPE_MASK == H264_NAL_TYPE_IDR)
+            .is_some_and(|header| starts_a_random_access_picture(codec, *header))
         {
             keyframe = true;
         }
@@ -142,7 +161,9 @@ mod video_toolbox {
     };
     use objc2_core_media::{
         CMFormatDescription, CMSampleBuffer, CMTime,
-        CMVideoFormatDescriptionGetH264ParameterSetAtIndex, kCMVideoCodecType_H264,
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
+        CMVideoFormatDescriptionGetHEVCParameterSetAtIndex, kCMVideoCodecType_H264,
+        kCMVideoCodecType_HEVC,
     };
     use objc2_core_video::{
         CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane,
@@ -156,7 +177,8 @@ mod video_toolbox {
         kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
         kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_RealTime,
         kVTEncodeFrameOptionKey_ForceKeyFrame, kVTProfileLevel_H264_Baseline_AutoLevel,
-        kVTProfileLevel_H264_Main_AutoLevel,
+        kVTProfileLevel_H264_Main_AutoLevel, kVTProfileLevel_HEVC_Main_AutoLevel,
+        kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
     };
 
     use super::avcc_to_annex_b;
@@ -173,6 +195,27 @@ mod video_toolbox {
     const PROBE_WIDTH: u32 = 64;
     /// See [`PROBE_WIDTH`].
     const PROBE_HEIGHT: u32 = 64;
+    /// Probe geometry for H.265: a real screen's. An encoder that refuses a
+    /// 64x64 picture would be reported missing on a machine that has it, which
+    /// is what happened with AMD's under Media Foundation (ADR 0144).
+    const PROBE_DIMS_H265: (u32, u32) = (1920, 1080);
+
+    /// The size a session of `codec` is first opened at.
+    const fn probe_dims(codec: VideoCodec) -> (u32, u32) {
+        match codec {
+            VideoCodec::H265 => PROBE_DIMS_H265,
+            VideoCodec::H264 | VideoCodec::Av1 => (PROBE_WIDTH, PROBE_HEIGHT),
+        }
+    }
+
+    /// Whether this backend, in this build, encodes `codec` at all.
+    const fn drives(codec: VideoCodec) -> bool {
+        match codec {
+            VideoCodec::H264 => true,
+            VideoCodec::H265 => cfg!(feature = "h265"),
+            VideoCodec::Av1 => false,
+        }
+    }
 
     /// Bits per kilobit, for the kbps of §14 against the bps of
     /// `AverageBitRate`.
@@ -212,8 +255,8 @@ mod video_toolbox {
     /// microseconds, so a [`Frame`]'s `timestamp_us` passes through unscaled.
     const PTS_TIMESCALE: i32 = 1_000_000;
 
-    /// Whether a genuinely usable `VideoToolbox` H.264 encoder exists right
-    /// now (§18, ADR 0066).
+    /// Whether a genuinely usable `VideoToolbox` encoder for `config.codec`
+    /// exists right now (§18, ADR 0066).
     ///
     /// Opens a real `VTCompressionSession` *and encodes a frame through it*,
     /// which is one step further than the Windows and VA-API probes go, and
@@ -224,33 +267,34 @@ mod video_toolbox {
     /// a blank screen in v0.0.14 (see the comment above the release matrix in
     /// `.github/workflows/release.yml`).
     ///
-    /// H.264 only. `VideoToolbox` encodes AV1 on hardware that has it, but
-    /// through a different codec type with its own parameter sets and its own
-    /// `kVTProfileLevel`; answering an AV1 question with an H.264 rehearsal is
-    /// exactly the mismatch §11's mutual-hardware-support rule exists to
-    /// prevent, so the codec is checked here — in the backend that would
-    /// otherwise answer for a codec it never opened a session for (ADR 0069).
+    /// H.264, and H.265 in a build with the feature (ADR 0199). `VideoToolbox`
+    /// encodes AV1 on hardware that has it, but through a different codec type
+    /// with its own parameter sets and its own `kVTProfileLevel`; answering an
+    /// AV1 question with an H.264 rehearsal is exactly the mismatch §11's
+    /// mutual-hardware-support rule exists to prevent, so the codec is checked
+    /// here — in the backend that would otherwise answer for a codec it never
+    /// opened a session for (ADR 0069).
     pub(in crate::encode) fn hardware_available(config: EncoderConfig) -> bool {
-        if config.codec != VideoCodec::H264 {
+        if !drives(config.codec) {
             return false;
         }
         let Ok(mut encoder) = VideoToolboxEncoder::new(config) else {
             return false;
         };
         encoder
-            .encode(&probe_frame())
+            .encode(&probe_frame(probe_dims(config.codec)))
             .is_ok_and(|frame| !frame.data.is_empty())
     }
 
-    /// A flat grey [`PROBE_WIDTH`]x[`PROBE_HEIGHT`] picture for the probe to
-    /// push through a session it just opened.
-    fn probe_frame() -> Frame {
+    /// A flat grey picture for the probe to push through a session it just
+    /// opened.
+    fn probe_frame((width, height): (u32, u32)) -> Frame {
         Frame {
-            width: PROBE_WIDTH,
-            height: PROBE_HEIGHT,
+            width,
+            height,
             format: PixelFormat::Bgra8,
             timestamp_us: 0,
-            data: vec![0x80; (PROBE_WIDTH as usize) * (PROBE_HEIGHT as usize) * 4],
+            data: vec![0x80; (width as usize) * (height as usize) * 4],
         }
     }
 
@@ -258,7 +302,7 @@ mod video_toolbox {
     struct Compressed {
         /// Bitstream bytes, with the parameter sets prepended on a keyframe.
         data: Vec<u8>,
-        /// Whether it carries an IDR slice.
+        /// Whether a decoder can start at it.
         keyframe: bool,
     }
 
@@ -268,8 +312,10 @@ mod video_toolbox {
     /// takes a plain C function pointer and a client reference value, which
     /// needs no `block2` closure to keep alive and no lifetime that outlives
     /// this module's own reasoning about the session.
-    #[derive(Default)]
     struct Output {
+        /// What the session encodes, which is what the callback has to read
+        /// its samples as.
+        codec: VideoCodec,
         /// The frame the callback produced, if it produced one.
         frame: Option<Compressed>,
         /// Why it did not, if it did not.
@@ -307,7 +353,7 @@ mod video_toolbox {
         }
     }
 
-    /// Hardware H.264 encoder backed by a `VTCompressionSession`.
+    /// Hardware encoder backed by a `VTCompressionSession`.
     pub struct VideoToolboxEncoder {
         session: Session,
         config: EncoderConfig,
@@ -353,11 +399,12 @@ mod video_toolbox {
         ///
         /// # Errors
         /// [`MediaError::EncoderUnavailable`] if `VideoToolbox` will not open
-        /// a session with these settings, or if `config.codec` is not H.264 —
-        /// this backend implements no other.
+        /// a session with these settings, or if this build does not encode
+        /// `config.codec` through it.
         pub fn new(config: EncoderConfig) -> Result<Self> {
+            let (width, height) = probe_dims(config.codec);
             Ok(Self {
-                session: Session::open(PROBE_WIDTH, PROBE_HEIGHT, config)?,
+                session: Session::open(width, height, config)?,
                 config,
                 force_keyframe: false,
                 last_pts: -1,
@@ -450,11 +497,23 @@ mod video_toolbox {
     impl Session {
         /// Opens and configures one compression session at `width`x`height`.
         fn open(width: u32, height: u32, config: EncoderConfig) -> Result<Self> {
-            if config.codec != VideoCodec::H264 {
-                return Err(MediaError::EncoderUnavailable(
-                    "the VideoToolbox backend only implements H.264".to_owned(),
-                ));
+            if !drives(config.codec) {
+                return Err(MediaError::EncoderUnavailable(format!(
+                    "the VideoToolbox backend does not encode {:?} in this build",
+                    config.codec
+                )));
             }
+            let (codec_type, specification) = if config.codec == VideoCodec::H265 {
+                // macOS has a software H.265 encoder to fall back on, too slow
+                // for a live screen, and would take it without a word. H.264
+                // is left as it always was.
+                // SAFETY: reading a framework's `CFString` constant.
+                let hardware_only =
+                    unsafe { kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder };
+                (kCMVideoCodecType_HEVC, Some(switch_on(hardware_only)?))
+            } else {
+                (kCMVideoCodecType_H264, None)
+            };
             let coded_width = i32::try_from(width).map_err(|_| {
                 MediaError::EncoderUnavailable("frame width out of range".to_owned())
             })?;
@@ -462,7 +521,11 @@ mod video_toolbox {
                 MediaError::EncoderUnavailable("frame height out of range".to_owned())
             })?;
 
-            let output = Arc::new(Mutex::new(Output::default()));
+            let output = Arc::new(Mutex::new(Output {
+                codec: config.codec,
+                frame: None,
+                error: None,
+            }));
             // The callback is handed the address of the `Mutex` inside this
             // `Arc`, which is stable for as long as the `Arc` lives; the
             // `Session` holds one and `Drop` invalidates the session before
@@ -472,15 +535,17 @@ mod video_toolbox {
             let mut raw: *mut VTCompressionSession = std::ptr::null_mut();
             // SAFETY: `on_compressed` matches `VTCompressionOutputCallback`'s
             // signature and reads `ref_con` only as the `Mutex<Output>` it
-            // actually is; `raw` is a live local for the duration of the call
-            // and receives an owned (+1) session on success.
+            // actually is; `specification`, when present, maps a framework
+            // key to the boolean it is documented to take; `raw` is a live
+            // local for the duration of the call and receives an owned (+1)
+            // session on success.
             let status = unsafe {
                 VTCompressionSession::create(
                     None,
                     coded_width,
                     coded_height,
-                    kCMVideoCodecType_H264,
-                    None,
+                    codec_type,
+                    specification.as_deref(),
                     None,
                     None,
                     Some(on_compressed),
@@ -543,9 +608,16 @@ mod video_toolbox {
             // what a desktop is made of — text edges and flat fills. Neither
             // needs frame reordering, which stays off above. An encoder that
             // refuses Main falls back to Baseline rather than failing.
+            // H.265 has one profile that takes 8-bit 4:2:0, also called Main.
             let profile_level = unsafe { kVTCompressionPropertyKey_ProfileLevel };
-            let main = unsafe { kVTProfileLevel_H264_Main_AutoLevel };
-            if set_property(&self.handle, profile_level, main).is_err() {
+            if config.codec == VideoCodec::H265 {
+                let main = unsafe { kVTProfileLevel_HEVC_Main_AutoLevel };
+                let _ = set_property(&self.handle, profile_level, main);
+            } else if set_property(&self.handle, profile_level, unsafe {
+                kVTProfileLevel_H264_Main_AutoLevel
+            })
+            .is_err()
+            {
                 let baseline = unsafe { kVTProfileLevel_H264_Baseline_AutoLevel };
                 let _ = set_property(&self.handle, profile_level, baseline);
             }
@@ -662,7 +734,8 @@ mod video_toolbox {
             };
 
             let properties = if force_keyframe {
-                Some(force_keyframe_properties()?)
+                // SAFETY: reading a framework's `CFString` constant.
+                Some(switch_on(unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame })?)
             } else {
                 None
             };
@@ -736,10 +809,10 @@ mod video_toolbox {
         }
     }
 
-    /// Builds the one-entry frame-properties dictionary that asks for an IDR.
-    fn force_keyframe_properties() -> Result<CFRetained<CFDictionary>> {
-        // SAFETY: reading a framework's `CFString` constant.
-        let key: &CFType = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
+    /// Builds the one-entry dictionary `{ key: true }`, the form both an
+    /// encoder's specification and one frame's options take.
+    fn switch_on(key: &CFString) -> Result<CFRetained<CFDictionary>> {
+        let key: &CFType = key;
         let value: &CFType = CFBoolean::new(true);
         let mut keys: [*const c_void; 1] = [std::ptr::from_ref(key).cast()];
         let mut values: [*const c_void; 1] = [std::ptr::from_ref(value).cast()];
@@ -758,7 +831,7 @@ mod video_toolbox {
                 &raw const kCFTypeDictionaryValueCallBacks,
             )
         }
-        .ok_or_else(|| MediaError::Encode("could not build the force-keyframe options".to_owned()))
+        .ok_or_else(|| MediaError::Encode("could not build the encoder's options".to_owned()))
     }
 
     /// Allocates the NV12 pixel buffer one session uploads every frame into.
@@ -831,7 +904,7 @@ mod video_toolbox {
             return;
         };
 
-        match collect(sample) {
+        match collect(sample, output.codec) {
             Ok(frame) => output.frame = Some(frame),
             Err(error) => output.error = Some(error.to_string()),
         }
@@ -839,7 +912,7 @@ mod video_toolbox {
 
     /// Turns one compressed `CMSampleBuffer` into the Annex-B access unit the
     /// guest expects.
-    fn collect(sample: &CMSampleBuffer) -> Result<Compressed> {
+    fn collect(sample: &CMSampleBuffer, codec: VideoCodec) -> Result<Compressed> {
         // SAFETY: reading the sample's own data buffer, which it owns.
         let block = unsafe { sample.data_buffer() }.ok_or_else(|| {
             MediaError::Encode("the compressed sample carries no data".to_owned())
@@ -869,11 +942,11 @@ mod video_toolbox {
         let format = unsafe { sample.format_description() }.ok_or_else(|| {
             MediaError::Encode("the compressed sample carries no format description".to_owned())
         })?;
-        let (parameter_sets, length_size) = parameter_sets_annex_b(&format)?;
+        let (parameter_sets, length_size) = parameter_sets_annex_b(&format, codec)?;
 
-        let (payload, keyframe) = avcc_to_annex_b(&avcc, length_size)?;
+        let (payload, keyframe) = avcc_to_annex_b(&avcc, length_size, codec)?;
         let data = if keyframe {
-            // The SPS and PPS live in the format description, not in the
+            // The parameter sets live in the format description, not in the
             // bitstream, so without this a guest that joined mid-stream has
             // nothing describing what follows and never draws a frame.
             let mut with_headers = Vec::with_capacity(parameter_sets.len() + payload.len());
@@ -887,16 +960,36 @@ mod video_toolbox {
         Ok(Compressed { data, keyframe })
     }
 
-    /// Reads the H.264 parameter sets out of a format description as Annex-B,
-    /// along with the NAL length prefix width the samples themselves use.
-    fn parameter_sets_annex_b(format: &CMFormatDescription) -> Result<(Vec<u8>, usize)> {
+    /// `CMVideoFormatDescriptionGet{H264,HEVC}ParameterSetAtIndex`: the two take
+    /// the same arguments and mean the same by them.
+    type ParameterSetAt = unsafe extern "C-unwind" fn(
+        &CMFormatDescription,
+        usize,
+        *mut *const u8,
+        *mut usize,
+        *mut usize,
+        *mut std::ffi::c_int,
+    ) -> i32;
+
+    /// Reads the parameter sets out of a format description as Annex-B, in the
+    /// order a decoder needs them, along with the NAL length prefix width the
+    /// samples themselves use.
+    fn parameter_sets_annex_b(
+        format: &CMFormatDescription,
+        codec: VideoCodec,
+    ) -> Result<(Vec<u8>, usize)> {
+        let parameter_set_at: ParameterSetAt = if codec == VideoCodec::H265 {
+            CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
+        } else {
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+        };
         let mut count: usize = 0;
         let mut length_size: std::ffi::c_int = 0;
         // SAFETY: the two out-parameters are live locals; the pointer and
         // size out-parameters are null, which the function documents as
         // "only tell me the count".
         let status = unsafe {
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            parameter_set_at(
                 format,
                 0,
                 std::ptr::null_mut(),
@@ -907,7 +1000,7 @@ mod video_toolbox {
         };
         if status != NO_ERR {
             return Err(MediaError::Encode(format!(
-                "the format description has no H.264 parameter sets: OSStatus {status}"
+                "the format description has no {codec:?} parameter sets: OSStatus {status}"
             )));
         }
         let length_size = usize::try_from(length_size).map_err(|_| {
@@ -922,7 +1015,7 @@ mod video_toolbox {
             // `pointer` addresses `size` bytes inside `format`, which this
             // function holds a reference to for the whole loop.
             let status = unsafe {
-                CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                parameter_set_at(
                     format,
                     index,
                     &raw mut pointer,
@@ -933,7 +1026,7 @@ mod video_toolbox {
             };
             if status != NO_ERR || pointer.is_null() || size == 0 {
                 return Err(MediaError::Encode(format!(
-                    "H.264 parameter set {index} could not be read: OSStatus {status}"
+                    "{codec:?} parameter set {index} could not be read: OSStatus {status}"
                 )));
             }
             // SAFETY: `pointer` and `size` are what the call above reported
@@ -1000,6 +1093,39 @@ mod video_toolbox {
             };
             assert!(!hardware_available(config));
             assert!(VideoToolboxEncoder::new(config).is_err());
+        }
+
+        /// ADR 0199: an H.265 probe that says yes means frames a guest can
+        /// decode, each keyframe with its VPS, SPS and PPS, at the size of a
+        /// screen. In a build without `h265` the probe must say no.
+        #[test]
+        fn an_h265_probe_that_says_yes_produces_annex_b_with_its_parameter_sets() {
+            let config = EncoderConfig {
+                codec: VideoCodec::H265,
+                ..EncoderConfig::default()
+            };
+            let offered = hardware_available(config);
+            assert!(cfg!(feature = "h265") || !offered);
+            if !offered {
+                eprintln!("skipping: no usable VideoToolbox H.265 encoder on this machine");
+                return;
+            }
+            let mut encoder = VideoToolboxEncoder::new(config).unwrap();
+            let mut source = frame(1280, 720, 0x20);
+            let first = encoder.encode(&source).unwrap();
+            assert!(first.keyframe);
+            let types: Vec<u8> = first
+                .data
+                .windows(5)
+                .filter(|window| window[..4] == super::super::ANNEX_B_START_CODE)
+                .map(|window| (window[4] >> 1) & 0x3F)
+                .collect();
+            assert_eq!(types.get(..3), Some(&[32, 33, 34][..]), "VPS, SPS, PPS");
+            source.timestamp_us = 33_333;
+            assert!(!encoder.encode(&source).unwrap().keyframe);
+            encoder.request_keyframe().unwrap();
+            source.timestamp_us = 66_666;
+            assert!(encoder.encode(&source).unwrap().keyframe);
         }
 
         #[test]
@@ -1144,7 +1270,7 @@ mod tests {
         let mut avcc = avcc_nal(0x41, &[0xAA, 0xBB]); // non-IDR slice
         avcc.extend_from_slice(&avcc_nal(0x41, &[0xCC]));
 
-        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 4).unwrap();
+        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 4, VideoCodec::H264).unwrap();
 
         assert!(!keyframe, "no IDR was present");
         assert_eq!(
@@ -1159,9 +1285,27 @@ mod tests {
     #[test]
     fn an_idr_slice_is_recognized_as_a_keyframe() {
         let avcc = avcc_nal(0x65, &[0xAA]); // NAL type 5 = IDR
-        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 4).unwrap();
+        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 4, VideoCodec::H264).unwrap();
         assert!(keyframe);
         assert_eq!(annex_b, vec![0x00, 0x00, 0x00, 0x01, 0x65, 0xAA]);
+    }
+
+    /// The same bytes mean different things in the two codecs, so the question
+    /// is asked of the right one (ADR 0199).
+    #[test]
+    fn an_h265_picture_is_a_keyframe_by_its_own_nal_types() {
+        let keyframe = |nal_type: u8| {
+            avcc_to_annex_b(&avcc_nal(nal_type << 1, &[0x01, 0xAA]), 4, VideoCodec::H265)
+                .unwrap()
+                .1
+        };
+        assert!(keyframe(19), "IDR_W_RADL");
+        assert!(keyframe(20), "IDR_N_LP");
+        assert!(keyframe(21), "CRA");
+        assert!(!keyframe(1), "TRAIL_R");
+        assert!(!keyframe(33), "an SPS is not a picture");
+        // 0x65 is an H.264 IDR slice and, as H.265, a type no picture has.
+        assert!(!keyframe(0x65 >> 1));
     }
 
     /// The prefix width comes from the format description, not from an
@@ -1171,14 +1315,14 @@ mod tests {
     #[test]
     fn a_narrower_length_prefix_is_honoured() {
         let avcc = [0x00, 0x03, 0x65, 0xAA, 0xBB];
-        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 2).unwrap();
+        let (annex_b, keyframe) = avcc_to_annex_b(&avcc, 2, VideoCodec::H264).unwrap();
         assert!(keyframe);
         assert_eq!(annex_b, vec![0x00, 0x00, 0x00, 0x01, 0x65, 0xAA, 0xBB]);
     }
 
     #[test]
     fn an_empty_sample_converts_to_nothing_rather_than_failing() {
-        let (annex_b, keyframe) = avcc_to_annex_b(&[], 4).unwrap();
+        let (annex_b, keyframe) = avcc_to_annex_b(&[], 4, VideoCodec::H264).unwrap();
         assert!(annex_b.is_empty());
         assert!(!keyframe);
     }
@@ -1188,7 +1332,7 @@ mod tests {
         // Declares 16 bytes of NAL and provides two.
         let avcc = [0x00, 0x00, 0x00, 0x10, 0x65, 0xAA];
         assert!(matches!(
-            avcc_to_annex_b(&avcc, 4),
+            avcc_to_annex_b(&avcc, 4, VideoCodec::H264),
             Err(MediaError::Encode(_))
         ));
     }
@@ -1197,7 +1341,7 @@ mod tests {
     fn a_truncated_length_prefix_is_refused_rather_than_panicking() {
         let avcc = [0x00, 0x00];
         assert!(matches!(
-            avcc_to_annex_b(&avcc, 4),
+            avcc_to_annex_b(&avcc, 4, VideoCodec::H264),
             Err(MediaError::Encode(_))
         ));
     }
@@ -1206,7 +1350,7 @@ mod tests {
     fn a_zero_length_nal_is_refused_rather_than_looping_forever() {
         let avcc = [0x00, 0x00, 0x00, 0x00, 0x65];
         assert!(matches!(
-            avcc_to_annex_b(&avcc, 4),
+            avcc_to_annex_b(&avcc, 4, VideoCodec::H264),
             Err(MediaError::Encode(_))
         ));
     }
@@ -1215,11 +1359,11 @@ mod tests {
     fn an_impossible_length_prefix_width_is_refused() {
         let avcc = [0x00, 0x00, 0x00, 0x01, 0x65];
         assert!(matches!(
-            avcc_to_annex_b(&avcc, 0),
+            avcc_to_annex_b(&avcc, 0, VideoCodec::H264),
             Err(MediaError::Encode(_))
         ));
         assert!(matches!(
-            avcc_to_annex_b(&avcc, 8),
+            avcc_to_annex_b(&avcc, 8, VideoCodec::H264),
             Err(MediaError::Encode(_))
         ));
     }

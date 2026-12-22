@@ -512,6 +512,26 @@ pub(crate) fn frame_wait() -> std::time::Duration {
     )
 }
 
+/// How many notches a wheel has now turned, for a backend that can only click
+/// it (ADR 0196): positive the way `delta` is positive.
+///
+/// `owed` carries what is short of a whole notch to the next call, so a slow
+/// scroll adds up instead of being lost or rounded up to a click for each
+/// event. It is dropped when the direction turns: nobody scrolling back is
+/// still owed part of a notch forward.
+#[cfg(any(all(target_os = "linux", feature = "capture-x11"), test))]
+fn wheel_notches(owed: &mut i32, delta: i16) -> i32 {
+    use lumepeer_core::constants::WHEEL_UNITS_PER_NOTCH;
+
+    let delta = i32::from(delta);
+    if owed.signum() * delta.signum() < 0 {
+        *owed = 0;
+    }
+    let total = owed.saturating_add(delta);
+    *owed = total % WHEEL_UNITS_PER_NOTCH;
+    total / WHEEL_UNITS_PER_NOTCH
+}
+
 /// Platform screen capture backend (§11.1).
 pub trait ScreenCapturer: Send + std::fmt::Debug {
     /// Starts capturing `target`.
@@ -1322,6 +1342,22 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// ADR 0196: one notch of a guest's mouse is one click of an X11 host's
+    /// wheel, and the small steps of a finger add up to one.
+    #[test]
+    fn wheel_units_add_up_to_whole_notches() {
+        let mut owed = 0;
+        assert_eq!(wheel_notches(&mut owed, 100), 1);
+        assert_eq!(wheel_notches(&mut owed, -100), -1);
+        assert_eq!(owed, 0);
+        let clicks: i32 = (0..25).map(|_| wheel_notches(&mut owed, 10)).sum();
+        assert_eq!((clicks, owed), (2, 50));
+        // Turning back starts over rather than paying off the other way first.
+        assert_eq!(wheel_notches(&mut owed, -99), 0);
+        assert_eq!(wheel_notches(&mut owed, -1), -1);
+        assert_eq!(wheel_notches(&mut owed, i16::MIN), -327);
+    }
 
     /// A capturer that counts the snapshots it is asked for and answers
     /// each with a one-pixel picture.

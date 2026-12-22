@@ -263,10 +263,18 @@ const ENCODER_FAILED_MINOR: u16 = 22;
 /// (§9.1).
 const ENCODER_CHOICE_MINOR: u16 = 23;
 
+/// First `PROTOCOL_MINOR` that carries `MessageKind::BitrateCeiling`
+/// (ADR 0196).
+///
+/// Guest side: a host below it would read the unknown discriminant as
+/// malformed and close the connection (§9.1). Such a host still gets the rest
+/// of the preset, and the picture costs what that host makes of it.
+const BITRATE_CEILING_MINOR: u16 = 25;
+
 /// First `PROTOCOL_MINOR` that carries `MessageKind::WakeTargets` (ADR 0193).
 ///
 /// Read in both directions, like [`DEVICE_INFO_MINOR`].
-const WAKE_TARGETS_MINOR: u16 = 25;
+const WAKE_TARGETS_MINOR: u16 = 26;
 
 /// Stands in for this machine's own cards in the tests: a build machine has
 /// whatever it has, and its real ones are nobody's test data.
@@ -1567,6 +1575,13 @@ enum ActorCommand {
         label: String,
         reply: oneshot::Sender<Option<StreamCapsView>>,
     },
+    /// Tests only: the bitrate ceiling this host holds for `label`
+    /// (ADR 0196).
+    #[cfg(test)]
+    MediaCeiling {
+        label: String,
+        reply: oneshot::Sender<Option<u32>>,
+    },
     /// Tests only: [`ActorCommand::HistoryConnect`], and then, in the same
     /// actor turn and so before that dial can land, the `Closed` of a
     /// connection to `peer` this node had already let go of. A loaded machine
@@ -1707,14 +1722,18 @@ enum ActorCommand {
     },
     /// Guest side: ask the watched host to cap the picture at a percentage of
     /// its own captured size (§11; D7, docs/bugs/13-stream-resolution.md), at
-    /// the frame rate the same preset names (ADR 0136), and whether it is the
-    /// `quality` preset (ADR 0187).
+    /// the frame rate the same preset names (ADR 0136), whether it is the
+    /// `quality` preset (ADR 0187), and the most it may cost (ADR 0196).
     StreamScaleRequest {
         label: String,
-        scale_percent: u32,
-        fps: u8,
-        sharp: bool,
+        preset: PresetAsk,
         reply: oneshot::Sender<Result<(), ActorError>>,
+    },
+    /// Guest side: the operating-system tag the watched host gave of itself
+    /// (ADR 0121), for the keys the window offers a finger (ADR 0196).
+    HostOs {
+        label: String,
+        reply: oneshot::Sender<Result<Option<String>, ActorError>>,
     },
     /// Guest side: tell the watched host the picture size this window will
     /// draw, in its own device pixels (§11; ADR 0060).
@@ -2345,6 +2364,32 @@ impl ActorHandle {
         rx.await.map_err(|_| ActorError::ChannelClosed)?
     }
 
+    /// Guest side: the operating-system tag the watched host gave of itself
+    /// (ADR 0121), or `None` while it has given none.
+    ///
+    /// # Errors
+    /// [`ActorError::UnknownPeer`] for a label this actor does not know;
+    /// [`ActorError::ChannelClosed`] if the actor is gone.
+    pub async fn host_os(&self, label: String) -> Result<Option<String>, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::HostOs { label, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)?
+    }
+
+    /// Tests only: see [`ActorCommand::MediaCeiling`].
+    #[cfg(test)]
+    pub async fn media_ceiling(&self, label: String) -> Option<u32> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::MediaCeiling { label, reply })
+            .await
+            .ok()?;
+        rx.await.ok().flatten()
+    }
+
     /// Tests only: see [`ActorCommand::MediaCaps`].
     #[cfg(test)]
     pub async fn media_caps(&self, label: String) -> Option<StreamCapsView> {
@@ -2897,6 +2942,8 @@ impl ActorHandle {
     /// docs/bugs/13-stream-resolution.md), and to send `fps` frames a second
     /// at most (ADR 0136). `sharp` is the `quality` preset: a picture the
     /// host never reduces, at a bitrate that grows with it (ADR 0187).
+    /// `max_kbps` is the most the picture may cost (ADR 0196), which a host
+    /// too old to know the message is not told.
     /// Nothing comes back on this call other than whether
     /// the request could be sent — the picture itself simply changes once the
     /// host applies it.
@@ -2913,14 +2960,19 @@ impl ActorHandle {
         scale_percent: u32,
         fps: u8,
         sharp: bool,
+        max_kbps: Option<u32>,
     ) -> Result<(), ActorError> {
+        let preset = PresetAsk {
+            scale_percent,
+            fps,
+            sharp,
+            max_kbps,
+        };
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(ActorCommand::StreamScaleRequest {
                 label,
-                scale_percent,
-                fps,
-                sharp,
+                preset,
                 reply,
             })
             .await
@@ -5082,9 +5134,8 @@ struct ViewState {
 /// Guest side: see [`ViewState::asked`].
 #[derive(Debug, Default, Clone, Copy)]
 struct PictureAsks {
-    /// The preset, as a scale percentage, a frame rate and whether it is
-    /// `quality` (ADR 0187).
-    preset: Option<(u32, u8, bool)>,
+    /// The quality preset.
+    preset: Option<PresetAsk>,
     /// The box the window draws the picture into.
     size: Option<(u32, u32)>,
     /// The encoder the window picked.
@@ -6471,6 +6522,19 @@ struct PendingReboot {
     generation: u64,
 }
 
+/// Guest side: one quality preset, as the window names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PresetAsk {
+    /// Ceiling on the picture, as a percentage of the host's captured size.
+    scale_percent: u32,
+    /// Its frame rate (ADR 0136).
+    fps: u8,
+    /// Whether it is `quality` (ADR 0187).
+    sharp: bool,
+    /// The most the picture may cost, in kilobits a second (ADR 0196).
+    max_kbps: Option<u32>,
+}
+
 /// Tests only: [`StreamCaps`] as a preset scale, its frame rate, a window
 /// size and the `quality` preset's reference bitrate.
 #[cfg(test)]
@@ -6487,6 +6551,8 @@ struct StreamCaps {
     /// The `quality` preset's reference bitrate, when that is the preset
     /// (ADR 0187).
     sharp_kbps: Option<u32>,
+    /// The most the preset lets the picture cost (ADR 0196).
+    max_kbps: Option<u32>,
     /// The box the guest's window draws the picture into.
     size: Option<(u32, u32)>,
     /// The encoder the guest picked, if it picked one (ADR 0143).
@@ -7702,6 +7768,27 @@ impl Actor {
         }
         // A frame rate is one of software AV1's conditions (ADR 0141).
         self.recheck_media_codec(peer);
+    }
+
+    /// Host side: the most the guest's preset lets its picture cost
+    /// (ADR 0196); 0 lifts it.
+    ///
+    /// Authorized exactly as the scale is, and kept for the peer for the same
+    /// reason. The range was checked on decode.
+    fn on_bitrate_ceiling(&mut self, peer: NodeId, max_kbps: u32) {
+        let granted = self.connections.contains_key(&peer)
+            && self.sessions.state(&peer) == SessionState::Active
+            && self.sessions.grants(&peer).is_some_and(|g| g.view);
+        if !granted {
+            let tag = self.label_of(&peer);
+            tracing::warn!(peer = %tag, "bitrate ceiling without a live view grant; ignored");
+            return;
+        }
+        let max_kbps = (max_kbps != 0).then_some(max_kbps);
+        self.stream_caps.entry(peer).or_default().max_kbps = max_kbps;
+        if let Some(session) = self.media.get(&peer) {
+            session.control.set_max_kbps(max_kbps);
+        }
     }
 
     /// Host side: the guest picked the encoder for its picture (ADR 0143).
@@ -10850,6 +10937,7 @@ impl Actor {
                 control.set_fps_cap(Some(fps));
             }
             control.set_sharp_kbps(caps.sharp_kbps);
+            control.set_max_kbps(caps.max_kbps);
             if let Some(size) = caps.size {
                 control.set_size_cap(Some(size));
             }
@@ -12850,6 +12938,8 @@ impl Actor {
             MessageKind::StreamScaleRequest { scale_percent } => {
                 self.on_stream_scale_request(peer, scale_percent);
             }
+            // Host side: the most the same preset may cost (ADR 0196).
+            MessageKind::BitrateCeiling { max_kbps } => self.on_bitrate_ceiling(peer, max_kbps),
             // Host side: the frame rate of the same preset (ADR 0136).
             MessageKind::QualityAdjust {
                 target_fps,
@@ -13638,6 +13728,15 @@ impl Actor {
                 let _ = reply.send(caps);
             }
             #[cfg(test)]
+            ActorCommand::MediaCeiling { label, reply } => {
+                let ceiling = self
+                    .resolve(&label)
+                    .ok()
+                    .and_then(|peer| self.stream_caps.get(&peer))
+                    .and_then(|caps| caps.max_kbps);
+                let _ = reply.send(ceiling);
+            }
+            #[cfg(test)]
             ActorCommand::SeverLinks { reply } => {
                 // A code no side reads as a decision: what the far side sees
                 // is a connection that ended, as it would on a lost link.
@@ -13789,12 +13888,16 @@ impl Actor {
             }
             ActorCommand::StreamScaleRequest {
                 label,
-                scale_percent,
-                fps,
-                sharp,
+                preset,
                 reply,
             } => {
-                let _ = reply.send(self.on_request_stream_scale(&label, scale_percent, fps, sharp));
+                let _ = reply.send(self.on_request_stream_scale(&label, preset));
+            }
+            ActorCommand::HostOs { label, reply } => {
+                let os = self
+                    .resolve(&label)
+                    .map(|peer| self.peer_devices.get(&peer).and_then(|d| d.os.clone()));
+                let _ = reply.send(os);
             }
             ActorCommand::StreamSizeRequest {
                 label,
@@ -14407,37 +14510,59 @@ impl Actor {
     /// [`ActorError::UnknownPeer`] when this node is not watching `label`;
     /// [`ActorError::Core::Malformed`] for a value outside
     /// `ABR_MIN_SCALE_PERCENT..=STREAM_SCALE_MAX_PERCENT` or
-    /// `ABR_MIN_FPS..=ENCODE_MAX_FPS`;
+    /// `ABR_MIN_FPS..=ENCODE_MAX_FPS`, or a ceiling under
+    /// `ABR_MIN_BITRATE_KBPS`;
     /// [`ActorError::Unsupported`] when the host never answered with a minor
     /// that carries `MessageKind::StreamScaleRequest`.
     fn on_request_stream_scale(
         &mut self,
         label: &str,
-        scale_percent: u32,
-        fps: u8,
-        sharp: bool,
+        preset: PresetAsk,
     ) -> Result<(), ActorError> {
         let peer = self.resolve(label)?;
-        if !(ABR_MIN_SCALE_PERCENT..=STREAM_SCALE_MAX_PERCENT).contains(&scale_percent)
-            || !(ABR_MIN_FPS..=ENCODE_MAX_FPS).contains(&fps)
+        if !(ABR_MIN_SCALE_PERCENT..=STREAM_SCALE_MAX_PERCENT).contains(&preset.scale_percent)
+            || !(ABR_MIN_FPS..=ENCODE_MAX_FPS).contains(&preset.fps)
+            || preset
+                .max_kbps
+                .is_some_and(|max| max < ABR_MIN_BITRATE_KBPS)
         {
             return Err(ActorError::Core(CoreError::Malformed));
         }
         if !self.may_request_scale_to(&peer) {
             return Err(ActorError::Unsupported);
         }
-        self.send_preset(peer, scale_percent, fps, sharp);
+        self.send_preset(peer, preset);
         if let Some(view) = self.views.get_mut(&peer) {
-            view.asked.preset = Some((scale_percent, fps, sharp));
+            view.asked.preset = Some(preset);
         }
         Ok(())
     }
 
-    /// Guest side: the two messages a preset is on the wire. `quality` names
+    /// Guest side: the messages a preset is on the wire. `quality` names
     /// the bitrate of a 1080p picture at 30 frames a second, the reference
-    /// the host scales from; every other preset names none (ADR 0187).
-    fn send_preset(&mut self, peer: NodeId, scale_percent: u32, fps: u8, sharp: bool) {
+    /// the host scales from; every other preset names none (ADR 0187). The
+    /// ceiling goes out with every preset, 0 for one that has none, or the
+    /// host would hold the next preset to the last one's (ADR 0196).
+    fn send_preset(&mut self, peer: NodeId, preset: PresetAsk) {
+        let PresetAsk {
+            scale_percent,
+            fps,
+            sharp,
+            max_kbps,
+        } = preset;
         self.send_to(&peer, MessageKind::StreamScaleRequest { scale_percent });
+        if self
+            .connections
+            .get(&peer)
+            .is_some_and(|c| c.peer_minor >= BITRATE_CEILING_MINOR)
+        {
+            self.send_to(
+                &peer,
+                MessageKind::BitrateCeiling {
+                    max_kbps: max_kbps.unwrap_or(0),
+                },
+            );
+        }
         self.send_to(
             &peer,
             MessageKind::QualityAdjust {
@@ -14464,10 +14589,10 @@ impl Actor {
         let Some(asked) = self.views.get(&peer).map(|view| view.asked) else {
             return;
         };
-        if let Some((scale_percent, fps, sharp)) = asked.preset
+        if let Some(preset) = asked.preset
             && self.may_request_scale_to(&peer)
         {
-            self.send_preset(peer, scale_percent, fps, sharp);
+            self.send_preset(peer, preset);
         }
         if let Some((width, height)) = asked.size
             && self.may_request_size_to(&peer)
@@ -24024,7 +24149,13 @@ mod tests {
             assert!(
                 matches!(
                     guest
-                        .set_stream_scale(host_label.clone(), scale_percent, ENCODE_MAX_FPS, false)
+                        .set_stream_scale(
+                            host_label.clone(),
+                            scale_percent,
+                            ENCODE_MAX_FPS,
+                            false,
+                            None
+                        )
                         .await,
                     Err(ActorError::Core(CoreError::Malformed))
                 ),
@@ -24036,7 +24167,13 @@ mod tests {
             assert!(
                 matches!(
                     guest
-                        .set_stream_scale(host_label.clone(), STREAM_SCALE_MAX_PERCENT, fps, false)
+                        .set_stream_scale(
+                            host_label.clone(),
+                            STREAM_SCALE_MAX_PERCENT,
+                            fps,
+                            false,
+                            None
+                        )
                         .await,
                     Err(ActorError::Core(CoreError::Malformed))
                 ),
@@ -24053,12 +24190,43 @@ mod tests {
         ] {
             assert!(
                 guest
-                    .set_stream_scale(host_label.clone(), scale_percent, fps, false)
+                    .set_stream_scale(host_label.clone(), scale_percent, fps, false, None)
                     .await
                     .is_ok(),
                 "scale_percent {scale_percent} / fps {fps} at the bound was refused"
             );
         }
+        // And so is the ceiling (ADR 0196).
+        assert!(matches!(
+            guest
+                .set_stream_scale(host_label.clone(), 100, 20, false, Some(1))
+                .await,
+            Err(ActorError::Core(CoreError::Malformed))
+        ));
+    }
+
+    /// ADR 0196: the data saver's ceiling reaches the host, and the next
+    /// preset without one lifts it rather than living under it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_presets_bitrate_ceiling_reaches_the_host_and_leaves_with_it() {
+        let (host, guest, guest_label, host_label, _host_capture) = session_pair().await;
+        let ceiling = || async { host.media_ceiling(guest_label.clone()).await };
+        guest
+            .set_stream_scale(host_label.clone(), 50, 20, false, Some(1_500))
+            .await
+            .unwrap();
+        wait_until_async("the ceiling never reached the host", || async {
+            ceiling().await == Some(1_500)
+        })
+        .await;
+        guest
+            .set_stream_scale(host_label, 100, 60, false, None)
+            .await
+            .unwrap();
+        wait_until_async("the ceiling outlived its preset", || async {
+            ceiling().await.is_none()
+        })
+        .await;
     }
 
     /// D7, docs/bugs/13-stream-resolution.md task 2: the host is the one that
@@ -24069,7 +24237,7 @@ mod tests {
         let (guest, _guest_endpoint, _guest_capture) = actor().await;
         assert!(matches!(
             guest
-                .set_stream_scale("nobody".to_owned(), 100, 60, false)
+                .set_stream_scale("nobody".to_owned(), 100, 60, false, None)
                 .await,
             Err(ActorError::UnknownPeer)
         ));
@@ -27613,7 +27781,7 @@ mod tests {
         // `quality`, so the repeat has to carry its reference bitrate too
         // (ADR 0187).
         guest
-            .set_stream_scale(host_label, 100, 144, true)
+            .set_stream_scale(host_label, 100, 144, true, None)
             .await
             .unwrap();
         assert_eq!(
@@ -28646,7 +28814,7 @@ mod tests {
         .await;
         let (_window, host_label, _input, _surface) = recorder.opened().remove(0);
         guest
-            .set_stream_scale(host_label.clone(), 100, 144, true)
+            .set_stream_scale(host_label.clone(), 100, 144, true, None)
             .await
             .unwrap();
         wait_until_async("the preset never reached the host", || async {
@@ -30026,7 +30194,7 @@ mod tests {
 
         // `balance`, at 60 fps: still AV1, and no restart into anything else.
         guest
-            .set_stream_scale(label.clone(), 100, 60, false)
+            .set_stream_scale(label.clone(), 100, 60, false, None)
             .await
             .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);

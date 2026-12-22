@@ -26,8 +26,8 @@ pub enum VideoCodec {
     /// ADR 0072), and the one codec a host encodes in software: libaom, where
     /// it has no hardware encoder for the session (ADR 0141, ADR 0162).
     Av1,
-    /// From a hardware encoder only, on Windows, in a build with the `h265`
-    /// feature (ADR 0190).
+    /// From a hardware encoder only, on Windows and macOS, in a build with the
+    /// `h265` feature (ADR 0190, ADR 0199).
     H265,
 }
 
@@ -235,7 +235,7 @@ pub fn select_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEncoder>> {
         }
         #[cfg(all(target_os = "macos", feature = "encode-videotoolbox"))]
         {
-            tracing::info!("hardware H.264 encoder available, using VideoToolbox (§18)");
+            tracing::info!(codec = ?config.codec, "hardware encoder available, using VideoToolbox (§18)");
             // Deliberately not `?`, for the same reason the VA-API arm above
             // is not: the probe has already opened a session and encoded a
             // frame through it, so a constructor that then fails is the

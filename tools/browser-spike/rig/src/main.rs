@@ -1,0 +1,478 @@
+//! The other end of the browser spike (plan batch 10, ADR 0200).
+//!
+//! `host [--busy | --film | --screen] [secs]` is the product's session runtime with an
+//! identity of its own and nothing on disk. Its screen is synthetic: moving
+//! bars at 60 pictures a second, 1280x720, or with `--busy` a scrolling
+//! 1920x1080 texture that costs an encoder all the bits it is given, or with
+//! `--film` one about as hard as a film. Its
+//! pointer is synthetic too, so nobody's desktop is touched. It lets every
+//! guest in: run it only for a measurement. `--screen` shows the real screen
+//! instead, to view only.
+//!
+//! `guest <code> [secs] [--saver]` is the same runtime as the guest, for the
+//! numbers the browser is compared with; `--saver` asks for the data saver
+//! preset (ADR 0196).
+//!
+//! How the time from input to picture is measured without decoding anything:
+//! the guest sends pointer moves whose `scancode` counts up (the host maps `x`
+//! and `y` onto a monitor, so those do not arrive as sent), and the synthetic
+//! screen writes the last count it saw into the low digits of each picture's
+//! timestamp, which travels unchanged. Both guests read it the same way.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lumepeer_core::consent::{HostAttendance, Role};
+use lumepeer_core::protocol::{InputDetail, InputEventPayload};
+use lumepeer_media::capture::{
+    CaptureController, CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat,
+    ScreenCapturer,
+};
+use lumepeer_net::PeerEndpoint;
+use lumepeer_net::keystore::MemoryKeystore;
+use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
+use lumepeer_runtime::network::{
+    ActorHandle, ActorPolicy, ActorStores, SessionStateDto, default_capture, spawn_actor_with,
+};
+use lumepeer_runtime::view::{HostMedia, MediaHealth, ViewSurface, ViewWindows};
+
+const FPS: u64 = 60;
+/// Timestamps are whole milliseconds plus the last pointer move's count in
+/// microseconds, so the encoder still sees the true frame rate.
+const STAMP: u64 = 1_000;
+
+type Outcome<T> = Result<T, Failure>;
+
+/// Whatever went wrong, as text: the runtime's errors are data for a window
+/// and no `std::error::Error`.
+struct Failure(String);
+
+impl<E: std::fmt::Debug> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(format!("{error:?}"))
+    }
+}
+
+/// How far the texture scrolls before it starts over, in pixels.
+const TRAVEL: usize = 1200;
+
+/// What a 1920x1080 picture is made of.
+#[derive(Debug, Clone, Copy)]
+enum Texture {
+    /// Costs an encoder more than any real screen does.
+    Noise,
+    /// About as hard as a film.
+    Film,
+}
+
+/// A texture scrolling sideways.
+#[derive(Debug)]
+struct Scroll {
+    width: usize,
+    height: usize,
+    /// BGRA, `width + TRAVEL` pixels to a row.
+    texture: Vec<u8>,
+    seen: Arc<AtomicU16>,
+    started: Instant,
+    due: Instant,
+    index: u64,
+}
+
+impl Scroll {
+    fn new(busy: Option<Texture>, seen: Arc<AtomicU16>) -> Self {
+        let (width, height) = if busy.is_some() {
+            (1920, 1080)
+        } else {
+            (1280, 720)
+        };
+        let mut noise = 0x2545_f491_u32;
+        let mut texture = Vec::with_capacity((width + TRAVEL) * height * 4);
+        let mut blocks = vec![0u8; (width + TRAVEL) / 4 + 1];
+        for y in 0..height {
+            if y % 4 == 0 {
+                for block in &mut blocks {
+                    noise ^= noise << 13;
+                    noise ^= noise >> 17;
+                    noise ^= noise << 5;
+                    *block = (noise >> 24) as u8;
+                }
+            }
+            for x in 0..width + TRAVEL {
+                let value = match busy {
+                    Some(Texture::Noise) => blocks[x / 4],
+                    // Shapes tens of pixels wide with a faint grain on them.
+                    Some(Texture::Film) => {
+                        let wave = |at: usize, period: f32| (at as f32 / period).sin();
+                        let shape = wave(x, 23.0) * wave(y, 31.0) + wave(x + y, 57.0);
+                        (118.0 + shape * 50.0) as u8 + blocks[x / 4] / 24
+                    }
+                    None => (((x + y / 4) / 48) % 5 * 50) as u8,
+                };
+                texture.extend([value, value / 2 + 40, 200 - value / 2, 255]);
+            }
+        }
+        let now = Instant::now();
+        Self {
+            width,
+            height,
+            texture,
+            seen,
+            started: now,
+            due: now,
+            index: 0,
+        }
+    }
+}
+
+impl ScreenCapturer for Scroll {
+    fn start(&mut self, _target: CaptureTarget) -> lumepeer_media::Result<()> {
+        Ok(())
+    }
+
+    fn next_frame(&mut self) -> lumepeer_media::Result<Option<Frame>> {
+        let now = Instant::now();
+        if now < self.due {
+            std::thread::sleep(self.due - now);
+        }
+        self.due = (self.due + Duration::from_micros(1_000_000 / FPS)).max(Instant::now());
+        self.index += 1;
+        let seen = u64::from(self.seen.load(Ordering::Relaxed));
+        let from = (self.index as usize * 6 % TRAVEL) * 4;
+        let mut data = Vec::with_capacity(self.width * self.height * 4);
+        for row in self.texture.chunks_exact((self.width + TRAVEL) * 4) {
+            data.extend_from_slice(&row[from..from + self.width * 4]);
+        }
+        let millis = self.started.elapsed().as_millis() as u64;
+        Ok(Some(Frame::cpu(
+            self.width as u32,
+            self.height as u32,
+            PixelFormat::Bgra8,
+            millis * STAMP + seen % STAMP,
+            data,
+        )))
+    }
+
+    fn waits_for_change(&self) -> bool {
+        true
+    }
+
+    fn stop(&mut self) {}
+
+    fn input_capability(&self) -> InputCapability {
+        InputCapability::Full
+    }
+}
+
+/// Remembers where the pointer would be, and moves nothing.
+#[derive(Debug)]
+struct Remember(Arc<AtomicU16>);
+
+impl InputInjector for Remember {
+    fn inject(&mut self, event: &InputEventPayload) -> lumepeer_media::Result<()> {
+        if let InputDetail::PointerMove { .. } = event.detail {
+            let count = u16::try_from(event.scancode).unwrap_or(0);
+            self.0.store(count, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    fn capability(&self) -> InputCapability {
+        InputCapability::Full
+    }
+}
+
+/// The windows of a process that has none.
+#[derive(Debug, Default)]
+struct Rig {
+    watching: Mutex<Option<String>>,
+}
+
+impl ViewWindows for Rig {
+    fn open(&self, _: &str, peer_label: &str, _: &str, _: bool, _: ViewSurface) {
+        if let Ok(mut watching) = self.watching.lock() {
+            *watching = Some(peer_label.to_owned());
+        }
+    }
+    fn close(&self, _: &str) {}
+    fn set_host_bar(&self, _: bool) {}
+    fn attendance(&self) -> HostAttendance {
+        HostAttendance::Attended
+    }
+    fn on_secure_desktop(&self) -> bool {
+        false
+    }
+    fn nobody_signed_in(&self) -> bool {
+        false
+    }
+    /// Keeps the input away from the installed service's injector, which
+    /// would move this machine's real pointer.
+    fn injects_as_system(&self) -> bool {
+        true
+    }
+}
+
+/// This machine's clipboard is nobody's business here.
+struct NoClipboard;
+
+impl OsClipboard for NoClipboard {
+    fn read_text(&mut self) -> Option<String> {
+        None
+    }
+    fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+        Err(ClipboardError::Unavailable)
+    }
+    fn read_file_paths(&mut self) -> Option<Vec<PathBuf>> {
+        None
+    }
+    fn write_file_paths(&mut self, _: &[PathBuf]) -> Result<(), ClipboardError> {
+        Err(ClipboardError::Unavailable)
+    }
+}
+
+fn stores() -> ActorStores {
+    ActorStores {
+        history_path: None,
+        address_book_path: None,
+        invite_path: None,
+        keystore: Box::new(MemoryKeystore::new()),
+        remembered_password_keystore: Box::new(MemoryKeystore::new()),
+        audit: None,
+        h265: Arc::default(),
+    }
+}
+
+async fn actor(
+    windows: Arc<dyn ViewWindows>,
+    media: HostMedia,
+    policy: ActorPolicy,
+) -> Outcome<ActorHandle> {
+    let secret = iroh::SecretKey::generate();
+    let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
+    let endpoint = PeerEndpoint::bind(secret, None, None).await?;
+    tokio::time::timeout(Duration::from_secs(20), endpoint.online()).await?;
+    Ok(spawn_actor_with(
+        endpoint,
+        identity,
+        windows,
+        media,
+        Box::new(|| Box::new(NoClipboard)),
+        stores(),
+        policy,
+    ))
+}
+
+fn nothing_to_show() -> HostMedia {
+    HostMedia {
+        capture: Arc::new(Mutex::new(CaptureController::new(
+            Box::new(lumepeer_media::capture::StubCapturer::default()),
+            CaptureTarget::PrimaryDisplay,
+        ))),
+        health: Arc::new(MediaHealth::without_capture()),
+        injector: None,
+        hardware_h264: || false,
+    }
+}
+
+async fn host(screen: bool, busy: Option<Texture>, secs: u64) -> Outcome<()> {
+    let (media, role) = if screen {
+        (default_capture(None), Role::ViewOnly)
+    } else {
+        let seen = Arc::new(AtomicU16::new(0));
+        let real = default_capture(None);
+        (
+            HostMedia {
+                capture: Arc::new(Mutex::new(CaptureController::new(
+                    Box::new(Scroll::new(busy, Arc::clone(&seen))),
+                    CaptureTarget::PrimaryDisplay,
+                ))),
+                health: Arc::new(MediaHealth::healthy()),
+                injector: Some(Box::new(Remember(seen))),
+                hardware_h264: real.hardware_h264,
+            },
+            Role::FullControl,
+        )
+    };
+    let host = actor(Arc::new(Rig::default()), media, ActorPolicy::hosting(false)).await?;
+    println!("{}", host.invite_create(role, true).await?.code);
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        for session in host.status().await? {
+            if session.state == SessionStateDto::Pending {
+                eprintln!("letting {} in as {role:?}", session.label);
+                host.grant(session.label, role).await?;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+fn percentile(sorted: &[f64], share: f64) -> f64 {
+    let last = sorted.len().saturating_sub(1);
+    sorted
+        .get((last as f64 * share).round() as usize)
+        .copied()
+        .unwrap_or(f64::NAN)
+}
+
+async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
+    let windows = Arc::new(Rig::default());
+    let guest = actor(
+        Arc::clone(&windows) as Arc<dyn ViewWindows>,
+        nothing_to_show(),
+        ActorPolicy::not_hosting(false),
+    )
+    .await?;
+    let started = Instant::now();
+    guest.invite_connect(code).await?;
+    let label = loop {
+        if let Some(label) = windows.watching.lock().ok().and_then(|w| w.clone()) {
+            break label;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            return Err(format!("no session: {:?}", guest.connect_state().await?.phase).into());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let (scale, fps, ceiling) = if saver {
+        (50, 20, Some(1500))
+    } else {
+        (100, FPS as u8, None)
+    };
+    guest
+        .set_stream_scale(label.clone(), scale, fps, false, ceiling)
+        .await?;
+
+    let pings = tokio::spawn({
+        let (guest, label) = (guest.clone(), label.clone());
+        async move {
+            let mut sent = Vec::new();
+            for count in 1..STAMP as u16 {
+                let event = InputEventPayload {
+                    logical: 0,
+                    scancode: count.into(),
+                    modifiers: 0,
+                    detail: InputDetail::PointerMove { x: count, y: 0 },
+                };
+                sent.push((count, Instant::now()));
+                if guest.input(label.clone(), event).await.is_err()
+                    || started.elapsed() > Duration::from_secs(secs)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            sent
+        }
+    });
+
+    // Every chunk the window would decode, as it arrives.
+    let mut seen: Vec<(u16, Instant)> = Vec::new();
+    let mut rows = Vec::new();
+    let mut second = Instant::now();
+    while started.elapsed() < Duration::from_secs(secs) {
+        let chunk = guest.view_chunk(&label, false).await?;
+        let at = Instant::now();
+        for stamp in stamps(&chunk) {
+            let count = (stamp % STAMP) as u16;
+            if seen.last().is_none_or(|(last, _)| *last != count) {
+                seen.push((count, at));
+            }
+        }
+        if second.elapsed() >= Duration::from_secs(1) {
+            second = at;
+            rows.push(guest.view_media_stats(&label)?);
+        }
+    }
+    let sent = pings.await?;
+    // The host gives control to one guest at a time: leave, so the next one
+    // can have it.
+    guest.leave_view(label).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The picture may still carry a count of the guest before this one, so
+    // only an arrival after the sending counts.
+    let mut delays: Vec<f64> = sent
+        .iter()
+        .filter_map(|(count, sent)| {
+            let (_, at) = seen.iter().find(|(x, at)| x == count && at >= sent)?;
+            Some(at.duration_since(*sent).as_secs_f64() * 1000.0)
+        })
+        .collect();
+    delays.sort_by(f64::total_cmp);
+    // The first five seconds are the controller finding the link.
+    let steady = rows.get(5..).unwrap_or_default();
+    let mean = |pick: fn(&lumepeer_runtime::media_stats::MediaStatsSnapshot) -> u32| {
+        steady.iter().map(|r| f64::from(pick(r))).sum::<f64>() / steady.len().max(1) as f64
+    };
+    println!(
+        "native: fps {:.1}, kbit/s {:.0}, input to picture ms p50 {:.0} p90 {:.0} (n {}), rtt {:?}, relay {:?}, packets lost {:?}",
+        mean(|r| r.fps),
+        mean(|r| r.kbps),
+        percentile(&delays, 0.5),
+        percentile(&delays, 0.9),
+        delays.len(),
+        rows.last().and_then(|r| r.rtt_ms),
+        rows.last().and_then(|r| r.relay),
+        rows.last().and_then(|r| r.lost_packets),
+    );
+    Ok(())
+}
+
+/// The timestamps in one `view_chunk` answer, laid out as
+/// `encode_chunk_response` documents: nine bytes of header, then frames of
+/// `flags u8 | timestamp u64 | length u32 | bitstream`.
+fn stamps(chunk: &[u8]) -> Vec<u64> {
+    let mut rest = chunk.get(9..).unwrap_or_default();
+    let mut out = Vec::new();
+    while let Some((head, tail)) = rest.split_at_checked(13) {
+        let stamp = head[1..9].try_into().map(u64::from_le_bytes);
+        let length = head[9..13].try_into().map(u32::from_le_bytes);
+        let (Ok(stamp), Ok(length)) = (stamp, length) else {
+            break;
+        };
+        out.push(stamp);
+        rest = tail.get(length as usize..).unwrap_or_default();
+    }
+    out
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(Failure(why)) => {
+            eprintln!("{why}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Outcome<()> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("host") => {
+            let rest: Vec<String> = args.collect();
+            let has = |flag: &str| rest.iter().any(|a| a == flag);
+            let secs = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(120);
+            let busy = if has("--busy") {
+                Some(Texture::Noise)
+            } else {
+                has("--film").then_some(Texture::Film)
+            };
+            host(has("--screen"), busy, secs).await
+        }
+        Some("guest") => {
+            let code = args.next().ok_or("which invite code?")?;
+            let rest: Vec<String> = args.collect();
+            let secs = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
+            guest(code, secs, rest.iter().any(|a| a == "--saver")).await
+        }
+        _ => Err("host [--busy | --film | --screen] [secs] | guest <code> [secs] [--saver]".into()),
+    }
+}

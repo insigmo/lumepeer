@@ -368,6 +368,12 @@ export const en: Dictionary = {
   // a different machine. It caps what the host sends to this window *and*
   // picks the refresh rate the host's own screen runs at.
   'toolbar.settings.quality': 'Quality',
+  'toolbar.quality.economy': 'Data saver',
+  'toolbar.touch.trackpad': 'Touch: the picture is a trackpad',
+  'toolbar.touch.direct': 'Touch: tap where you point',
+  'toolbar.keys': 'Extra keys',
+  'keys.keyboard': 'On-screen keyboard',
+  'keys.more': 'Function keys',
   'toolbar.quality.performance': 'Smooth',
   'toolbar.quality.balance': 'Balanced',
   'toolbar.quality.quality': 'Sharp',

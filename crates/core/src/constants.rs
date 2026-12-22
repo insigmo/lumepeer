@@ -846,6 +846,15 @@ pub const ABR_FEEDBACK_STALE_AFTER_MS: u64 = 2_000;
 /// three knobs moving independently reads worse than a steadily lower
 /// picture.
 pub const ABR_ADJUST_MAX_RATE_PER_SEC: u32 = 1;
+/// Wheel units on the wire that make one notch of a wheel, for a host whose
+/// wheel only clicks (X11; ADR 0196).
+///
+/// Not in the design doc. `InputDetail::Wheel` carries what the guest's window
+/// reported, which is pixels: 100 for one notch of an ordinary mouse, and a
+/// few at a time for a trackpad or two fingers. Windows, macOS and Wayland
+/// scroll by such amounts; X11 has a button to press once for each notch.
+pub const WHEEL_UNITS_PER_NOTCH: i32 = 100;
+
 /// Lower bound of the adaptive frame rate, the second rung of the degradation
 /// ladder (§11; ADR 0037).
 ///

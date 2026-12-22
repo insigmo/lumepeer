@@ -114,6 +114,12 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     toggleLocalCursor: () => {
       hooks.drawsLocalCursor = !hooks.drawsLocalCursor;
     },
+    touchMode: () => null,
+    toggleTouchMode: () => {},
+    keysVisible: () => false,
+    toggleKeys: () => {},
+    openingQuality: () => 'quality',
+    qualityChanged: () => {},
     bind: (controls) => {
       hooks.controls = controls;
     },
@@ -535,13 +541,16 @@ describe('the floating session toolbar', () => {
       expect(scalePercentFor('performance', monitor(3840, 2160))).toBe(50);
     });
 
-    it('the three presets stay ordered on every screen', () => {
+    it('the presets stay ordered on every screen', () => {
       for (const screen of [
         monitor(1280, 720),
         monitor(1920, 1080),
         monitor(2560, 1440),
         monitor(3840, 2160),
       ]) {
+        expect(scalePercentFor('economy', screen)).toBeLessThanOrEqual(
+          scalePercentFor('performance', screen),
+        );
         expect(scalePercentFor('performance', screen)).toBeLessThanOrEqual(
           scalePercentFor('balance', screen),
         );
@@ -571,7 +580,7 @@ describe('the floating session toolbar', () => {
     });
   });
 
-  it('offers all three quality presets whatever the watched monitor is', () => {
+  it('offers every quality preset whatever the watched monitor is', () => {
     // Unlike the picture-resolution list this replaced, nothing is filtered
     // out by screen size: every preset means something on every screen.
     for (const monitors of [
@@ -586,6 +595,7 @@ describe('the floating session toolbar', () => {
         renderToolbar(scoped, state, 'en', fakeHooks(), noopActions());
         const select = scoped.querySelector<HTMLSelectElement>('[data-testid="toolbar-quality"]');
         expect(Array.from(select?.options ?? []).map((option) => option.value)).toEqual([
+          'economy',
           'performance',
           'balance',
           'quality',
@@ -623,7 +633,7 @@ describe('the floating session toolbar', () => {
         select.dispatchEvent(new Event('change'));
       }
       // 900 of a 1080-tall screen: halfway between 720p and the screen.
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false, null));
     } finally {
       stop();
     }
@@ -839,6 +849,59 @@ describe('the floating session toolbar', () => {
     expect(container.textContent).not.toContain('More settings are on the way.');
   });
 
+  it('opens on the data saver where the window says so, and names its bitrate ceiling', async () => {
+    const commands = fakeCommands();
+    commands.monitorsList.mockResolvedValue([{ id: 0, width: 1920, height: 1080, primary: true }]);
+    const qualityChanged = vi.fn();
+    const stop = mountToolbar(
+      container,
+      'en',
+      'host-ab12',
+      commands,
+      fakeHooks({
+        chatVisible: () => false,
+        openingQuality: () => 'economy',
+        qualityChanged,
+      }),
+    );
+    try {
+      // 540 of a 1080-tall screen, 20 frames, 1500 kbit/s (ADR 0196).
+      await vi.waitFor(() =>
+        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 50, 20, false, 1500),
+      );
+      expect(qualityChanged).toHaveBeenLastCalledWith('economy');
+      container.querySelector<HTMLButtonElement>('[data-testid="toolbar-settings"]')?.click();
+      const select = container.querySelector<HTMLSelectElement>('[data-testid="toolbar-quality"]');
+      if (select) {
+        select.value = 'quality';
+        select.dispatchEvent(new Event('change'));
+      }
+      expect(commands.viewSetScale).toHaveBeenLastCalledWith('host-ab12', 100, 144, true, null);
+      expect(qualityChanged).toHaveBeenLastCalledWith('quality');
+    } finally {
+      stop();
+    }
+  });
+
+  it('shows the touch controls only where there is a touch screen', () => {
+    draw(stateWith({}));
+    expect(container.querySelector('[data-testid="toolbar-touch-mode"]')).toBeNull();
+    expect(container.querySelector('[data-testid="toolbar-keys"]')).toBeNull();
+    const toggleTouchMode = vi.fn();
+    const toggleKeys = vi.fn();
+    draw(
+      stateWith({}),
+      fakeCommands(),
+      fakeHooks({ touchMode: () => 'direct', toggleTouchMode, toggleKeys }),
+    );
+    const mode = container.querySelector<HTMLButtonElement>('[data-testid="toolbar-touch-mode"]');
+    expect(mode?.title).toBe(t('en', 'toolbar.touch.direct'));
+    mode?.click();
+    container.querySelector<HTMLButtonElement>('[data-testid="toolbar-keys"]')?.click();
+    expect(toggleTouchMode).toHaveBeenCalledTimes(1);
+    expect(toggleKeys).toHaveBeenCalledTimes(1);
+  });
+
   it('tells the host the opening preset without waiting for anyone to touch the selector', async () => {
     // Until this window says something, the host has no preset to hold the
     // picture at and runs its own adaptive controller instead — so the
@@ -855,7 +918,7 @@ describe('the floating session toolbar', () => {
     );
     try {
       await vi.waitFor(() =>
-        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true),
+        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true, null),
       );
     } finally {
       stop();
@@ -874,7 +937,7 @@ describe('the floating session toolbar', () => {
     );
     try {
       await vi.waitFor(() =>
-        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true),
+        expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 144, true, null),
       );
     } finally {
       stop();
@@ -902,7 +965,7 @@ describe('the floating session toolbar', () => {
         select.value = 'balance';
         select.dispatchEvent(new Event('change'));
       }
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 83, 60, false, null));
       commands.viewSetScale.mockClear();
 
       container.querySelector<HTMLButtonElement>('[data-testid="toolbar-monitors"]')?.click();
@@ -917,7 +980,7 @@ describe('the floating session toolbar', () => {
       // A 1280x720 screen has nothing for `balance` to cap: the same preset
       // now means no cap at all, rather than a ceiling the old screen's size
       // happened to imply.
-      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 60, false));
+      await vi.waitFor(() => expect(commands.viewSetScale).toHaveBeenCalledWith('host-ab12', 100, 60, false, null));
     } finally {
       stop();
     }

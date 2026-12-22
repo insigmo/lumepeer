@@ -19,7 +19,7 @@ do not leave.
 ## Decision
 
 **A machine names its cards while it is awake.** `MessageKind::WakeTargets`
-(protocol minor 25) carries up to eight `WakeTarget { mac, addr, prefix }`: the
+(protocol minor 26) carries up to eight `WakeTarget { mac, addr, prefix }`: the
 hardware address, the IPv4 address the card had and the length of that
 network's prefix. It is a message of its own and not a field of `DeviceInfo`:
 the encoding is not self-describing, so a field added to an existing message is

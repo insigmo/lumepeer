@@ -37,6 +37,7 @@
     "allow-view-h265-failed",
     "allow-view-cursor",
     "allow-view-media-stats",
+    "allow-view-host-os",
     "allow-input-pointer-move",
     "allow-input-press",
     "allow-input-wheel",
