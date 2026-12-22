@@ -533,4 +533,11 @@ export const de: Dictionary = {
   'agent.indicator': 'Fernzugriff ist auf diesem Computer aktiv',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': 'Auf dem anderen Computer läuft ein älteres Lumepeer, das nur 2 Stunden pro Tag erlaubt, und die von heute sind aufgebraucht. Aktualisieren Sie Lumepeer dort, um die Begrenzung aufzuheben.',
+  'invite.qr.show': 'Als QR-Code zeigen',
+  'invite.qr.title': 'Ihre Einladung als QR-Code',
+  'invite.qr.body': 'Richten Sie die Kamera des anderen Geräts darauf oder senden Sie den Link. Dieser Computer fragt trotzdem, bevor er jemanden hereinlässt.',
+  'invite.qr.expires': (date) => `Der Code gilt bis ${date}.`,
+  'invite.qr.copyLink': 'Link kopieren',
+  'invite.qr.failed': 'Der QR-Code konnte nicht erstellt werden. Kopieren Sie stattdessen den Einladungscode.',
+  'invite.link.filled': 'Der Code aus dem Link steht im Feld. Verbunden wird erst, wenn Sie auf „Verbinden“ klicken.',
 };

@@ -532,4 +532,11 @@ export const it: Dictionary = {
   'agent.indicator': 'L’accesso remoto è attivo su questo computer',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': 'L’altro computer usa una versione precedente di Lumepeer che consente solo 2 ore al giorno, e quelle di oggi sono esaurite. Aggiorna Lumepeer su quel computer per eliminare il limite.',
+  'invite.qr.show': 'Mostra come codice QR',
+  'invite.qr.title': 'Il tuo invito come codice QR',
+  'invite.qr.body': 'Inquadralo con la fotocamera dell’altro dispositivo oppure invia il link. Questo computer chiede comunque prima di far entrare qualcuno.',
+  'invite.qr.expires': (date) => `Il codice vale fino al ${date}.`,
+  'invite.qr.copyLink': 'Copia link',
+  'invite.qr.failed': 'Impossibile disegnare il codice QR. Copia invece il codice di invito.',
+  'invite.link.filled': 'Il codice del link è nel campo. Nulla si connette finché non premi Connetti.',
 };

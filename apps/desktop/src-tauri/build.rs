@@ -42,6 +42,8 @@ const COMMANDS: &[&str] = &[
     "invite_create",
     "invite_current",
     "invite_connect",
+    "invite_qr",
+    "invite_link_take",
     "view_next_frame",
     "view_next_chunk",
     "view_cursor",

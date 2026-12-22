@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-invite-link-take"
+description = "Enables the invite_link_take command without any pre-configured scope."
+commands.allow = ["invite_link_take"]
+
+[[permission]]
+identifier = "deny-invite-link-take"
+description = "Denies the invite_link_take command without any pre-configured scope."
+commands.deny = ["invite_link_take"]

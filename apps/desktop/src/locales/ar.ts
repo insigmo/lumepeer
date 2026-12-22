@@ -525,4 +525,11 @@ export const ar: Dictionary = {
   'agent.indicator': 'الوصول عن بُعد مُفعَّل على هذا الحاسوب',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': 'يعمل الكمبيوتر الآخر بإصدار قديم من Lumepeer يسمح بساعتين فقط في اليوم، وقد استُنفدت ساعتا اليوم. حدِّث Lumepeer على ذلك الكمبيوتر لإزالة القيد.',
+  'invite.qr.show': 'العرض كرمز QR',
+  'invite.qr.title': 'دعوتك كرمز QR',
+  'invite.qr.body': 'وجّه كاميرا الجهاز الآخر نحوه أو أرسل الرابط. سيظل هذا الكمبيوتر يسأل قبل السماح لأي شخص بالدخول.',
+  'invite.qr.expires': (date) => `يعمل الرمز حتى ${date}.`,
+  'invite.qr.copyLink': 'نسخ الرابط',
+  'invite.qr.failed': 'تعذّر رسم رمز QR. انسخ رمز الدعوة بدلاً من ذلك.',
+  'invite.link.filled': 'وُضع الرمز من الرابط في الحقل. لن يبدأ أي اتصال حتى تضغط على «الاتصال».',
 };

@@ -571,7 +571,15 @@ export type TranslationKey =
   | 'resume.waiting.body'
   | 'resume.waiting.cancel'
   | 'history.autoReconnect'
-  | 'history.autoReconnect.hint';
+  | 'history.autoReconnect.hint'
+  // The invite as a link and a QR code (ADR 0192).
+  | 'invite.qr.show'
+  | 'invite.qr.title'
+  | 'invite.qr.body'
+  | 'invite.qr.expires'
+  | 'invite.qr.copyLink'
+  | 'invite.qr.failed'
+  | 'invite.link.filled';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

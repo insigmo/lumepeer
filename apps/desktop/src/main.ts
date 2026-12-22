@@ -20,6 +20,7 @@ import {
   connectPanel,
   credentialsPanel,
   inviteCodePanel,
+  inviteQrPanel,
   isAwaitingCredentials,
   isConnecting,
   isCredentialsAuto,
@@ -27,6 +28,7 @@ import {
   onInviteStateChange,
   reconnect,
   setConnectPhase,
+  takeInviteLink,
   type ConnectPhase,
 } from './invite-view';
 import { onAuditStateChange, tauriAuditCommands } from './audit-log';
@@ -394,6 +396,7 @@ function renderNow(): void {
       `,
       consentDialog(pendingRequest, locale, hostedByService),
       isAwaitingCredentials() && !isCredentialsAuto() ? credentialsPanel(locale) : '',
+      inviteQrPanel(locale),
       settingsView({
         locale,
         unattended,
@@ -640,6 +643,9 @@ onH265Switched((status) => void reportDecoderCodecs(h265InUse(status)));
 // here (ADR 0062): a code that survives restarts is only useful if the host
 // can see it without pressing anything.
 void loadLiveInvite();
+// The link this process was started with, if it was (ADR 0192). Later ones
+// announce themselves through `lumepeer://invite-link` below.
+void takeInviteLink();
 // Which remembered hosts are there (ADR 0127): asked when this window comes to
 // the front and every five minutes while it stays there, never while it sits
 // behind other windows. Not before this node has reached the network either,
@@ -665,6 +671,9 @@ void (async () => {
     const { listen } = await import('@tauri-apps/api/event');
     await listen('lumepeer://actor-changed', () => {
       void refresh();
+    });
+    await listen('lumepeer://invite-link', () => {
+      void takeInviteLink();
     });
     // The session bar's "new message" mark: the bar has no chat of its own,
     // so it raises this window and names the guest whose drawer to open.

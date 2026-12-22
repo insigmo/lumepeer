@@ -135,7 +135,10 @@ tauri-plugin-dialog = "2"
 # the invite code already handed out points at the first process's NodeId, so
 # two live endpoints mean the UI the user is looking at is not the one the
 # guest is dialing.
-tauri-plugin-single-instance = "2"
+#
+# `deep-link`: on Windows and Linux an opened link is a second launch, and this
+# is what hands its link to the process already running (ADR 0192).
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 # dev-dependencies
 proptest = "1"

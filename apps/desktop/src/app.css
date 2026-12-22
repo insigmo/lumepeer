@@ -400,6 +400,16 @@ select option {
     border-color 150ms ease;
 }
 
+/* The invite for another device's camera (ADR 0192). Its white margin is part
+   of the code — scanners need the quiet zone — so it stays white in the dark
+   theme and the image keeps square corners. Shown at its own size, never
+   scaled to the panel: uneven modules are what a camera fails on. */
+.invite-qr-code {
+  display: block;
+  max-width: 100%;
+  margin: 4px auto 14px;
+}
+
 /* With no code yet, creating one is the only thing this block offers, so it
    carries the accent. Copying is a convenience beside a code already shown. */
 .create-btn {
@@ -1706,6 +1716,12 @@ button.peer-card-face:disabled {
   max-width: 380px;
   width: 100%;
   animation: dialog-in 220ms var(--ease-out);
+}
+
+.credentials-backdrop .invite-qr {
+  max-width: 460px;
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .credentials-head {

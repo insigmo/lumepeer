@@ -1,0 +1,54 @@
+name: pages
+
+# Publishes deploy/pages — the page an invite link opens (ADR 0192) — and
+# SKILL.md beside it to GitHub Pages. Nothing here builds or releases the app.
+on:
+  push:
+    branches: ["master"]
+    paths:
+      - "deploy/pages/**"
+      - "SKILL.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      # Pages is a repository setting only its owner turns on. Until it is on
+      # there is nowhere to publish, which is a state and not a failure.
+      - id: enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" --silent; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::GitHub Pages is off for this repository (Settings, Pages, Source: GitHub Actions); nothing published"
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.enabled.outputs.yes == 'true'
+        run: |
+          mkdir -p site
+          cp -r deploy/pages/. site/
+          if [ -f SKILL.md ]; then cp SKILL.md site/; fi
+      - if: steps.enabled.outputs.yes == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        if: steps.enabled.outputs.yes == 'true'
+        uses: actions/deploy-pages@v5

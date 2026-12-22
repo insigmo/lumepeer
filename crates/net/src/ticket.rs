@@ -24,6 +24,53 @@ use crate::error::{NetError, Result};
 /// Prefix of the invite code, so a reader can tell our tickets apart.
 pub const INVITE_CODE_PREFIX: &str = "lumepeer1:";
 
+/// The page an invite link opens (ADR 0192). The code follows it after `#`, in
+/// the fragment, which a browser never sends to the server the page is on.
+pub const INVITE_LINK_PREFIX: &str = "https://insigmo.github.io/lumepeer/c#";
+
+/// The same page with the slash GitHub Pages adds when it redirects: what the
+/// address bar holds, and so what somebody copies out of it.
+const INVITE_LINK_PREFIX_SLASH: &str = "https://insigmo.github.io/lumepeer/c/#";
+
+/// The scheme the installed application answers to (ADR 0192).
+pub const INVITE_SCHEME: &str = "lumepeer";
+
+/// The scheme link in full. The second spelling is what a URL parser makes of
+/// the first — some platforms hand the link over after normalising it.
+const INVITE_APP_LINK_PREFIXES: [&str; 2] = ["lumepeer://c#", "lumepeer://c/#"];
+
+/// The link that carries `code` (ADR 0192).
+#[must_use]
+pub fn invite_link(code: &str) -> String {
+    format!("{INVITE_LINK_PREFIX}{code}")
+}
+
+/// The invite code in `text`, whichever of its three forms it was given in:
+/// the bare `lumepeer1:` code, the `https` link or the `lumepeer://` link
+/// (ADR 0192).
+///
+/// The host of a link is compared, never followed: a link to any other place
+/// is refused, whatever its fragment holds, so a look-alike page cannot be
+/// passed off as an invite. What comes back is only the text of a code —
+/// [`InviteTicket::from_code`] still has to decode it, and the host still has
+/// to honour it (§2.3).
+///
+/// # Errors
+/// [`NetError::MalformedTicket`] for anything that is none of the three.
+pub fn invite_code_in(text: &str) -> Result<&str> {
+    let text = text.trim();
+    let code = [INVITE_LINK_PREFIX, INVITE_LINK_PREFIX_SLASH]
+        .iter()
+        .chain(&INVITE_APP_LINK_PREFIXES)
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text);
+    if code.starts_with(INVITE_CODE_PREFIX) {
+        Ok(code)
+    } else {
+        Err(NetError::MalformedTicket)
+    }
+}
+
 /// Bytes of the random invite id, from `INVITE_ID_BITS` (§14).
 pub const INVITE_ID_BYTES: usize = INVITE_ID_BITS / 8;
 /// Bytes of the opaque short-link id, from `SHORT_LINK_ID_BITS` (§14).
@@ -247,7 +294,8 @@ impl InviteTicket {
         ))
     }
 
-    /// Parses a ticket produced by [`Self::to_code`].
+    /// Parses a ticket produced by [`Self::to_code`], given as the code itself
+    /// or as either link that carries one ([`invite_code_in`]).
     ///
     /// The signature and TTL are checked by [`Self::verify`] before the ticket
     /// is honoured; parsing alone authorizes nothing (§2.3).
@@ -255,7 +303,7 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] on decoding failure.
     pub fn from_code(encoded: &str) -> Result<Self> {
-        let body = encoded
+        let body = invite_code_in(encoded)?
             .strip_prefix(INVITE_CODE_PREFIX)
             .ok_or(NetError::MalformedTicket)?;
         let bytes = BASE32_NOPAD
@@ -445,6 +493,53 @@ mod tests {
             InviteTicket::from_code(&stripped),
             Err(NetError::MalformedTicket)
         ));
+    }
+
+    /// ADR 0192: the bare code and both links are one invite.
+    #[test]
+    fn a_ticket_is_read_from_the_code_and_from_either_link() {
+        let issued = ticket(1_000);
+        let code = issued.to_code().unwrap();
+        for text in [
+            code.clone(),
+            invite_link(&code),
+            format!("https://insigmo.github.io/lumepeer/c/#{code}"),
+            format!("lumepeer://c#{code}"),
+            format!("lumepeer://c/#{code}"),
+            format!("  {}\n", invite_link(&code)),
+        ] {
+            assert_eq!(InviteTicket::from_code(&text).unwrap(), issued, "{text}");
+        }
+    }
+
+    /// ADR 0192: a link somewhere else is refused, not followed, and so is a
+    /// link with no whole code in it.
+    #[test]
+    fn a_link_to_another_place_or_without_a_code_is_refused() {
+        let code = ticket(1_000).to_code().unwrap();
+        for text in [
+            String::new(),
+            "garbage".to_owned(),
+            INVITE_LINK_PREFIX.to_owned(),
+            "lumepeer://c".to_owned(),
+            format!("lumepeer://c#{INVITE_LINK_PREFIX}{code}"),
+            format!("https://insigmo.github.io.example.com/lumepeer/c#{code}"),
+            format!("https://example.com/lumepeer/c#{code}"),
+            format!("https://example.com/?https://insigmo.github.io/lumepeer/c#{code}"),
+            format!("http://insigmo.github.io/lumepeer/c#{code}"),
+            format!("https://insigmo.github.io/other/c#{code}"),
+            format!("https://insigmo.github.io/lumepeer/c?{code}"),
+            format!("lumepeer://d#{code}"),
+            format!("{} ", &invite_link(&code)[..invite_link(&code).len() - 9]),
+        ] {
+            assert!(
+                matches!(
+                    InviteTicket::from_code(&text),
+                    Err(NetError::MalformedTicket)
+                ),
+                "{text}"
+            );
+        }
     }
 
     #[test]

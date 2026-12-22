@@ -166,10 +166,11 @@ describe('keyboard navigation: invite view', () => {
       expect(container.querySelector('.copy-btn')).not.toBeNull();
     });
 
-    // Copy is the only control here: the code itself is plain selectable text
-    // and reissuing the invite lives in the settings window (docs/bugs/04).
+    // Copy and the QR code (ADR 0192) are the only controls here: the code
+    // itself is plain selectable text and reissuing the invite lives in the
+    // settings window (docs/bugs/04).
     buttons = focusables(container);
-    expect(buttons).toHaveLength(1);
+    expect(buttons).toHaveLength(2);
     for (const button of buttons) {
       expect(button.disabled).toBe(false);
       expect(button.tabIndex).not.toBe(-1);

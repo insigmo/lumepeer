@@ -525,4 +525,11 @@ export const ja: Dictionary = {
   'agent.indicator': 'このコンピューターはリモートアクセスが有効です',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': '相手のコンピューターでは 1 日 2 時間までしか使えない古いバージョンの Lumepeer が動作しており、今日の分を使い切りました。そのコンピューターの Lumepeer を更新すると制限がなくなります。',
+  'invite.qr.show': 'QR コードで表示',
+  'invite.qr.title': '招待の QR コード',
+  'invite.qr.body': '相手のデバイスのカメラで読み取るか、リンクを送ってください。接続を許可する前に、このコンピューターが必ず確認します。',
+  'invite.qr.expires': (date) => `コードの有効期限は ${date} です。`,
+  'invite.qr.copyLink': 'リンクをコピー',
+  'invite.qr.failed': 'QR コードを描画できませんでした。代わりに招待コードをコピーしてください。',
+  'invite.link.filled': 'リンクのコードを入力欄に入れました。「接続」を押すまで接続は始まりません。',
 };

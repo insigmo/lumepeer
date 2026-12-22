@@ -25,6 +25,8 @@ mod host_panel;
 mod host_update;
 // When the operator's own keyboard belongs to the remote machine (ADR 0090).
 mod keyboard_grab;
+// Invites as links and QR codes (ADR 0192).
+mod invite_link;
 mod logging;
 // The macOS permissions screen: Screen Recording, Accessibility, Microphone.
 mod mac_permissions;
@@ -547,6 +549,7 @@ fn setup_app(
         app.handle().clone(),
         notifications,
     ));
+    invite_link::install(app);
     // The runtime owns every actor and connection task; dropping it here would
     // abort all of them.
     app.manage(runtime);
@@ -675,6 +678,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::invite_create,
         commands::invite_current,
         commands::invite_connect,
+        commands::invite_qr,
+        commands::invite_link_take,
         commands::view_next_frame,
         commands::view_next_chunk,
         commands::view_cursor,
@@ -949,7 +954,8 @@ fn main() {
         // configured channel (§21; ADR 0042) and a channel that could only be
         // changed by rebuilding would not be a channel.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_deep_link::init());
 
     // Local cross-platform debugging aid, never in a release binary: gated
     // on both the non-default `pilot` Cargo feature and debug_assertions.

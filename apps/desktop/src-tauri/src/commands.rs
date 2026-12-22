@@ -403,6 +403,24 @@ pub struct InviteConnectArgs {
     pub ticket: String,
 }
 
+/// Argument of [`invite_qr`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct InviteQrArgs {
+    /// The invite code on screen.
+    pub code: String,
+}
+
+/// An invite as a link and a QR code (ADR 0192).
+#[derive(Debug, Clone, Serialize)]
+pub struct InviteQrDto {
+    /// The link the QR code holds.
+    pub link: String,
+    /// The QR code, an SVG document.
+    pub svg: String,
+    /// Unix seconds after which the invite is dead.
+    pub expires_at: u64,
+}
+
 /// Snapshot of one session for the status UI.
 #[allow(
     clippy::struct_excessive_bools,
@@ -1640,6 +1658,42 @@ pub async fn invite_connect(
     check_window(&window)?;
     state.network.invite_connect(args.ticket).await?;
     Ok(())
+}
+
+/// Draws `args.code` as a QR code of its link (ADR 0192).
+///
+/// A function of the code alone: it issues nothing and asks nobody, so what is
+/// drawn is the invite the window already shows, whichever process issued it.
+///
+/// # Errors
+/// Rejects calls from other windows; [`IpcError`] when the code is no invite.
+#[tauri::command]
+pub fn invite_qr(window: Window, args: InviteQrArgs) -> Result<InviteQrDto, IpcError> {
+    check_window(&window)?;
+    let qr = crate::invite_link::qr_of(&args.code).ok_or(IpcError {
+        code: "BAD_TICKET",
+        message: "not an invite code".to_owned(),
+    })?;
+    Ok(InviteQrDto {
+        link: qr.link,
+        svg: qr.svg,
+        expires_at: qr.expires_at,
+    })
+}
+
+/// The invite code of a `lumepeer://` link that arrived, once (ADR 0192).
+///
+/// For the connect form to show. The window never dials it by itself.
+///
+/// # Errors
+/// Rejects calls from other windows.
+#[tauri::command]
+pub fn invite_link_take(
+    window: Window,
+    pending: tauri::State<'_, crate::invite_link::PendingLink>,
+) -> Result<Option<String>, IpcError> {
+    check_window(&window)?;
+    Ok(pending.take())
 }
 
 /// Reports whether this host is ready to accept incoming connections, and

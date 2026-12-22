@@ -534,4 +534,11 @@ export const fr: Dictionary = {
   'agent.indicator': 'L’accès à distance est actif sur cet ordinateur',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': 'L’autre ordinateur utilise une ancienne version de Lumepeer qui n’autorise que 2 heures par jour, et celles d’aujourd’hui sont épuisées. Mettez Lumepeer à jour sur cet ordinateur pour lever la limite.',
+  'invite.qr.show': 'Afficher le code QR',
+  'invite.qr.title': 'Votre invitation en code QR',
+  'invite.qr.body': 'Visez-le avec l’appareil photo de l’autre appareil ou envoyez le lien. Cet ordinateur demande toujours avant de laisser entrer quelqu’un.',
+  'invite.qr.expires': (date) => `Le code est valable jusqu’au ${date}.`,
+  'invite.qr.copyLink': 'Copier le lien',
+  'invite.qr.failed': 'Impossible de dessiner le code QR. Copiez plutôt le code d’invitation.',
+  'invite.link.filled': 'Le code du lien est dans le champ. Rien ne se connecte tant que vous n’appuyez pas sur « Se connecter ».',
 };

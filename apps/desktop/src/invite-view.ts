@@ -76,7 +76,26 @@ const CREDENTIAL_ERROR_TEXT: Record<string, TranslationKey> = {
   UNATTENDED_HOST_OUTDATED: 'creds.hostOutdated',
 };
 
+/** An invite as `invite_qr` draws it (ADR 0192). */
+interface InviteQr {
+  /** What the QR code holds, for sending instead of scanning. */
+  link: string;
+  /** The code itself, an SVG document drawn by the Rust side. */
+  svg: string;
+  /** Unix seconds after which the invite is dead. */
+  expires_at: number;
+}
+
 let lastCode: string | undefined;
+/** The invite on show in the QR dialog, while it is open. */
+let shownQr: InviteQr | undefined;
+/** Whether the last press for a QR code produced none. */
+let qrFailed = false;
+let linkCopied = false;
+/** The code of a link that arrived, until the connect form has taken it. */
+let arrivedCode: string | undefined;
+/** Whether the form holds a code that came from a link nobody has acted on. */
+let filledFromLink = false;
 let creatingInvite = false;
 /** Why the last press for a code produced none, until the next press. */
 let inviteError: TranslationKey | undefined;
@@ -443,6 +462,9 @@ async function createInvite(renew = false): Promise<void> {
       code: string;
     };
     lastCode = invite.code;
+    // Whatever QR code was up belongs to the invite this one replaced.
+    shownQr = undefined;
+    qrFailed = false;
   } catch (error) {
     // Said, not swallowed: a refusal used to leave the button looking as if
     // it had never been pressed (ADR 0170).
@@ -470,6 +492,152 @@ async function copyCode(): Promise<void> {
     // No clipboard permission: the code is still selectable/visible in the
     // code box, so there is nothing further to recover here.
   }
+}
+
+/** Asks the Rust side to draw the code on screen, and opens the dialog. */
+async function showQr(): Promise<void> {
+  const code = lastCode;
+  if (!code) {
+    return;
+  }
+  try {
+    const invoke = await invoker();
+    const qr = (await invoke('invite_qr', { args: { code } })) as InviteQr;
+    if (lastCode === code) {
+      shownQr = qr;
+      qrFailed = false;
+    }
+  } catch (error) {
+    console.error('invite_qr failed:', describeError(error));
+    qrFailed = true;
+  }
+  notify();
+}
+
+function closeQr(): void {
+  shownQr = undefined;
+  linkCopied = false;
+  notify();
+}
+
+async function copyLink(): Promise<void> {
+  if (!shownQr) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(shownQr.link);
+    linkCopied = true;
+    notify();
+    setTimeout(() => {
+      linkCopied = false;
+      notify();
+    }, COPIED_FEEDBACK_MS);
+  } catch {
+    // No clipboard: the QR code itself is still there to scan.
+  }
+}
+
+/** Whether the QR dialog is open. */
+export function isQrShown(): boolean {
+  return shownQr !== undefined;
+}
+
+/**
+ * The invite as a QR code, large enough for a phone at arm's length
+ * (ADR 0192).
+ *
+ * The same dialog surface as the credentials modal. The code stays black on
+ * white in the dark theme too: cameras read an inverted one badly.
+ */
+export function inviteQrPanel(locale: Locale): TemplateResult | typeof nothing {
+  if (!shownQr) {
+    return nothing;
+  }
+  const expires = new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(
+    new Date(shownQr.expires_at * 1000),
+  );
+  return html`
+    <div
+      class="credentials-backdrop"
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeQr();
+        }
+      }}
+    >
+      <section
+        class="credentials-panel invite-qr"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="invite-qr-heading"
+        data-testid="invite-qr"
+      >
+        <div class="credentials-head">
+          <h2 id="invite-qr-heading">${t(locale, 'invite.qr.title')}</h2>
+          <button
+            type="button"
+            class="credentials-close"
+            data-testid="invite-qr-close"
+            aria-label=${t(locale, 'titlebar.close')}
+            @click=${closeQr}
+          >
+            ×
+          </button>
+        </div>
+        <img
+          class="invite-qr-code"
+          alt=${t(locale, 'invite.qr.title')}
+          src=${`data:image/svg+xml,${encodeURIComponent(shownQr.svg)}`}
+        />
+        <p class="credentials-body">${t(locale, 'invite.qr.body')}</p>
+        <p class="credentials-body">${t(locale, 'invite.qr.expires', expires)}</p>
+        <button type="button" class="copy-btn" @click=${() => void copyLink()}>
+          ${lucide(P.copy, undefined, 14)}
+          ${linkCopied ? t(locale, 'sidebar.copied') : t(locale, 'invite.qr.copyLink')}
+        </button>
+      </section>
+    </div>
+  `;
+}
+
+/**
+ * Takes the code of a `lumepeer://` link the app was opened with, if one is
+ * waiting, and puts it into the connect form (ADR 0192).
+ *
+ * Into the form and no further. A link can come from anybody's mail, so
+ * nothing here dials, and focus is not moved to the button either: a page
+ * that opens the link under somebody's typing must not have their next Enter
+ * press it for them.
+ */
+export async function takeInviteLink(): Promise<void> {
+  try {
+    const invoke = await invoker();
+    const code = await invoke('invite_link_take');
+    if (typeof code === 'string' && code !== '') {
+      arrivedCode = code;
+      notify();
+    }
+  } catch (error) {
+    // No Tauri host: there is no link to take either.
+    console.error('invite_link_take failed:', describeError(error));
+  }
+}
+
+/** Moves the arrived code into the field, once the field is on screen. */
+function fillFromLink(): void {
+  if (arrivedCode === undefined || isConnecting()) {
+    return;
+  }
+  queueMicrotask(() => {
+    const input = document.getElementById('ticket-input') as HTMLInputElement | null;
+    if (input && arrivedCode !== undefined) {
+      input.value = arrivedCode;
+      arrivedCode = undefined;
+      filledFromLink = true;
+      notify();
+    }
+  });
 }
 
 /**
@@ -554,6 +722,7 @@ async function connect(ticket: string): Promise<void> {
   }
   reconnectPeer = undefined;
   guestKeyHint = false;
+  filledFromLink = false;
   await attempt('invite_connect', { args: { ticket } });
 }
 
@@ -664,6 +833,12 @@ export function inviteCodePanel(locale: Locale): TemplateResult {
       ${lucide(P.copy, undefined, 14)}
       ${copied ? t(locale, 'sidebar.copied') : t(locale, 'sidebar.copyCode')}
     </button>
+    <button type="button" class="copy-btn" data-testid="invite-qr-open" @click=${() => void showQr()}>
+      ${lucide(P.qrCode, undefined, 14)} ${t(locale, 'invite.qr.show')}
+    </button>
+    ${qrFailed
+      ? html`<p class="invite-error" role="alert">${t(locale, 'invite.qr.failed')}</p>`
+      : nothing}
   `;
 }
 
@@ -744,6 +919,7 @@ export function connectPanel(locale: Locale): TemplateResult {
   if (phase === 'resuming') {
     return resumeWaitPanel(locale);
   }
+  fillFromLink();
   return html`
     <h1 class="panel-heading">${t(locale, 'panel.heading')}</h1>
     <form
@@ -773,6 +949,11 @@ export function connectPanel(locale: Locale): TemplateResult {
         </p>`
       : ''}
     ${message ? html`<p class="connect-error" role="alert">${message}</p>` : ''}
+    ${filledFromLink && !waiting
+      ? html`<p class="connect-status" role="status" data-testid="link-filled">
+          ${t(locale, 'invite.link.filled')}
+        </p>`
+      : ''}
     ${guestKeyHint
       ? html`<p class="connect-status" role="status" data-testid="guest-key-hint">
           ${t(locale, 'invite.newGuestKey')}

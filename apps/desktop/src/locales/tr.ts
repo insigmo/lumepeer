@@ -533,4 +533,11 @@ export const tr: Dictionary = {
   'agent.indicator': 'Bu bilgisayarda uzaktan erişim etkin',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': 'Diğer bilgisayarda günde yalnızca 2 saate izin veren eski bir Lumepeer sürümü var ve bugünkü süre doldu. Sınırı kaldırmak için o bilgisayarda Lumepeer’ı güncelleyin.',
+  'invite.qr.show': 'QR kodu olarak göster',
+  'invite.qr.title': 'QR kodu olarak davetiniz',
+  'invite.qr.body': 'Diğer cihazın kamerasını koda tutun veya bağlantıyı gönderin. Bu bilgisayar birini içeri almadan önce yine sorar.',
+  'invite.qr.expires': (date) => `Kod ${date} tarihine kadar geçerlidir.`,
+  'invite.qr.copyLink': 'Bağlantıyı kopyala',
+  'invite.qr.failed': 'QR kodu çizilemedi. Bunun yerine davet kodunu kopyalayın.',
+  'invite.link.filled': 'Bağlantıdaki kod alana yazıldı. Bağlan düğmesine basana kadar bağlantı kurulmaz.',
 };

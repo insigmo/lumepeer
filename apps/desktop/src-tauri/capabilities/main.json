@@ -65,6 +65,8 @@
     "allow-invite-create",
     "allow-invite-current",
     "allow-invite-connect",
+    "allow-invite-qr",
+    "allow-invite-link-take",
     "allow-chat-send",
     "allow-chat-transcript",
     "allow-chat-mark-read",

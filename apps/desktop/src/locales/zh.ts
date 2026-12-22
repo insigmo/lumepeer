@@ -515,4 +515,11 @@ export const zh: Dictionary = {
   'agent.indicator': '此计算机已启用远程访问',
   // A host from before ADR 0186 still stops at two hours a day.
   'invite.freeLimitHost': '对方电脑运行的是旧版 Lumepeer，每天只允许使用 2 小时，今天的时间已用完。请在那台电脑上更新 Lumepeer 以解除限制。',
+  'invite.qr.show': '显示为二维码',
+  'invite.qr.title': '你的邀请二维码',
+  'invite.qr.body': '用另一台设备的相机扫描，或发送链接。在允许任何人进入之前，这台电脑仍会询问。',
+  'invite.qr.expires': (date) => `此代码有效期至 ${date}。`,
+  'invite.qr.copyLink': '复制链接',
+  'invite.qr.failed': '无法绘制二维码。请改为复制邀请码。',
+  'invite.link.filled': '链接中的代码已填入输入框。在你按下“连接”之前不会建立连接。',
 };

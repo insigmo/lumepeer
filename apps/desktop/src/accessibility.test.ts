@@ -14,7 +14,7 @@ import { auditPanel, resetAuditPanel, type AuditCommands, type AuditRow } from '
 import { resetSystemSettings, systemSettings, updateSettings, type SystemCommands } from './system-settings';
 import { consentDialog } from './consent-dialog';
 import { SUPPORTED_LOCALES } from './i18n';
-import { connectPanel, credentialsPanel, inviteCodePanel, setConnectPhase } from './invite-view';
+import { connectPanel, credentialsPanel, inviteCodePanel, inviteQrPanel, setConnectPhase } from './invite-view';
 import { recordingsPanel, type RecordingEntry } from './recordings';
 import { sessionStatus, type HistoryEntry, type SessionStatus } from './session-status';
 import { openSettings, resetSettingsView, settingsView } from './settings-view';
@@ -304,6 +304,14 @@ describe('accessibility: invite view', () => {
         expect(container.querySelector('.code-box')).not.toBeNull();
       });
       expect(await auditViolations(container)).toEqual([]);
+
+      container.querySelector<HTMLButtonElement>('[data-testid="invite-qr-open"]')?.click();
+      await vi.waitFor(() => {
+        render(inviteQrPanel(locale), container);
+        expect(container.querySelector('[data-testid="invite-qr"]')).not.toBeNull();
+      });
+      expect(await auditViolations(container)).toEqual([]);
+      container.querySelector<HTMLButtonElement>('[data-testid="invite-qr-close"]')?.click();
     });
   }
 });

@@ -318,7 +318,8 @@ describe('invite code panel', () => {
     expect(codeBox).not.toBeNull();
     expect(codeBox?.tagName).not.toBe('BUTTON');
 
-    const buttons = container.querySelectorAll('button');
+    // The other button shows the QR code; it copies nothing (ADR 0192).
+    const buttons = container.querySelectorAll('button:not([data-testid="invite-qr-open"])');
     expect(buttons).toHaveLength(1);
     expect(buttons[0]?.className).toBe('copy-btn');
     expect(buttons[0]?.textContent?.trim()).toBe('Copy invite code');
@@ -356,6 +357,122 @@ describe('invite code panel', () => {
     await withCode(view, CODE);
     expect(container.querySelector('.create-btn')).toBeNull();
     expect(container.textContent).not.toContain('Refresh');
+  });
+});
+
+describe('invite as a QR code (ADR 0192)', () => {
+  const QR = {
+    link: 'https://insigmo.github.io/lumepeer/c#lumepeer1:AAAA',
+    svg: '<svg xmlns="http://www.w3.org/2000/svg"><path fill="#000000" d="M0 0"/></svg>',
+    expires_at: 1_830_000_000,
+  };
+
+  async function open(view: InviteView): Promise<void> {
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(command === 'invite_qr' ? QR : { code: 'lumepeer1:AAAA' }),
+    );
+    render(view.inviteCodePanel('en'), container);
+    container.querySelector<HTMLButtonElement>('.create-btn')?.click();
+    await vi.waitFor(() => {
+      render(view.inviteCodePanel('en'), container);
+      expect(container.querySelector('[data-testid="invite-qr-open"]')).not.toBeNull();
+    });
+    container.querySelector<HTMLButtonElement>('[data-testid="invite-qr-open"]')?.click();
+    await vi.waitFor(() => expect(view.isQrShown()).toBe(true));
+    render(view.inviteQrPanel('en'), container);
+  }
+
+  it('draws the code already on screen, and says when it dies and who still asks', async () => {
+    const view = await load();
+    await open(view);
+    expect(invoke).toHaveBeenCalledWith('invite_qr', { args: { code: 'lumepeer1:AAAA' } });
+    const src = container.querySelector<HTMLImageElement>('.invite-qr-code')?.getAttribute('src');
+    expect(src).toBe(`data:image/svg+xml,${encodeURIComponent(QR.svg)}`);
+    expect(container.textContent).toContain('2027');
+    expect(container.textContent).toContain('still asks');
+  });
+
+  it('closes on Escape and on its button', async () => {
+    const view = await load();
+    await open(view);
+    container
+      .querySelector('[data-testid="invite-qr"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(view.isQrShown()).toBe(false);
+
+    await open(view);
+    container.querySelector<HTMLButtonElement>('[data-testid="invite-qr-close"]')?.click();
+    expect(view.isQrShown()).toBe(false);
+  });
+
+  it('says so when the code could not be drawn', async () => {
+    const view = await load();
+    invoke.mockImplementation((command: string) =>
+      command === 'invite_qr'
+        ? Promise.reject({ code: 'BAD_TICKET', message: 'no' })
+        : Promise.resolve({ code: 'lumepeer1:AAAA' }),
+    );
+    render(view.inviteCodePanel('en'), container);
+    container.querySelector<HTMLButtonElement>('.create-btn')?.click();
+    await settle();
+    render(view.inviteCodePanel('en'), container);
+    container.querySelector<HTMLButtonElement>('[data-testid="invite-qr-open"]')?.click();
+    await settle();
+    render(view.inviteCodePanel('en'), container);
+    expect(container.querySelector('.invite-error')).not.toBeNull();
+    expect(view.isQrShown()).toBe(false);
+  });
+});
+
+describe('an invite link that opened the app (ADR 0192)', () => {
+  const CODE = 'lumepeer1:LINKED';
+
+  it('fills the form in and dials nothing until Connect is pressed', async () => {
+    const view = await load();
+    view.onInviteStateChange(() => render(view.connectPanel('en'), container));
+    render(view.connectPanel('en'), container);
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(command === 'invite_link_take' ? CODE : undefined),
+    );
+    await view.takeInviteLink();
+    await settle();
+
+    const input = container.querySelector<HTMLInputElement>('#ticket-input');
+    expect(input?.value).toBe(CODE);
+    expect(container.querySelector('[data-testid="link-filled"]')).not.toBeNull();
+    // Neither the button nor the field: the next Enter must not be a dial.
+    expect(container.contains(document.activeElement)).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith('invite_connect', expect.anything());
+
+    submit(CODE);
+    await settle();
+    expect(invoke).toHaveBeenCalledWith('invite_connect', { args: { ticket: CODE } });
+    expect(container.querySelector('[data-testid="link-filled"]')).toBeNull();
+  });
+
+  it('waits for a running attempt to end before it touches the field', async () => {
+    const view = await load();
+    view.onInviteStateChange(() => render(view.connectPanel('en'), container));
+    view.setConnectPhase('awaiting_consent');
+    invoke.mockResolvedValue(CODE);
+    await view.takeInviteLink();
+    await settle();
+    expect(container.querySelector<HTMLInputElement>('#ticket-input')?.value).toBe('');
+
+    view.setConnectPhase('denied');
+    await settle();
+    expect(container.querySelector<HTMLInputElement>('#ticket-input')?.value).toBe(CODE);
+  });
+
+  it('leaves the form alone when no link is waiting', async () => {
+    const view = await load();
+    view.onInviteStateChange(() => render(view.connectPanel('en'), container));
+    render(view.connectPanel('en'), container);
+    invoke.mockResolvedValue(null);
+    await view.takeInviteLink();
+    await settle();
+    expect(container.querySelector<HTMLInputElement>('#ticket-input')?.value).toBe('');
+    expect(container.querySelector('[data-testid="link-filled"]')).toBeNull();
   });
 });
 
