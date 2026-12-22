@@ -5093,6 +5093,10 @@ pub async fn network_mode_set(
         )
         .await?;
     }
+    #[cfg_attr(
+        target_os = "macos",
+        allow(unused_mut, reason = "macOS has no second copy of the mode to keep")
+    )]
     let mut kept = state.network.set_lan_only(args.lan_only).await?;
     // The logon host of a client that hosts by itself reads the account's
     // protected directory, or the copy it was handed.
