@@ -26,19 +26,23 @@ import {
   FOLDER_ICON,
   GRIP_ICON,
   KEYBOARD_ICON,
+  KEYS_ICON,
   MAXIMIZE_ICON,
   MIC_ICON,
   MIC_OFF_ICON,
   MINIMIZE_ICON,
+  POINTER_ICON,
   RECORD_ICON,
   SETTINGS_ICON,
   SOUND_ICON,
   SOUND_OFF_ICON,
   TERMINAL_ICON,
+  TOUCHPAD_ICON,
   monitorNumberIcon,
 } from './icons';
 import { CLIPBOARD_NOTE_MS } from './session-status';
 
+import type { TouchMode } from './view-touch';
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
 
 /** One host monitor as the IPC `monitors_list` returns it. */
@@ -131,9 +135,16 @@ export interface ToolbarCommands {
    * `fps` is the frame rate the same preset asks for; the host holds it under
    * its own display's refresh rate (ADR 0136). `sharp` is the `quality`
    * preset: the host never reduces that picture and gives it a bitrate that
-   * grows with its pixels and frames (ADR 0187).
+   * grows with its pixels and frames (ADR 0187). `maxKbps` is the most the
+   * picture may cost, or `null` for no such limit (ADR 0196).
    */
-  viewSetScale(peer: string, scalePercent: number, fps: number, sharp: boolean): Promise<void>;
+  viewSetScale(
+    peer: string,
+    scalePercent: number,
+    fps: number,
+    sharp: boolean,
+    maxKbps: number | null,
+  ): Promise<void>;
   /**
    * Names the picture size this window will draw, in its own device pixels
    * (§11; ADR 0060).
@@ -205,11 +216,13 @@ export const tauriToolbarCommands: ToolbarCommands = {
     // what the rest of this surface already uses (`since_us`, `code_required`).
     return invoke('monitor_select', { args: { peer, monitor_id: monitorId } });
   },
-  async viewSetScale(peer, scalePercent, fps, sharp) {
+  async viewSetScale(peer, scalePercent, fps, sharp, maxKbps) {
     const { invoke } = await import('@tauri-apps/api/core');
     // `scale_percent`, not `scalePercent`: same snake_case boundary as
     // `monitor_id` above.
-    return invoke('view_set_scale', { args: { peer, scale_percent: scalePercent, fps, sharp } });
+    return invoke('view_set_scale', {
+      args: { peer, scale_percent: scalePercent, fps, sharp, max_kbps: maxKbps },
+    });
   },
   async viewSetSize(peer, width, height) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -229,7 +242,7 @@ export const tauriToolbarCommands: ToolbarCommands = {
 };
 
 /**
- * The three quality presets the guest chooses between (§11; D7, docs/bugs/
+ * The quality presets the guest chooses between (§11; D7, docs/bugs/
  * 13-stream-resolution.md task 4).
  *
  * {@link scalePercentFor} turns one into the ceiling on the picture *this
@@ -241,8 +254,12 @@ export const tauriToolbarCommands: ToolbarCommands = {
  *
  * Naming the tradeoff rather than a pixel count is what lets one choice
  * drive both: "720p at 50 Hz" is two decisions, "balance" is one.
+ *
+ * `economy` is the odd one out: it is about what the connection costs, not
+ * about what it can carry, and is the only one that caps the bitrate too
+ * (ADR 0196).
  */
-export const QUALITY_PRESETS = ['performance', 'balance', 'quality'] as const;
+export const QUALITY_PRESETS = ['economy', 'performance', 'balance', 'quality'] as const;
 export type QualityPreset = (typeof QUALITY_PRESETS)[number];
 
 /**
@@ -264,6 +281,23 @@ const MIN_SCALE_PERCENT = 50;
  */
 const PERFORMANCE_TARGET_HEIGHT = 720;
 
+/** The picture height `economy` aims the stream at (ADR 0196). */
+const ECONOMY_TARGET_HEIGHT = 540;
+
+/**
+ * The most `economy` lets the picture cost, in kilobits a second (ADR 0196):
+ * about 11 MB for a minute in which the whole screen keeps moving, and far
+ * less for ordinary work, where most of the picture stands still.
+ */
+const ECONOMY_MAX_KBPS = 1500;
+
+/**
+ * The largest picture `economy` asks for in pixels (ADR 0196): the percentage
+ * above stops at half the host's own size, which on a 4K host is still 1080
+ * lines, and a zoomed window would otherwise ask for everything the host has.
+ */
+export const ECONOMY_PICTURE_CEILING = { width: 1280, height: 720 } as const;
+
 /**
  * The frame rate each preset asks the host for (ADR 0136, ADR 0187, ADR 0188).
  *
@@ -280,6 +314,7 @@ const PERFORMANCE_TARGET_HEIGHT = 720;
  * v0.0.189 refuse a preset that names more.
  */
 const PRESET_FPS: Record<QualityPreset, number> = {
+  economy: 20,
   performance: 144,
   balance: 60,
   quality: 144,
@@ -288,6 +323,11 @@ const PRESET_FPS: Record<QualityPreset, number> = {
 /** The frame rate `preset` asks the host for (ADR 0136). */
 export function fpsFor(preset: QualityPreset): number {
   return PRESET_FPS[preset];
+}
+
+/** The bitrate ceiling `preset` asks the host for, or `null` (ADR 0196). */
+export function maxKbpsFor(preset: QualityPreset): number | null {
+  return preset === 'economy' ? ECONOMY_MAX_KBPS : null;
 }
 
 /** The percentage of `height` that shows `target` lines, within the floor. */
@@ -303,6 +343,7 @@ function percentForHeight(target: number, height: number): number {
  * at, for a host screen of `monitor`'s size.
  *
  * - `quality` is the host's own resolution, untouched.
+ * - `economy` aims at {@link ECONOMY_TARGET_HEIGHT}.
  * - `performance` aims at {@link PERFORMANCE_TARGET_HEIGHT}.
  * - `balance` aims halfway between the two, so it is a real middle rather
  *   than a second name for one of the ends.
@@ -312,8 +353,8 @@ function percentForHeight(target: number, height: number): number {
  * already at or below a target has nothing to cap and gets 100; one so tall
  * that 720p would need a percentage under the floor (4K) gets the floor
  * itself rather than 100, because a preset picked to spend less must never
- * quietly spend more. The three stay ordered on every screen:
- * `performance` <= `balance` <= `quality`.
+ * quietly spend more. They stay ordered on every screen:
+ * `economy` <= `performance` <= `balance` <= `quality`.
  *
  * A screen this window has not been told the size of yet is the one case
  * with no honest answer, and it gets 100 rather than a guess: a number
@@ -325,6 +366,9 @@ function percentForHeight(target: number, height: number): number {
 export function scalePercentFor(preset: QualityPreset, monitor: MonitorDto | undefined): number {
   if (preset === 'quality' || !monitor) {
     return 100;
+  }
+  if (preset === 'economy') {
+    return percentForHeight(ECONOMY_TARGET_HEIGHT, monitor.height);
   }
   if (preset === 'performance') {
     return percentForHeight(PERFORMANCE_TARGET_HEIGHT, monitor.height);
@@ -540,6 +584,22 @@ export interface ToolbarHooks {
   localCursor(): boolean;
   /** Turns the local cursor overlay on or off. */
   toggleLocalCursor(): void;
+  /**
+   * How fingers drive this window, or `null` while there is no touch screen
+   * to drive it with, in which case neither touch control is shown
+   * (ADR 0196).
+   */
+  touchMode(): TouchMode | null;
+  /** Switches between the two touch modes. */
+  toggleTouchMode(): void;
+  /** Whether the row of extra keys is on screen. */
+  keysVisible(): boolean;
+  /** Shows or hides the row of extra keys. */
+  toggleKeys(): void;
+  /** The preset a new window opens with: the data saver on mobile data. */
+  openingQuality(): QualityPreset;
+  /** The preset is now this one; the window's own picture ceiling follows. */
+  qualityChanged(preset: QualityPreset): void;
   /** Handed the controls above once, at mount. */
   bind(controls: ToolbarControls): void;
 }
@@ -561,6 +621,9 @@ const ICONS = {
   // Keys: Ctrl+Alt+Del is a key press sent to the other machine. The bolt
   // this used to wear said "power" or "fast", not "keys".
   cad: KEYBOARD_ICON,
+  touchTrackpad: TOUCHPAD_ICON,
+  touchDirect: POINTER_ICON,
+  keys: KEYS_ICON,
   fullscreen: MAXIMIZE_ICON,
   fullscreenExit: MINIMIZE_ICON,
   collapse: CHEVRON_UP_ICON,
@@ -601,6 +664,7 @@ export function renderToolbar(
   const chatOn = hooks.chatVisible();
   const filesPending = hooks.filesPending();
   const terminalOn = hooks.terminalVisible();
+  const touchMode = hooks.touchMode();
   // Only worth showing while the panel is closed: with it open the message is
   // already on screen, and a mark next to it would be a second claim about the
   // same thing.
@@ -940,6 +1004,29 @@ export function renderToolbar(
         >
           ${ICONS.cad}
         </button>
+        ${touchMode === null
+          ? html``
+          : html`<button
+                type="button"
+                class="toolbar-btn"
+                data-testid="toolbar-touch-mode"
+                aria-label=${t(locale, `toolbar.touch.${touchMode}`)}
+                title=${t(locale, `toolbar.touch.${touchMode}`)}
+                @click=${() => hooks.toggleTouchMode()}
+              >
+                ${touchMode === 'trackpad' ? ICONS.touchTrackpad : ICONS.touchDirect}
+              </button>
+              <button
+                type="button"
+                class="toolbar-btn ${hooks.keysVisible() ? 'is-active' : ''}"
+                data-testid="toolbar-keys"
+                aria-label=${t(locale, 'toolbar.keys')}
+                title=${t(locale, 'toolbar.keys')}
+                aria-pressed=${hooks.keysVisible() ? 'true' : 'false'}
+                @click=${() => hooks.toggleKeys()}
+              >
+                ${ICONS.keys}
+              </button>`}
         <button
           type="button"
           class="toolbar-btn ${hooks.fullscreen() ? 'is-active' : ''}"
@@ -1030,6 +1117,8 @@ export function mountToolbar(
   clipboardPollIntervalMs = CLIPBOARD_SYNC_POLL_INTERVAL_MS,
 ): () => void {
   const state = new ToolbarState();
+  state.quality = hooks.openingQuality();
+  hooks.qualityChanged(state.quality);
   const root = container.closest('#view') ?? document.body;
 
   const position = { left: TOOLBAR_INSET, top: TOOLBAR_INSET };
@@ -1075,7 +1164,8 @@ export function mountToolbar(
   function sendQuality(): void {
     const scale = scalePercentFor(state.quality, watchedMonitor());
     const sharp = state.quality === 'quality';
-    void commands.viewSetScale(peer, scale, fpsFor(state.quality), sharp).catch(() => {
+    const maxKbps = maxKbpsFor(state.quality);
+    void commands.viewSetScale(peer, scale, fpsFor(state.quality), sharp, maxKbps).catch(() => {
       // The host refused (grant gone, an old peer) or the session ended:
       // the selector keeps showing what was asked for, and the picture
       // simply does not change.
@@ -1282,6 +1372,7 @@ export function mountToolbar(
     },
     pickQuality(preset: QualityPreset): void {
       state.quality = preset;
+      hooks.qualityChanged(preset);
       sendQuality();
       draw();
     },

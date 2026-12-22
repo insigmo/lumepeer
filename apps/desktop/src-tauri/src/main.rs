@@ -679,6 +679,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::view_next_chunk,
         commands::view_cursor,
         commands::view_media_stats,
+        commands::view_host_os,
         commands::input_pointer_move,
         commands::input_press,
         commands::input_wheel,

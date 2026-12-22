@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::consent::Role;
 use crate::constants::{
-    ABR_MIN_SCALE_PERCENT, CHAT_MAX_BYTES, CLIPBOARD_FILE_LIST_MAX_ENTRIES, CLIPBOARD_MAX_BYTES,
-    DEVICE_NAME_MAX_BYTES, DEVICE_OS_MAX_BYTES, DIR_PATH_MAX_BYTES, FILE_NAME_MAX_BYTES,
-    FILE_OFFER_MAX_BYTES, MANIFEST_PATH_MAX_BYTES, MAX_CONTROL_FRAME_BYTES,
+    ABR_MIN_BITRATE_KBPS, ABR_MIN_SCALE_PERCENT, CHAT_MAX_BYTES, CLIPBOARD_FILE_LIST_MAX_ENTRIES,
+    CLIPBOARD_MAX_BYTES, DEVICE_NAME_MAX_BYTES, DEVICE_OS_MAX_BYTES, DIR_PATH_MAX_BYTES,
+    FILE_NAME_MAX_BYTES, FILE_OFFER_MAX_BYTES, MANIFEST_PATH_MAX_BYTES, MAX_CONTROL_FRAME_BYTES,
     MAX_CURSOR_SHAPE_PIXELS, MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES,
     MAX_DISPLAY_MODES_PER_HOST, MAX_ENCODER_CHOICES, MAX_MONITORS_PER_HOST, MAX_STREAM_PIXELS,
     STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_COLS_MAX, TERMINAL_ROWS_MAX,
@@ -363,7 +363,13 @@ pub const PROTOCOL_MAJOR: u16 = 1;
 /// 24: appended [`MessageKind::PeerLicense`] after `EncoderSelect`, for the
 /// paid licenses of ADR 0173. Retired with them (ADR 0186): never sent, and
 /// ignored when it arrives.
-pub const PROTOCOL_MINOR: u16 = 24;
+///
+/// 25: appended [`MessageKind::BitrateCeiling`] after `PeerLicense`: the most
+/// a guest wants its picture to cost, for a phone on mobile data. Gated on the
+/// minor alone, like minor 23: a guest names one only to a host whose
+/// `HelloAck` minor is at least this one. See
+/// `docs/adr/0196-touch-input-and-a-data-saver-preset.md`.
+pub const PROTOCOL_MINOR: u16 = 25;
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::MediaUnavailable`].
@@ -1503,6 +1509,18 @@ pub enum MessageKind {
         /// Whatever an older host put here; never read.
         proof: Vec<u8>,
     },
+    /// Guest to host: never spend more than this on my picture (ADR 0196).
+    /// New in minor 25.
+    ///
+    /// Part of a quality preset, sent between its `StreamScaleRequest` and
+    /// its `QualityAdjust`, and acted on only for a guest holding the `view`
+    /// grant. A ceiling and nothing else: whatever the preset or the link
+    /// asks for below it still stands.
+    BitrateCeiling {
+        /// Kilobits a second, at least `ABR_MIN_BITRATE_KBPS`; 0 lifts the
+        /// ceiling.
+        max_kbps: u32,
+    },
 }
 
 /// One encoder a guest can ask its host to use (ADR 0143).
@@ -1690,7 +1708,8 @@ impl MessageKind {
             | Self::RebootRequest { .. }
             | Self::UnattendedProof { .. }
             | Self::FileOpRequest { .. }
-            | Self::EncoderSelect { .. } => Some(Direction::GuestToHost),
+            | Self::EncoderSelect { .. }
+            | Self::BitrateCeiling { .. } => Some(Direction::GuestToHost),
             // Content between two people, transfers either of them can
             // start, the keepalive, and the ends of things either side can
             // end.
@@ -2438,6 +2457,13 @@ impl MessageEnvelope {
             MessageKind::StreamScaleRequest { scale_percent }
                 if *scale_percent < ABR_MIN_SCALE_PERCENT
                     || *scale_percent > STREAM_SCALE_MAX_PERCENT =>
+            {
+                return Err(CoreError::Malformed);
+            }
+            // Below the ladder's own floor there is no picture to encode, and
+            // no build ever asks for it (ADR 0196).
+            MessageKind::BitrateCeiling { max_kbps }
+                if *max_kbps != 0 && *max_kbps < ABR_MIN_BITRATE_KBPS =>
             {
                 return Err(CoreError::Malformed);
             }
@@ -3797,6 +3823,28 @@ mod tests {
             assert!(
                 matches!(MessageEnvelope::decode(&bytes), Err(CoreError::Malformed)),
                 "scale_percent {scale_percent} outside the range was accepted"
+            );
+        }
+    }
+
+    /// ADR 0196: 0 lifts the ceiling, anything from the ladder's floor up is
+    /// one, and what lies between is malformed. Appended last, guest to host.
+    #[test]
+    fn a_bitrate_ceiling_roundtrips_and_is_malformed_below_the_floor() {
+        for max_kbps in [0, ABR_MIN_BITRATE_KBPS, 1_500, u32::MAX] {
+            let kind = MessageKind::BitrateCeiling { max_kbps };
+            assert_eq!(kind.direction(), Some(Direction::GuestToHost));
+            let original = envelope(kind);
+            let bytes = original.encode().unwrap();
+            assert_eq!(MessageEnvelope::decode(&bytes).unwrap(), original);
+        }
+        for max_kbps in [1, ABR_MIN_BITRATE_KBPS - 1] {
+            let bytes = envelope(MessageKind::BitrateCeiling { max_kbps })
+                .encode()
+                .unwrap();
+            assert!(
+                matches!(MessageEnvelope::decode(&bytes), Err(CoreError::Malformed)),
+                "a ceiling of {max_kbps} kbit/s was accepted"
             );
         }
     }

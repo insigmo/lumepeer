@@ -123,6 +123,9 @@ pub struct EncodeControl {
     /// guest's preset is `quality` (ADR 0187). Its picture is then never
     /// reduced, and its bitrate grows with the pixels and the frames.
     sharp_kbps: Arc<Mutex<Option<u32>>>,
+    /// The most the guest's preset lets this picture cost, in kilobits a
+    /// second, if it named a ceiling (ADR 0196).
+    max_kbps: Arc<Mutex<Option<u32>>>,
     /// The picture size the guest said it will draw, in its own device
     /// pixels, if it asked for one (§11; ADR 0060). `None` is a guest that
     /// never asked, which is the only case that still gets the
@@ -188,6 +191,7 @@ impl EncodeControl {
             manual_cap: Arc::new(Mutex::new(None)),
             fps_cap: Arc::new(Mutex::new(None)),
             sharp_kbps: Arc::new(Mutex::new(None)),
+            max_kbps: Arc::new(Mutex::new(None)),
             size_cap: Arc::new(Mutex::new(None)),
             // Deny until told otherwise: the actor seeds this from the
             // session's live `secure_desktop` grant the moment it accepts the
@@ -349,6 +353,24 @@ impl EncodeControl {
             .sharp_kbps
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = kbps;
+    }
+
+    /// `kbps`, or the ceiling the guest's preset names where that is lower
+    /// (ADR 0196).
+    #[must_use]
+    pub fn under_ceiling(&self, kbps: u32) -> u32 {
+        self.max_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .map_or(kbps, |max| max.min(kbps))
+    }
+
+    /// Sets the most the guest's preset lets this picture cost, or lifts it.
+    pub fn set_max_kbps(&self, max: Option<u32>) {
+        *self
+            .max_kbps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = max;
     }
 
     /// The picture size the guest asked for right now, if any (§11; ADR 0060).
@@ -1506,7 +1528,9 @@ pub(crate) fn spawn_encode_loop_with(
             EncoderConfig {
                 codec,
                 fps: built_fps,
-                ..EncoderConfig::default()
+                // The first keyframe is the largest frame of all, so it too
+                // is held under a data saver's ceiling (ADR 0196).
+                bitrate_kbps: control.under_ceiling(ENCODE_DEFAULT_BITRATE_KBPS),
             },
         ) {
             Ok(built) => built,
@@ -2230,6 +2254,7 @@ pub(crate) fn spawn_encode_loop_with(
                 .map_or(ENCODE_DEFAULT_BITRATE_KBPS, |reference| {
                     sharp_bitrate_kbps(reference, timing.size.0, timing.size.1, preset_fps)
                 });
+            let preset_kbps = control.under_ceiling(preset_kbps);
             let preset = pinned_target(control.manual_cap(), preset_fps, preset_kbps);
             let moved = ceiling_moved.take();
             let settled = match preset {
@@ -4533,6 +4558,19 @@ mod tests {
         control.set_sharp_kbps(None);
         control.set_fps_cap(Some(30));
         assert_eq!(named_fps(&control, 240), 30);
+    }
+
+    /// ADR 0196: a ceiling only ever lowers a bitrate, and lifting it gives
+    /// the preset's own back.
+    #[test]
+    fn a_bitrate_ceiling_only_lowers() {
+        let control = EncodeControl::new(iroh::SecretKey::generate().public(), None);
+        assert_eq!(control.under_ceiling(8_000), 8_000);
+        control.set_max_kbps(Some(1_500));
+        assert_eq!(control.under_ceiling(8_000), 1_500);
+        assert_eq!(control.under_ceiling(900), 900);
+        control.set_max_kbps(None);
+        assert_eq!(control.under_ceiling(8_000), 8_000);
     }
 
     #[test]
@@ -7005,6 +7043,56 @@ mod tests {
         }
         task.abort();
         assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+
+    /// ADR 0196: a ceiling named before the stream opens holds the encoder
+    /// from its first frame, and the preset's pinned bitrate never lifts it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bitrate_ceiling_holds_the_encoder_from_its_first_frame() {
+        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let (dialed, accepted) = tokio::join!(
+            guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
+            host.accept()
+        );
+        let guest_side = dialed.unwrap();
+        let host_side = accepted.unwrap().unwrap();
+        let peer = guest.node_id();
+        let capture: SharedCapture = Arc::new(Mutex::new(CaptureController::new(
+            Box::new(ChangingCapturer),
+            lumepeer_media::capture::CaptureTarget::PrimaryDisplay,
+        )));
+        lock_capture(&capture).add_viewer(peer).unwrap();
+        let control = EncodeControl::new(peer, None);
+        control.set_manual_cap(Some(100));
+        control.set_fps_cap(Some(30));
+        control.set_max_kbps(Some(1_500));
+        let watched = control.clone();
+        let (faults, _faults_rx) = mpsc::channel(4);
+        let task = spawn_encode_loop_with(
+            host_side,
+            capture,
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            VideoCodec::H264,
+            peer,
+            faults,
+            control,
+            |config| {
+                assert_eq!(config.bitrate_kbps, 1_500);
+                Ok(Box::new(StampEncoder { bytes: 500 }) as Box<dyn VideoEncoder>)
+            },
+        );
+        let mut reader = accept_media_stream(&guest_side).await.unwrap();
+        for _ in 0..10 {
+            reader.read_frame().await.unwrap();
+        }
+        task.abort();
+        assert_eq!(watched.target().bitrate_kbps, 1_500);
     }
 
     /// ADR 0144: a frame the encoder skipped is not sent at all.

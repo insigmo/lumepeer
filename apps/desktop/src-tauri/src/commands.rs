@@ -2645,7 +2645,7 @@ pub async fn view_cursor(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Argument of [`view_media_stats`].
+/// Argument of [`view_media_stats`] and [`view_host_os`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct ViewStatsArgs {
     /// Pseudonymized label of the host being watched.
@@ -2669,6 +2669,23 @@ pub async fn view_media_stats(
 ) -> Result<lumepeer_runtime::media_stats::MediaStatsSnapshot, IpcError> {
     check_view_window(&window, &args.peer)?;
     Ok(state.network.view_media_stats(&args.peer)?)
+}
+
+/// The operating system the watched host says it runs (ADR 0121), so the
+/// window can offer a finger that system's own modifier keys (ADR 0196).
+/// `None` until the host has said, and for a host too old to say.
+///
+/// # Errors
+/// Rejects calls from anything but this peer's own view window; [`IpcError`]
+/// if no such view exists.
+#[tauri::command]
+pub async fn view_host_os(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: ViewStatsArgs,
+) -> Result<Option<String>, IpcError> {
+    check_view_window(&window, &args.peer)?;
+    Ok(state.network.host_os(args.peer).await?)
 }
 
 /// Forwards absolute pointer motion to the host being watched (§11).
@@ -4069,6 +4086,9 @@ pub struct ViewSetScaleArgs {
     /// Whether the preset is `quality`, which the host never reduces and
     /// gives a bitrate that grows with the picture (ADR 0187).
     pub sharp: bool,
+    /// The most the picture may cost, in kilobits a second, for the data
+    /// saver (ADR 0196).
+    pub max_kbps: Option<u32>,
 }
 
 /// Guest side: caps the picture at `scale_percent` of the host's own
@@ -4090,7 +4110,13 @@ pub async fn view_set_scale(
     check_view_window(&window, &args.peer)?;
     state
         .network
-        .set_stream_scale(args.peer, args.scale_percent, args.fps, args.sharp)
+        .set_stream_scale(
+            args.peer,
+            args.scale_percent,
+            args.fps,
+            args.sharp,
+            args.max_kbps,
+        )
         .await?;
     Ok(())
 }

@@ -34,6 +34,16 @@
         /* Middle-button drag pans. Without this the browser's own autoscroll
            takes the gesture first and the pan never happens. */
         overscroll-behavior: contain;
+        /* Every touch gesture on the picture is `TouchInput`'s (ADR 0196):
+           without this the browser takes a swipe for scrolling, or a pinch
+           for zooming the page, and cancels the pointer half way. */
+        touch-action: none;
+      }
+      #chat-panel,
+      #terminal-panel,
+      #toolbar-root,
+      #overlay {
+        touch-action: auto;
       }
       #screen {
         /* Placed by `applyLayout` from the window's corner (a translate), not
@@ -340,6 +350,9 @@
 
       .toolbar {
         display: inline-flex;
+        flex-wrap: wrap;
+        max-width: calc(100vw - 16px);
+        box-sizing: border-box;
         align-items: center;
         gap: 0.15rem;
         padding: 0.25rem;
@@ -407,6 +420,10 @@
         pointer-events: none;
       }
       .toolbar-pop {
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        max-height: calc(100vh - 5rem);
+        overflow-y: auto;
         position: absolute;
         inset-block-start: calc(100% + 0.4rem);
         inset-inline-start: 0;
@@ -562,6 +579,96 @@
         border-color: var(--focus);
         background: var(--accent-soft);
       }
+      /* The keys a finger has no keyboard for (ADR 0196), along the bottom of
+         the picture. Each row scrolls sideways rather than wraps: a second
+         line of keys would cost a phone a fifth of its picture. */
+      #keys-panel {
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: 0;
+        padding: 0.25rem;
+        background: color-mix(in srgb, var(--raised) 94%, transparent);
+        border-block-start: 1px solid var(--border);
+        touch-action: pan-x;
+      }
+      #keys-panel[hidden] {
+        display: none;
+      }
+      .keys-row {
+        display: flex;
+        gap: 0.25rem;
+        padding: 0.15rem;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .keys-btn {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 2.75rem;
+        height: 2.75rem;
+        padding: 0 0.6rem;
+        background: var(--control-bg);
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-key);
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .keys-btn:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+      /* Held for the next key only, against held until tapped again: the
+         second is filled, because forgetting it is the one that hurts. */
+      .keys-btn.is-armed {
+        background: var(--accent-soft-strong);
+        border-color: var(--focus);
+      }
+      .keys-btn.is-locked {
+        background: var(--accent);
+        color: var(--on-accent);
+        border-color: var(--accent);
+      }
+      .keys-btn svg {
+        width: 1.25rem;
+        height: 1.25rem;
+        pointer-events: none;
+      }
+      /* The field the device's keyboard types into. On screen, or no keyboard
+         comes up for it, and at 16px, or a phone zooms the page to it. */
+      .keys-field {
+        position: absolute;
+        inset-block-end: 0;
+        inset-inline-start: 0;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        resize: none;
+        font-size: 16px;
+        pointer-events: none;
+      }
+      @media (pointer: coarse) {
+        .toolbar-btn {
+          width: 2.75rem;
+          height: 2.75rem;
+        }
+        .toolbar-pop-row,
+        .toolbar-pop select {
+          min-height: 2.75rem;
+        }
+        .toolbar-zoom button {
+          width: 2.75rem;
+          height: 2.75rem;
+        }
+        .toolbar-handle {
+          touch-action: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -576,6 +683,10 @@
       <div id="recording-indicator"></div>
       <!-- Video statistics (Ctrl+Alt+S by default): hidden until asked for. -->
       <div id="stats-overlay" hidden></div>
+      <!-- Extra keys for a touch screen (ADR 0196): hidden until asked for.
+           Before the chat and the terminal, which open over it: both are
+           typed into with the device's own keyboard. -->
+      <div id="keys-panel" hidden></div>
       <aside id="chat-panel" class="chat-panel" hidden></aside>
       <!-- The terminal (ADR 0079). Two elements rather than one: `xterm.js`
            owns `#terminal-screen` outright and a re-render would destroy it,

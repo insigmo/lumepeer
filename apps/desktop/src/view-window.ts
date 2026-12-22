@@ -406,6 +406,27 @@ export function zoomBy(
   };
 }
 
+/**
+ * The layout for a frame of a new size that keeps the picture as large on
+ * screen as it was.
+ *
+ * Only `scaled` needs it: its scale counts device pixels for each *frame*
+ * pixel, and leaving `fit` is itself what makes the host send a larger frame
+ * ({@link streamSizeFor}), so without this the picture jumps a moment after
+ * every zoom that starts from a fitted window (ADR 0196).
+ */
+export function keepPictureSize(
+  layout: ViewLayout,
+  previous: { width: number; height: number },
+  next: { width: number; height: number },
+): ViewLayout {
+  if (layout.mode !== 'scaled' || previous.width <= 0 || next.width <= 0) {
+    return layout;
+  }
+  const scale = clamp((layout.scale * previous.width) / next.width, MIN_SCALE, MAX_SCALE);
+  return { ...layout, scale };
+}
+
 /** The next mode in {@link DISPLAY_MODES}, wrapping round. */
 export function nextDisplayMode(mode: DisplayMode): DisplayMode {
   const index = DISPLAY_MODES.indexOf(mode);
@@ -642,10 +663,10 @@ export interface InputSink {
 }
 
 /** Modifier bits, matching the order the host reads them back out. */
-const MODIFIER_SHIFT = 1;
-const MODIFIER_CTRL = 2;
-const MODIFIER_ALT = 4;
-const MODIFIER_META = 8;
+export const MODIFIER_SHIFT = 1;
+export const MODIFIER_CTRL = 2;
+export const MODIFIER_ALT = 4;
+export const MODIFIER_META = 8;
 
 function modifiersOf(event: MouseEvent | KeyboardEvent | WheelEvent): number {
   return (
@@ -910,6 +931,15 @@ export function isLocalTextTarget(target: EventTarget | null): boolean {
 }
 
 /**
+ * Whether a finger made this event. Those are gestures, read as a whole by
+ * `TouchInput` (`view-touch.ts`, ADR 0196); a mouse and a pen point at one
+ * pixel and are forwarded as they come.
+ */
+export function isTouch(event: PointerEvent): boolean {
+  return event.pointerType === 'touch';
+}
+
+/**
  * Owner of the view window's pointer and keyboard listeners.
  *
  * Listeners are attached on `setEnabled(true)` and fully removed on
@@ -936,6 +966,9 @@ export class ViewInput {
   private readonly held = new Map<string, { logical: number; scancode: number }>();
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (isTouch(event)) {
+      return;
+    }
     const remote = remotePointer(event.clientX, event.clientY, this.geometry());
     // Outside the picture: there is no remote pixel under the pointer, and
     // reporting the nearest edge would be a move the operator did not make.
@@ -949,7 +982,7 @@ export class ViewInput {
     // A pan gesture — the middle button over a picture larger than the
     // window, or space with the left button — is claimed by `installPan` in
     // the capture phase before this listener runs, and stays local.
-    if (event.defaultPrevented) {
+    if (event.defaultPrevented || isTouch(event)) {
       return;
     }
     // A middle press that reaches the host must not also start the
@@ -961,7 +994,7 @@ export class ViewInput {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (event.defaultPrevented) {
+    if (event.defaultPrevented || isTouch(event)) {
       return;
     }
     this.sink.press(logicalOfButton(event.button), 0, modifiersOf(event), false);
