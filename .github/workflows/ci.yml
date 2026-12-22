@@ -217,6 +217,7 @@ jobs:
       # legal/*.md is one legal.json defines, and the installer's RTF comes
       # out pure ASCII. Placeholders still in legal.json only warn.
       - run: node ci/render-legal.mjs --check
+      - run: node ci/check-readmes.mjs
 
   media:
     name: media backends (linux)

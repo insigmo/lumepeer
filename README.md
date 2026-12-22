@@ -1,5 +1,7 @@
 # Lumepeer
 
+**English** · [Русский](docs/readme/README.ru.md) · [Deutsch](docs/readme/README.de.md) · [Français](docs/readme/README.fr.md) · [Español](docs/readme/README.es.md) · [Português](docs/readme/README.pt.md) · [日本語](docs/readme/README.ja.md) · [简体中文](docs/readme/README.zh.md) · [Українська](docs/readme/README.uk.md) · [Polski](docs/readme/README.pl.md) · [Türkçe](docs/readme/README.tr.md) · [Italiano](docs/readme/README.it.md) · [العربية](docs/readme/README.ar.md)
+
 **Your other computer, right in front of you. Free, direct and hard to block.**
 
 * **Completely free.** No paid version, no time limits, no account.
