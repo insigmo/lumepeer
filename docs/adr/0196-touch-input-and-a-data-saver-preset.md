@@ -93,6 +93,16 @@ frame rate.
 On the host the ceiling lowers both the preset's bitrate and the one the encoder
 is built with, because the first keyframe is the largest frame of all.
 
+Measured with the rig of ADR 0200 on a scrolling 1920x1080 picture about as hard
+as a film, H.264, through a relay: a host with an AMD encoder sent 970 kbit/s at
+960x540 and 20 frames a second, against 8 to 15 Mbit/s on the ordinary preset; a
+host with an NVIDIA encoder 440 kbit/s against 7.5 Mbit/s.
+
+The ceiling is what the encoder is asked for, and AMD's H.264 encoder does not
+always obey: on pure noise it sent 4.2 Mbit/s under this preset, and on the
+ordinary one it went over its target by half on the film-like picture too. The
+same card's H.265 encoder kept to its target.
+
 ### A notch is one click on X11
 
 An X11 host pressed its wheel button once for every unit of the wheel message.
