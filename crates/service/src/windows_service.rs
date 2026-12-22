@@ -25,7 +25,7 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+    FILE_FLAGS_AND_ATTRIBUTES, FlushFileBuffers, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
@@ -352,6 +352,12 @@ fn accept_and_serve(
     // SAFETY: `reply` and `written` are live and owned for the call.
     unsafe {
         let _ = WriteFile(pipe, Some(&reply), Some(&raw mut written), None);
+        // Disconnecting throws away whatever the client has not read yet, so
+        // without this wait a client the scheduler held up for a moment got
+        // ERROR_PIPE_NOT_CONNECTED in place of its answer. A client that never
+        // reads holds the endpoint no longer than one that never writes could
+        // already hold the read above: until it closes its end.
+        let _ = FlushFileBuffers(pipe);
         let _ = DisconnectNamedPipe(pipe);
     }
     true

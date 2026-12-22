@@ -97,6 +97,10 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Which of two releases is newer, on every platform: the update check takes
+# each manifest whole and compares for itself (ADR 0190), and so does the
+# session host's own updater. Already in `Cargo.lock` through the updater plugin.
+semver = "1"
 
 # Linux gets real capture unconditionally rather than through the
 # capture-x11 pass-through above, so a Linux build never has to remember to
@@ -124,7 +128,6 @@ data-encoding.workspace = true
 minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-semver = "1"
 
 [target.'cfg(unix)'.dependencies]
 # `geteuid` for the sign-in screen host's "runs as root" check (ADR 0151).
