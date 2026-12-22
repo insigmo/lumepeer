@@ -746,6 +746,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::view_keyboard_grab,
         commands::host_display_modes,
         commands::host_display_set_mode,
+        commands::host_virtual_display,
+        commands::host_virtual_display_request,
+        commands::host_virtual_display_remove,
         commands::recordings_list,
         commands::recording_export,
         commands::audit_list,
@@ -1051,12 +1054,34 @@ fn main() {
             }
         })
         .invoke_handler(invoke_handler())
-        .run(context())
+        .build(context())
         .unwrap_or_else(|error| {
             eprintln!("fatal: failed to start the application: {error}");
             std::process::exit(1);
+        })
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                take_virtual_display_away(app);
+            }
         });
 }
+
+/// The process ends without unwinding, and an X server keeps the display it
+/// was told to light (ADR 0197).
+fn take_virtual_display_away(app: &tauri::AppHandle) {
+    use tauri::Manager as _;
+
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let network = state.network.clone();
+    let _ = tauri::async_runtime::block_on(async move {
+        tokio::time::timeout(EXIT_WAIT, network.virtual_display_remove()).await
+    });
+}
+
+/// How long quitting may wait for that.
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests {

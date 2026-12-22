@@ -53,6 +53,7 @@ function fakeCommands(): ToolbarCommands & {
   viewSetSize: ReturnType<typeof vi.fn>;
   hostDisplayModes: ReturnType<typeof vi.fn>;
   hostDisplaySetMode: ReturnType<typeof vi.fn>;
+  hostVirtualDisplay: ReturnType<typeof vi.fn>;
 } {
   const commands = {
     micToggle: vi.fn().mockResolvedValue(undefined),
@@ -67,6 +68,9 @@ function fakeCommands(): ToolbarCommands & {
     viewSetSize: vi.fn().mockResolvedValue(undefined),
     hostDisplayModes: vi.fn().mockResolvedValue({ modes: [], reason: null }),
     hostDisplaySetMode: vi.fn().mockResolvedValue(undefined),
+    hostVirtualDisplay: vi.fn().mockResolvedValue({ state: 'offered' }),
+    hostVirtualDisplayRequest: vi.fn().mockResolvedValue(undefined),
+    hostVirtualDisplayRemove: vi.fn().mockResolvedValue(undefined),
   };
   return commands;
 }
@@ -118,6 +122,7 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     toggleTouchMode: () => {},
     keysVisible: () => false,
     toggleKeys: () => {},
+    windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},
     bind: (controls) => {
@@ -168,6 +173,7 @@ function draw(
       state.hostResolution = key;
       draw(state, commands, hooks);
     },
+    fitHostScreen: () => {},
     zoomBy: () => {},
     beginDrag: () => {},
     nudge: () => {},
@@ -195,6 +201,7 @@ function noopActions(): Parameters<typeof renderToolbar>[4] {
     pickMonitor: () => {},
     pickQuality: () => {},
     pickHostResolution: () => {},
+    fitHostScreen: () => {},
     zoomBy: () => {},
     beginDrag: () => {},
     nudge: () => {},
@@ -1143,6 +1150,66 @@ describe("the toolbar's Sound button (ADR 0171)", () => {
       expect(sound()?.getAttribute('aria-pressed')).toBe('true');
     } finally {
       stop();
+    }
+  });
+});
+
+describe('the switch that fits the host screen to this window (ADR 0197)', () => {
+  const find = (id: string): HTMLElement | null =>
+    container.querySelector(`[data-testid="${id}"]`);
+  const openSettings = (): void => find('toolbar-settings')?.click();
+
+  it('asks for a screen of this size, and follows the host to it', async () => {
+    const commands = fakeCommands();
+    const stop = mountToolbar(container, 'en', 'host-ab12', commands, fakeHooks());
+    try {
+      openSettings();
+      const box = (): HTMLInputElement => find('toolbar-fit-host') as HTMLInputElement;
+      await vi.waitFor(() => expect(box().disabled).toBe(false));
+      expect(find('toolbar-host-resolution-warning')).not.toBeNull();
+      commands.hostVirtualDisplay.mockResolvedValue({
+        state: 'ready',
+        monitor_id: 1,
+        width: 1280,
+        height: 720,
+      });
+      commands.monitorsList.mockClear();
+      box().click();
+      expect(commands.hostVirtualDisplayRequest).toHaveBeenCalledWith('host-ab12', {
+        width: 1280,
+        height: 720,
+        scalePercent: 100,
+      });
+      expect(find('toolbar-fit-host-note')?.textContent?.trim()).toBe(
+        t('en', 'toolbar.fitHost.starting'),
+      );
+      // The list is asked for again, and there is no resolution to pick on a
+      // screen whose size is the window's.
+      await vi.waitFor(() => expect(commands.monitorsList).toHaveBeenCalled(), 3000);
+      expect(find('toolbar-host-resolution-warning')).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it('says why there is none to switch on', async () => {
+    for (const [status, note] of [
+      [null, 'toolbar.fitHost.tooOld'],
+      [{ state: 'unavailable', reason: 'not_granted' }, 'toolbar.fitHost.notGranted'],
+      [{ state: 'unavailable', reason: 'in_use' }, 'toolbar.fitHost.inUse'],
+    ] as const) {
+      const commands = fakeCommands();
+      commands.hostVirtualDisplay.mockResolvedValue(status);
+      const stop = mountToolbar(container, 'en', 'host-ab12', commands, fakeHooks());
+      try {
+        openSettings();
+        await vi.waitFor(() =>
+          expect(find('toolbar-fit-host-note')?.textContent?.trim()).toBe(t('en', note)),
+        );
+        expect((find('toolbar-fit-host') as HTMLInputElement).disabled).toBe(true);
+      } finally {
+        stop();
+      }
     }
   });
 });

@@ -92,6 +92,14 @@ pub struct Grants {
     /// bad mode can strand the host operator in front of a broken screen —
     /// so it stays separately revocable once the session is running.
     pub display_mode: bool,
+    /// Give the host a monitor that exists only in software, and take it away
+    /// again (ADR 0197).
+    ///
+    /// Not implied by `display_mode`: switching a mode changes a screen that
+    /// is there, and this one adds a screen, onto which the host's windows may
+    /// move. It goes with the session that asked for it. Carried by
+    /// [`Role::FullControl`] alone and separately revocable.
+    pub virtual_display: bool,
     /// See the host's secure desktop (UAC prompt, lock screen, fast user
     /// switch) instead of the honest "can't see this" message
     /// (`docs/bugs/15-secure-desktop-capture.md`, ADR 0049, ADR 0056).
@@ -166,7 +174,7 @@ pub struct Grants {
     pub reboot: bool,
 }
 
-/// One of the eleven grants a host may toggle on a session that is already
+/// One of the twelve grants a host may toggle on a session that is already
 /// running, without changing its role (§8.2).
 ///
 /// `view` and `input` are deliberately absent: they follow from [`Role`] and
@@ -188,6 +196,8 @@ pub enum IndependentGrant {
     /// Switch the host's own physical display mode (docs/bugs/
     /// 16-host-display-mode.md; ADR 0048).
     DisplayMode,
+    /// Add a monitor in software and remove it (ADR 0197).
+    VirtualDisplay,
     /// See the host's secure desktop (ADR 0049).
     SecureDesktop,
     /// Inject input into the host's secure desktop (ADR 0057).
@@ -237,6 +247,9 @@ impl Grants {
             file_browse: full,
             recording: full,
             display_mode: full,
+            // Full control and nothing below it (ADR 0197): it moves windows
+            // on the host's desktop, which watching never does.
+            virtual_display: full,
             // No role, full control included (ADR 0078, amendment of
             // 2026-11-28): no screen lets the host name a tunnel address, so
             // the grant would promise something nothing can deliver. Giving
@@ -268,7 +281,7 @@ impl Grants {
     /// Whether `which` is currently held.
     #[must_use]
     pub const fn get(self, which: IndependentGrant) -> bool {
-        // Exhaustive on purpose, with no `_` arm: a twelfth permission must
+        // Exhaustive on purpose, with no `_` arm: a thirteenth permission must
         // not be able to appear and silently read as denied here (§2.2).
         match which {
             IndependentGrant::ClipboardRead => self.clipboard_read,
@@ -277,6 +290,7 @@ impl Grants {
             IndependentGrant::FileBrowse => self.file_browse,
             IndependentGrant::Recording => self.recording,
             IndependentGrant::DisplayMode => self.display_mode,
+            IndependentGrant::VirtualDisplay => self.virtual_display,
             IndependentGrant::SecureDesktop => self.secure_desktop,
             IndependentGrant::SecureDesktopInput => self.secure_desktop_input,
             IndependentGrant::Tunnel => self.tunnel,
@@ -311,6 +325,7 @@ impl Grants {
             IndependentGrant::FileBrowse => self.file_browse = allowed,
             IndependentGrant::Recording => self.recording = allowed,
             IndependentGrant::DisplayMode => self.display_mode = allowed,
+            IndependentGrant::VirtualDisplay => self.virtual_display = allowed,
             IndependentGrant::SecureDesktop => self.secure_desktop = allowed,
             IndependentGrant::SecureDesktopInput => self.secure_desktop_input = allowed,
             IndependentGrant::Tunnel => self.tunnel = allowed,
@@ -703,6 +718,7 @@ mod tests {
         assert!(grants.file_browse);
         assert!(grants.recording);
         assert!(grants.display_mode);
+        assert!(grants.virtual_display);
         assert!(grants.secure_desktop);
         // Except a tunnel: no role hands that out (ADR 0078, amendment of
         // 2026-11-28).
@@ -726,6 +742,7 @@ mod tests {
             assert!(!lesser.file_browse);
             assert!(!lesser.recording);
             assert!(!lesser.display_mode);
+            assert!(!lesser.virtual_display);
             assert!(lesser.secure_desktop);
             assert!(!lesser.secure_desktop_input);
             assert!(!lesser.tunnel);
@@ -830,6 +847,7 @@ mod tests {
             file_browse,
             recording,
             display_mode,
+            virtual_display,
             secure_desktop,
             tunnel,
             terminal,
@@ -855,6 +873,8 @@ mod tests {
         assert!(recording);
         // `consent.full.displayMode` (ADR 0048).
         assert!(display_mode);
+        // `consent.full.virtualDisplay` (ADR 0197).
+        assert!(virtual_display);
         // Not on the list, because full control does not carry it (ADR 0078,
         // amendment of 2026-11-28).
         assert!(!tunnel);
@@ -934,6 +954,22 @@ mod tests {
         full.set(IndependentGrant::DisplayMode, false);
         assert!(!full.get(IndependentGrant::DisplayMode));
         assert!(full.get(IndependentGrant::SecureDesktop));
+    }
+
+    /// ADR 0197: adding a screen is not something switching a mode implies,
+    /// nor the other way round.
+    #[test]
+    fn virtual_display_and_display_mode_move_apart() {
+        let mut grants = Grants::from_role(Role::ViewOnly);
+        grants.set(IndependentGrant::VirtualDisplay, true);
+        assert!(grants.get(IndependentGrant::VirtualDisplay));
+        assert!(!grants.get(IndependentGrant::DisplayMode));
+
+        let mut full = Grants::from_role(Role::FullControl);
+        full.set(IndependentGrant::VirtualDisplay, false);
+        assert!(!full.get(IndependentGrant::VirtualDisplay));
+        assert!(full.get(IndependentGrant::DisplayMode));
+        assert!(full.view && full.input);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-virtual-display-remove"
+description = "Enables the host_virtual_display_remove command without any pre-configured scope."
+commands.allow = ["host_virtual_display_remove"]
+
+[[permission]]
+identifier = "deny-host-virtual-display-remove"
+description = "Denies the host_virtual_display_remove command without any pre-configured scope."
+commands.deny = ["host_virtual_display_remove"]

@@ -18,6 +18,7 @@ use crate::constants::{
     UNATTENDED_PROOF_MAX_MEMORY_KIB, UNATTENDED_PROOF_MAX_MESSAGE_BYTES,
     UNATTENDED_PROOF_MAX_OUTPUT_BYTES, UNATTENDED_PROOF_MAX_SALT_BYTES,
     UNATTENDED_PROOF_MIN_OUTPUT_BYTES, UNATTENDED_PROOF_MIN_SALT_BYTES,
+    VIRTUAL_DISPLAY_MAX_REFRESH_HZ, VIRTUAL_DISPLAY_MAX_SCALE_PERCENT, VIRTUAL_DISPLAY_MIN_PX,
 };
 use crate::error::{CoreError, Result};
 use crate::wake::WakeTarget;
@@ -375,7 +376,14 @@ pub const PROTOCOL_MAJOR: u16 = 1;
 /// says which network cards it can be woken through. Gated on the minor alone,
 /// in both directions, like minor 21. See
 /// `docs/adr/0193-a-sleeping-machine-is-woken-from-its-own-network.md`.
-pub const PROTOCOL_MINOR: u16 = 26;
+///
+/// 27: appended [`MessageKind::VirtualDisplayRequest`],
+/// [`MessageKind::VirtualDisplayRemove`] and
+/// [`MessageKind::VirtualDisplayStatus`] after `WakeTargets`: a guest asks for
+/// a monitor that exists only in software. Gated on the minor alone, in both
+/// directions, like minor 23. See
+/// `docs/adr/0197-a-host-can-be-given-a-virtual-display.md`.
+pub const PROTOCOL_MINOR: u16 = 27;
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::MediaUnavailable`].
@@ -1539,6 +1547,69 @@ pub enum MessageKind {
         /// such card sends nothing.
         targets: Vec<WakeTarget>,
     },
+    /// Guest to host: give this machine a monitor that exists only in
+    /// software and show it to me (ADR 0197). New in minor 27.
+    ///
+    /// Acted on only for a guest holding the `virtual_display` grant. Asked
+    /// again while this guest's display is there, it changes that one's size:
+    /// a host has at most one. The display goes with the session.
+    VirtualDisplayRequest {
+        /// Width in pixels, at least `VIRTUAL_DISPLAY_MIN_PX`.
+        width: u32,
+        /// Height in pixels, at least `VIRTUAL_DISPLAY_MIN_PX`.
+        height: u32,
+        /// The guest's own scale, 100 to `VIRTUAL_DISPLAY_MAX_SCALE_PERCENT`.
+        /// A wish: a host that cannot scale a display makes it at 100.
+        scale_percent: u32,
+        /// Refresh rate, 1 to `VIRTUAL_DISPLAY_MAX_REFRESH_HZ`.
+        refresh_hz: u32,
+    },
+    /// Guest to host: take my virtual display away again (ADR 0197). New in
+    /// minor 27.
+    VirtualDisplayRemove,
+    /// Host to guest: where the virtual display stands (ADR 0197). New in
+    /// minor 27.
+    ///
+    /// Said with the grant that made the guest a viewer, whenever the
+    /// `virtual_display` grant moves, and as the answer to the two requests
+    /// above.
+    VirtualDisplayStatus(VirtualDisplayStatus),
+}
+
+/// What a host says about its virtual display (ADR 0197).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VirtualDisplayStatus {
+    /// There is none, and this guest may ask for one.
+    Offered,
+    /// Asked for, and the system has not made it yet.
+    Starting,
+    /// It is there, and it is what the guest is being shown.
+    Ready {
+        /// Its id in the `MonitorsList` sent right before this.
+        monitor_id: u32,
+        /// Width in pixels, as made: not always as asked.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+    },
+    /// There is none, for this reason.
+    Unavailable(VirtualDisplayUnavailableReason),
+}
+
+/// Why a host has no virtual display for a guest (ADR 0197).
+///
+/// A closed set for the reason [`DisplayModeUnavailableReason`] is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VirtualDisplayUnavailableReason {
+    /// This guest does not hold the `virtual_display` grant.
+    NotGranted,
+    /// This desktop has no way to make one.
+    PlatformUnsupported,
+    /// The one display there can be is another guest's, or was made on the
+    /// host itself.
+    InUse,
+    /// The system, or the person at its screen, said no.
+    Refused,
 }
 
 /// One encoder a guest can ask its host to use (ADR 0143).
@@ -1700,7 +1771,8 @@ impl MessageKind {
             | Self::SessionGrants { .. }
             | Self::UnattendedProofChallenge { .. }
             | Self::FileOpResult { .. }
-            | Self::EncoderOptions { .. } => Some(Direction::HostToGuest),
+            | Self::EncoderOptions { .. }
+            | Self::VirtualDisplayStatus(_) => Some(Direction::HostToGuest),
             // The guest's requests: everything that asks the host to do
             // something to its own machine.
             Self::Hello { .. }
@@ -1727,7 +1799,9 @@ impl MessageKind {
             | Self::UnattendedProof { .. }
             | Self::FileOpRequest { .. }
             | Self::EncoderSelect { .. }
-            | Self::BitrateCeiling { .. } => Some(Direction::GuestToHost),
+            | Self::BitrateCeiling { .. }
+            | Self::VirtualDisplayRequest { .. }
+            | Self::VirtualDisplayRemove => Some(Direction::GuestToHost),
             // Content between two people, transfers either of them can
             // start, the keepalive, and the ends of things either side can
             // end.
@@ -2493,6 +2567,28 @@ impl MessageEnvelope {
             MessageKind::BitrateCeiling { max_kbps }
                 if *max_kbps != 0 && *max_kbps < ABR_MIN_BITRATE_KBPS =>
             {
+                return Err(CoreError::Malformed);
+            }
+            // The host hands these to a display driver (ADR 0197), so both
+            // axes are bounded, and so is the product, as for a stream size.
+            MessageKind::VirtualDisplayRequest {
+                width,
+                height,
+                scale_percent,
+                refresh_hz,
+            } if *width < VIRTUAL_DISPLAY_MIN_PX
+                || *height < VIRTUAL_DISPLAY_MIN_PX
+                || (*width as usize).saturating_mul(*height as usize) > MAX_STREAM_PIXELS
+                || !(100..=VIRTUAL_DISPLAY_MAX_SCALE_PERCENT).contains(scale_percent)
+                || !(1..=VIRTUAL_DISPLAY_MAX_REFRESH_HZ).contains(refresh_hz) =>
+            {
+                return Err(CoreError::Malformed);
+            }
+            MessageKind::VirtualDisplayStatus(VirtualDisplayStatus::Ready {
+                width,
+                height,
+                ..
+            }) if *width == 0 || *height == 0 => {
                 return Err(CoreError::Malformed);
             }
             // The same untrusted-number rule one message down, on a value the
@@ -3876,6 +3972,66 @@ mod tests {
             assert!(
                 matches!(MessageEnvelope::decode(&bytes), Err(CoreError::Malformed)),
                 "a ceiling of {max_kbps} kbit/s was accepted"
+            );
+        }
+    }
+
+    /// ADR 0197: every number of the request is bounded before a display
+    /// driver sees it, and each message runs one way only.
+    #[test]
+    fn a_virtual_display_request_is_malformed_outside_its_range() {
+        let request =
+            |width, height, scale_percent, refresh_hz| MessageKind::VirtualDisplayRequest {
+                width,
+                height,
+                scale_percent,
+                refresh_hz,
+            };
+        let ready = |width| {
+            MessageKind::VirtualDisplayStatus(VirtualDisplayStatus::Ready {
+                monitor_id: 1,
+                width,
+                height: 1_080,
+            })
+        };
+        for (kind, direction) in [
+            (
+                request(VIRTUAL_DISPLAY_MIN_PX, VIRTUAL_DISPLAY_MIN_PX, 100, 1),
+                Direction::GuestToHost,
+            ),
+            (
+                request(5_120, 2_880, 400, VIRTUAL_DISPLAY_MAX_REFRESH_HZ),
+                Direction::GuestToHost,
+            ),
+            (MessageKind::VirtualDisplayRemove, Direction::GuestToHost),
+            (ready(1_920), Direction::HostToGuest),
+            (
+                MessageKind::VirtualDisplayStatus(VirtualDisplayStatus::Unavailable(
+                    VirtualDisplayUnavailableReason::InUse,
+                )),
+                Direction::HostToGuest,
+            ),
+        ] {
+            assert_eq!(kind.direction(), Some(direction), "{kind:?}");
+            let original = envelope(kind);
+            let bytes = original.encode().unwrap();
+            assert_eq!(MessageEnvelope::decode(&bytes).unwrap(), original);
+        }
+        for kind in [
+            request(VIRTUAL_DISPLAY_MIN_PX - 1, 1_080, 100, 60),
+            request(1_920, 0, 100, 60),
+            request(40_000, 480, 100, 60),
+            request(u32::MAX, u32::MAX, 100, 60),
+            request(1_920, 1_080, 99, 60),
+            request(1_920, 1_080, 401, 60),
+            request(1_920, 1_080, 100, 0),
+            request(1_920, 1_080, 100, VIRTUAL_DISPLAY_MAX_REFRESH_HZ + 1),
+            ready(0),
+        ] {
+            let bytes = envelope(kind.clone()).encode().unwrap();
+            assert!(
+                matches!(MessageEnvelope::decode(&bytes), Err(CoreError::Malformed)),
+                "{kind:?} was accepted"
             );
         }
     }

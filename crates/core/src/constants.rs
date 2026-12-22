@@ -91,6 +91,23 @@ pub const MAX_STREAM_PIXELS: usize = 5120 * 2880;
 /// below this a desktop is not a picture of anything, and an encoder handed a
 /// two-pixel axis fails the frame instead of producing a smaller one.
 pub const STREAM_SIZE_MIN_PX: u32 = 160;
+/// Smallest virtual display, per axis (ADR 0197): below this no desktop is
+/// usable, and some refuse the mode outright.
+pub const VIRTUAL_DISPLAY_MIN_PX: u32 = 480;
+/// Highest refresh rate a virtual display may be asked for, in Hz (ADR 0197).
+///
+/// A bound on an untrusted peer's number, and more than a guest can be sent.
+pub const VIRTUAL_DISPLAY_MAX_REFRESH_HZ: u32 = 240;
+/// Largest scale a virtual display may be asked for, in percent (ADR 0197).
+pub const VIRTUAL_DISPLAY_MAX_SCALE_PERCENT: u32 = 400;
+/// How often a host looks whether a virtual display it asked the system for
+/// has appeared (ADR 0197).
+pub const VIRTUAL_DISPLAY_CHECK_MS: u64 = 250;
+/// How long it keeps looking before it gives the display up (ADR 0197).
+///
+/// On Wayland the desktop asks the person at the screen first, so this is a
+/// time for somebody to read a dialog, not for a driver to answer.
+pub const VIRTUAL_DISPLAY_START_TIMEOUT_SECS: u64 = 120;
 /// Pause between redial attempts inside the one media recovery pass bounded by
 /// [`RECONNECT_WINDOW_SECS`]. Not a second reconnect window: it only keeps a
 /// host that refuses instantly from turning that window into a busy loop.

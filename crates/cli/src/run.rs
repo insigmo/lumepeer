@@ -18,6 +18,12 @@ const WAKE_POLL: Duration = Duration::from_secs(5);
 /// sleep and find its network.
 const WAKE_CHECKS: u32 = 18;
 
+/// Pause between two looks at a display that is being made.
+const DISPLAY_POLL: Duration = Duration::from_millis(500);
+/// How long to look: longer than the application itself waits for it, so that
+/// it is the one that says why there is none.
+const DISPLAY_WAIT: Duration = Duration::from_secs(150);
+
 /// How the phases begin in which a person at the other computer is to act.
 const AWAITING: &str = "awaiting_";
 
@@ -77,6 +83,22 @@ pub fn run(command: &Command, app: &impl Application, colour: bool) -> Result<An
             _ => Err(nonsense()),
         },
         Command::Wake { target, wait } => wake(app, target, *wait),
+        Command::DisplayAdd {
+            width,
+            height,
+            hidpi,
+        } => add_display(app, *width, *height, *hidpi),
+        Command::DisplayRemove => match ask(app, &Request::DisplayRemove)? {
+            Reply::DisplayRemoved(done) => Ok(Answer::new(
+                if done.removed {
+                    "The extra screen is gone."
+                } else {
+                    "There was no extra screen."
+                },
+                &done,
+            )),
+            _ => Err(nonsense()),
+        },
         Command::Stop { quit } => match ask(app, &Request::Stop { quit: *quit })? {
             Reply::Stopped(stopped) => {
                 let mut text = match stopped.sessions {
@@ -202,6 +224,44 @@ fn connect(app: &impl Application, invite: &str, wait: Duration) -> Result<Answe
         }
         app.pause(CONNECT_POLL);
         waited += CONNECT_POLL;
+    }
+}
+
+fn add_display(
+    app: &impl Application,
+    width: u32,
+    height: u32,
+    hidpi: bool,
+) -> Result<Answer, Failure> {
+    let mut reply = ask(
+        app,
+        &Request::DisplayAdd {
+            width,
+            height,
+            hidpi,
+        },
+    )?;
+    let mut waited = Duration::ZERO;
+    loop {
+        let Reply::Display(display) = reply else {
+            return Err(nonsense());
+        };
+        match display.state.as_str() {
+            "ready" => return Ok(output::display(&display)),
+            "starting" if waited < DISPLAY_WAIT => {}
+            _ => {
+                return Err(Failure::new(
+                    "DISPLAY_REFUSED",
+                    "this computer made no extra screen",
+                ));
+            }
+        }
+        if waited.is_zero() {
+            app.progress("Waiting for the screen. The system may ask for permission first...");
+        }
+        app.pause(DISPLAY_POLL);
+        waited += DISPLAY_POLL;
+        reply = ask(app, &Request::DisplayStatus)?;
     }
 }
 

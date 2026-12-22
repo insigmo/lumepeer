@@ -84,7 +84,7 @@ describe('consent dialog', () => {
       li.textContent?.trim(),
     );
     expect(items).toEqual(FULL_CONTROL_GRANTS.map((key) => t('en', key)));
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
 
     // Read before the buttons: the description comes first in the document.
     const buttons = container.querySelector('.consent-actions');

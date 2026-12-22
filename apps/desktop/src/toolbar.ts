@@ -44,6 +44,13 @@ import { CLIPBOARD_NOTE_MS } from './session-status';
 
 import type { TouchMode } from './view-touch';
 import { DISPLAY_MODES, type DisplayMode } from './view-window';
+import {
+  WindowFit,
+  tauriVirtualDisplayCommands,
+  type VirtualDisplayCommands,
+  type VirtualDisplayStatus,
+  type WindowSize,
+} from './virtual-display';
 
 /** One host monitor as the IPC `monitors_list` returns it. */
 export interface MonitorDto {
@@ -84,7 +91,7 @@ export interface HostDisplayModesDto {
 }
 
 /** How the toolbar talks to Tauri; injectable for tests. */
-export interface ToolbarCommands {
+export interface ToolbarCommands extends VirtualDisplayCommands {
   micToggle(peer: string, on: boolean): Promise<void>;
   /**
    * Mutes or unmutes the host's sound in this window, on this machine only
@@ -175,6 +182,7 @@ export interface ToolbarCommands {
 
 /** Default binding to the real IPC surface. */
 export const tauriToolbarCommands: ToolbarCommands = {
+  ...tauriVirtualDisplayCommands,
   async micToggle(peer, on) {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke('mic_toggle', { args: { peer, on } });
@@ -441,6 +449,39 @@ function hostResolutionEmptyKey(
   }
 }
 
+/** Whether there is anything to switch on: a refusal may be asked again. */
+function canFitHost(status: VirtualDisplayStatus | null | undefined): boolean {
+  return (
+    status?.state === 'offered' || (status?.state === 'unavailable' && status.reason === 'refused')
+  );
+}
+
+/** What is said under the switch: what it does, or why it cannot (ADR 0197). */
+function fitHostNoteKey(
+  status: VirtualDisplayStatus | null | undefined,
+  on: boolean,
+): TranslationKeyAlias {
+  if (status === null) {
+    return 'toolbar.fitHost.tooOld';
+  }
+  if (on && status?.state !== 'ready') {
+    return 'toolbar.fitHost.starting';
+  }
+  if (status?.state !== 'unavailable') {
+    return 'toolbar.fitHost.note';
+  }
+  switch (status.reason) {
+    case 'not_granted':
+      return 'toolbar.fitHost.notGranted';
+    case 'platform_unsupported':
+      return 'toolbar.fitHost.platformUnsupported';
+    case 'in_use':
+      return 'toolbar.fitHost.inUse';
+    case 'refused':
+      return 'toolbar.fitHost.refused';
+  }
+}
+
 /** Render-side mirror of everything the toolbar shows. */
 export class ToolbarState {
   /** Collapsed to the small pill: every button hidden but expand. */
@@ -474,6 +515,10 @@ export class ToolbarState {
    * "empty until first fetched" convention `monitors` uses.
    */
   hostDisplayModes: HostDisplayModesDto = { modes: [], reason: null };
+  /** Whether the host's screen is to be as large as this window (ADR 0197). */
+  fitHost = false;
+  /** How the host's virtual display stands; `undefined` until asked. */
+  virtualDisplay: VirtualDisplayStatus | null | undefined = undefined;
   /**
    * The host resolution most recently picked, as a {@link hostResolutionKey},
    * so the select can show it selected across a re-render.
@@ -596,6 +641,8 @@ export interface ToolbarHooks {
   keysVisible(): boolean;
   /** Shows or hides the row of extra keys. */
   toggleKeys(): void;
+  /** This window's picture area, for a host screen made to fit it (ADR 0197). */
+  windowSize(): WindowSize;
   /** The preset a new window opens with: the data saver on mobile data. */
   openingQuality(): QualityPreset;
   /** The preset is now this one; the window's own picture ceiling follows. */
@@ -656,6 +703,7 @@ export function renderToolbar(
     pickMonitor(id: number): void;
     pickQuality(preset: QualityPreset): void;
     pickHostResolution(key: string): void;
+    fitHostScreen(on: boolean): void;
     zoomBy(steps: number): void;
     beginDrag(event: PointerEvent): void;
     nudge(dx: number, dy: number): void;
@@ -689,6 +737,37 @@ export function renderToolbar(
   // never a blank, and never the first row of a list the guest did not choose.
   const selectedHostResolution =
     state.hostResolution ?? (activeMonitorInfo ? hostResolutionKey(activeMonitorInfo) : null);
+
+  const fitHost = state.fitHost ?? false;
+  // The screen being watched is this window's own while the switch is on, and
+  // its size follows the window, so there is no resolution to pick.
+  const hostResolutionRow: TemplateResult = html`
+    <label class="toolbar-pop-row">
+        <span>${t(locale, 'toolbar.settings.hostResolution')}</span>
+        ${hostDisplayModes.modes.length === 0
+          ? html`<span data-testid="toolbar-host-resolution-empty">
+              ${t(locale, hostResolutionEmptyKey(hostDisplayModes.reason))}
+            </span>`
+          : html`<select
+              data-testid="toolbar-host-resolution"
+              @change=${(event: Event) =>
+                actions.pickHostResolution((event.target as HTMLSelectElement).value)}
+            >
+              ${hostResolutions.map(
+                (resolution) =>
+                  html`<option
+                    value=${hostResolutionKey(resolution)}
+                    ?selected=${hostResolutionKey(resolution) === selectedHostResolution}
+                  >
+                    ${resolution.width}×${resolution.height}
+                  </option>`,
+              )}
+            </select>`}
+      </label>
+      <p class="toolbar-pop-note" data-testid="toolbar-host-resolution-warning">
+        ${t(locale, 'toolbar.settings.hostResolutionWarning')}
+      </p>
+  `;
 
   const settingsPopover: TemplateResult =
     state.openPopover === 'settings'
@@ -757,30 +836,20 @@ export function renderToolbar(
               </select>
             </label>
             <label class="toolbar-pop-row">
-              <span>${t(locale, 'toolbar.settings.hostResolution')}</span>
-              ${hostDisplayModes.modes.length === 0
-                ? html`<span data-testid="toolbar-host-resolution-empty">
-                    ${t(locale, hostResolutionEmptyKey(hostDisplayModes.reason))}
-                  </span>`
-                : html`<select
-                    data-testid="toolbar-host-resolution"
-                    @change=${(event: Event) =>
-                      actions.pickHostResolution((event.target as HTMLSelectElement).value)}
-                  >
-                    ${hostResolutions.map(
-                      (resolution) =>
-                        html`<option
-                          value=${hostResolutionKey(resolution)}
-                          ?selected=${hostResolutionKey(resolution) === selectedHostResolution}
-                        >
-                          ${resolution.width}×${resolution.height}
-                        </option>`,
-                    )}
-                  </select>`}
+              <span>${t(locale, 'toolbar.settings.fitHost')}</span>
+              <input
+                type="checkbox"
+                data-testid="toolbar-fit-host"
+                .checked=${fitHost}
+                ?disabled=${!fitHost && !canFitHost(state.virtualDisplay)}
+                @change=${(event: Event) =>
+                  actions.fitHostScreen((event.target as HTMLInputElement).checked)}
+              />
             </label>
-            <p class="toolbar-pop-note" data-testid="toolbar-host-resolution-warning">
-              ${t(locale, 'toolbar.settings.hostResolutionWarning')}
+            <p class="toolbar-pop-note" data-testid="toolbar-fit-host-note" role="status">
+              ${t(locale, fitHostNoteKey(state.virtualDisplay, fitHost))}
             </p>
+            ${fitHost ? html`` : hostResolutionRow}
             ${hooks.cursorChannel()
               ? html`
                   <label class="toolbar-pop-row">
@@ -1214,6 +1283,38 @@ export function mountToolbar(
     });
   }
 
+  /**
+   * The host has another set of screens: its virtual one came, changed or
+   * went. The host shows the virtual one by itself, and goes back by itself,
+   * so this only follows: the list, the mark on it, and the preset, whose
+   * percentage was worked out from the screen before.
+   */
+  function onHostScreensChanged(): void {
+    const { status } = fit;
+    state.activeMonitor = status?.state === 'ready' ? status.monitor_id : null;
+    state.hostDisplayModes = { modes: [], reason: null };
+    state.hostResolution = null;
+    void commands
+      .monitorsList(peer)
+      .then((monitors) => {
+        state.monitors = monitors;
+        draw();
+      })
+      .catch(() => {
+        // The session is over; there is no list to show.
+      })
+      .finally(sendQuality);
+  }
+
+  const fit = new WindowFit(peer, commands, hooks.windowSize, (screensChanged) => {
+    state.fitHost = fit.on;
+    state.virtualDisplay = fit.status;
+    if (screensChanged) {
+      onHostScreensChanged();
+    }
+    draw();
+  });
+
   const actions = {
     toggleCollapsed(): void {
       state.collapsed = !state.collapsed;
@@ -1222,6 +1323,9 @@ export function mountToolbar(
     },
     openPopover(which: 'settings' | 'monitors' | null): void {
       state.openPopover = which;
+      if (which === 'settings') {
+        void fit.refresh();
+      }
       // Settings needs the list too, to filter resolution options by the
       // watched monitor's size (task 4.2) — not only the monitors popover.
       if ((which === 'monitors' || which === 'settings') && state.monitors.length === 0) {
@@ -1381,6 +1485,9 @@ export function mountToolbar(
       applyHostResolution();
       draw();
     },
+    fitHostScreen(on: boolean): void {
+      fit.set(on);
+    },
     zoomBy(steps: number): void {
       hooks.zoomBy(steps);
       draw();
@@ -1439,6 +1546,7 @@ export function mountToolbar(
   const onResize = (): void => {
     clampToViewport();
     paint();
+    fit.resized();
   };
   window.addEventListener('resize', onResize);
 
@@ -1485,5 +1593,6 @@ export function mountToolbar(
     document.removeEventListener('pointerdown', onPointerDownAnywhere, true);
     window.removeEventListener('resize', onResize);
     window.clearInterval(clipboardPollTimer);
+    fit.stop();
   };
 }

@@ -61,6 +61,9 @@
     "allow-view-keyboard-grab",
     "allow-host-display-modes",
     "allow-host-display-set-mode",
+    "allow-host-virtual-display",
+    "allow-host-virtual-display-request",
+    "allow-host-virtual-display-remove",
     "allow-session-revoke"
   ]
 }

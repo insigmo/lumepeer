@@ -25,9 +25,10 @@
 //! the `EncoderFailed` reason to `MediaUnavailable` (ADR 0135), minor 23
 //! appended `EncoderOptions` and `EncoderSelect` (ADR 0143), minor 24
 //! appended `PeerLicense` (ADR 0173), minor 25 appended `BitrateCeiling`
-//! (ADR 0196), minor 26 appended `WakeTargets` (ADR 0193) — and every
-//! earlier vector is still in the file with the same bytes, which is the
-//! compatibility claim this test checks.
+//! (ADR 0196), minor 26 appended `WakeTargets` (ADR 0193), minor 27 appended
+//! `VirtualDisplayRequest`, `VirtualDisplayRemove` and `VirtualDisplayStatus`
+//! (ADR 0197) — and every earlier vector is still in the file with the same
+//! bytes, which is the compatibility claim this test checks.
 //!
 //! Two verdicts have changed in the file's life, and each is written down
 //! where it happened: minor 14 raised the offer ceiling, so an offer of 500 MiB
@@ -102,7 +103,7 @@ fn vectors() -> Vec<Vector> {
 #[test]
 fn the_golden_vectors_still_hold_for_this_minor_version() {
     assert_eq!(
-        PROTOCOL_MINOR, 26,
+        PROTOCOL_MINOR, 27,
         "the vectors are frozen per minor; bump the file together with the version"
     );
 

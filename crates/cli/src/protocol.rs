@@ -53,6 +53,22 @@ pub enum Request {
         /// Its id, as [`Peer::id`] has it.
         id: String,
     },
+    /// Make a virtual display on this computer, or change the size of the one
+    /// made this way. Answered at once; [`Request::DisplayStatus`] tells how
+    /// it went.
+    DisplayAdd {
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+        /// Two pixels per point, where the system has points.
+        #[serde(default)]
+        hidpi: bool,
+    },
+    /// How the virtual display asked for last stands.
+    DisplayStatus,
+    /// Take this computer's virtual display away.
+    DisplayRemove,
     /// End every session, both ways.
     Stop {
         /// Close the application as well.
@@ -79,6 +95,10 @@ pub enum Reply {
     Wake(Wake),
     /// To [`Request::Check`].
     Check(Check),
+    /// To [`Request::DisplayAdd`] and [`Request::DisplayStatus`].
+    Display(Display),
+    /// To [`Request::DisplayRemove`].
+    DisplayRemoved(DisplayRemoved),
     /// To [`Request::Stop`].
     Stopped(Stopped),
     /// The command was not carried out.
@@ -195,6 +215,26 @@ pub struct Check {
     pub online: bool,
     /// Round trip in milliseconds.
     pub rtt_ms: Option<u32>,
+}
+
+/// How a virtual display stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Display {
+    /// `starting`, `ready` or `none`.
+    pub state: String,
+    /// Its number, as a guest's list of screens counts them, from one.
+    pub monitor: Option<u32>,
+    /// Width in pixels, as made: not always as asked.
+    pub width: Option<u32>,
+    /// Height in pixels.
+    pub height: Option<u32>,
+}
+
+/// What `display remove` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRemoved {
+    /// Whether there was one.
+    pub removed: bool,
 }
 
 /// What `stop` ended.

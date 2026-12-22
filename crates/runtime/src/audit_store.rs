@@ -482,6 +482,7 @@ const fn grant_tag(grant: IndependentGrant) -> &'static str {
         IndependentGrant::FileBrowse => "file_browse",
         IndependentGrant::Recording => "recording",
         IndependentGrant::DisplayMode => "display_mode",
+        IndependentGrant::VirtualDisplay => "virtual_display",
         IndependentGrant::SecureDesktop => "secure_desktop",
         IndependentGrant::SecureDesktopInput => "secure_desktop_input",
         IndependentGrant::Tunnel => "tunnel",

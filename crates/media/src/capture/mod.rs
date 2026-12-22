@@ -32,6 +32,13 @@ pub mod macos;
 #[cfg(all(target_os = "macos", feature = "capture-screencapturekit"))]
 pub mod macos_permissions;
 
+#[cfg(all(target_os = "macos", feature = "capture-screencapturekit"))]
+#[allow(
+    unsafe_code,
+    reason = "messages to CoreGraphics' virtual display classes, which no safe binding covers. See ADR 0197."
+)]
+mod macos_virtual;
+
 // Compiled on every platform, not only the two above: it is a table of plain
 // integers, and the host this workspace is usually built on is not a Mac
 // (ADR 0108).
@@ -43,6 +50,12 @@ pub mod macos_keys;
     feature = "capture-x11"
 ))]
 pub mod linux_x11;
+#[cfg(all(
+    target_os = "linux",
+    not(target_os = "android"),
+    feature = "capture-x11"
+))]
+mod linux_x11_virtual;
 
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub mod linux_wayland;
@@ -52,6 +65,9 @@ pub mod linux_wayland;
     feature = "capture-portal"
 ))]
 pub(crate) mod pipewire_stream;
+
+pub mod virtual_display;
+pub use virtual_display::{VirtualDisplaySpec, VirtualDisplayState};
 
 /// What the platform allows besides pixels (§11.1, §18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -687,6 +703,40 @@ pub trait ScreenCapturer: Send + std::fmt::Debug {
     fn current_display_mode(&self, _target: CaptureTarget) -> Option<DisplayMode> {
         None
     }
+
+    /// Whether this backend can make a display that exists only in software
+    /// on this machine as it is now (ADR 0197).
+    ///
+    /// Asked before one is offered to a guest, so it must not make one, nor
+    /// raise a dialog, to find out.
+    fn virtual_display_supported(&self) -> bool {
+        false
+    }
+
+    /// Asks for a virtual display, or for the one already there to become
+    /// `spec` (ADR 0197). A backend has at most one.
+    ///
+    /// It may take until somebody at the screen has answered a dialog, so
+    /// what came of it is read from [`Self::virtual_display`]. The display
+    /// outlives [`Self::stop`]: it is there until
+    /// [`Self::remove_virtual_display`] or until this value is dropped.
+    ///
+    /// # Errors
+    /// [`MediaError::CaptureUnavailable`] when the platform cannot make one,
+    /// or refuses this one at once.
+    fn add_virtual_display(&mut self, _spec: VirtualDisplaySpec) -> Result<()> {
+        Err(MediaError::CaptureUnavailable(
+            "this platform cannot make a virtual display".to_owned(),
+        ))
+    }
+
+    /// Where the display [`Self::add_virtual_display`] asked for stands.
+    fn virtual_display(&mut self) -> VirtualDisplayState {
+        VirtualDisplayState::None
+    }
+
+    /// Takes the virtual display away. Idempotent.
+    fn remove_virtual_display(&mut self) {}
 }
 
 /// Builds a [`CursorShapeData`] after checking it against the bound of §14.
@@ -1110,6 +1160,10 @@ pub struct CaptureController {
     cursor: Option<CursorShapeData>,
     /// Counts the shapes put in `cursor`; 0 before the first one.
     cursor_seq: u64,
+    /// A virtual display was asked for and has not been pointed at yet.
+    virtual_pending: bool,
+    /// The virtual display being shown, and what was shown before it.
+    virtual_target: Option<(CaptureTarget, CaptureTarget)>,
 }
 
 impl CaptureController {
@@ -1124,6 +1178,8 @@ impl CaptureController {
             last_poll_ok_at: None,
             cursor: None,
             cursor_seq: 0,
+            virtual_pending: false,
+            virtual_target: None,
         }
     }
 
@@ -1322,6 +1378,70 @@ impl CaptureController {
     #[must_use]
     pub fn current_display_mode(&self) -> Option<DisplayMode> {
         self.capturer.current_display_mode(self.target)
+    }
+
+    /// Whether a virtual display can be made here
+    /// ([`ScreenCapturer::virtual_display_supported`]; ADR 0197).
+    #[must_use]
+    pub fn virtual_display_supported(&self) -> bool {
+        self.capturer.virtual_display_supported()
+    }
+
+    /// Asks for a virtual display of `spec`'s size, or resizes the one there
+    /// is (ADR 0197).
+    ///
+    /// # Errors
+    /// Whatever [`ScreenCapturer::add_virtual_display`] reports. A display
+    /// there was before is gone then, and capture is back where it was.
+    pub fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+        if let Err(error) = self.capturer.add_virtual_display(spec.aligned()) {
+            self.remove_virtual_display();
+            return Err(error);
+        }
+        self.virtual_pending = true;
+        Ok(())
+    }
+
+    /// Where the virtual display stands. The first call that finds it ready
+    /// points capture at it.
+    pub fn virtual_display(&mut self) -> VirtualDisplayState {
+        let state = self.capturer.virtual_display();
+        match &state {
+            VirtualDisplayState::Ready(monitor) if self.virtual_pending => {
+                self.virtual_pending = false;
+                let target = CaptureTarget::Display(monitor.id);
+                let before = self
+                    .virtual_target
+                    .map_or(self.target, |(_, before)| before);
+                self.virtual_target = Some((target, before));
+                if let Err(error) = self.set_target(target) {
+                    self.remove_virtual_display();
+                    return VirtualDisplayState::Failed(error.to_string());
+                }
+            }
+            VirtualDisplayState::Failed(_) => self.remove_virtual_display(),
+            _ => {}
+        }
+        state
+    }
+
+    /// Takes the virtual display away and shows what was shown before it,
+    /// unless a guest has picked another monitor since.
+    pub fn remove_virtual_display(&mut self) {
+        self.capturer.remove_virtual_display();
+        self.virtual_pending = false;
+        let Some((shown, before)) = self.virtual_target.take() else {
+            return;
+        };
+        if self.target != shown {
+            return;
+        }
+        if let Err(error) = self.set_target(before) {
+            tracing::warn!(%error, "could not go back to the monitor shown before");
+            if let Err(error) = self.set_target(CaptureTarget::PrimaryDisplay) {
+                tracing::warn!(%error, "could not capture the primary monitor either");
+            }
+        }
     }
 
     /// Whether [`Self::next_frame`] has answered successfully at least once
@@ -1526,6 +1646,149 @@ mod tests {
         controller.stop();
         assert_eq!(controller.viewer_count(), 0);
         assert!(!controller.is_capturing());
+    }
+
+    /// A backend whose virtual display is monitor 1, is there at the second
+    /// look, and is refused when it is asked to be `refuse_width` wide.
+    #[derive(Debug, Default)]
+    struct VirtualCapturer {
+        asked: Option<VirtualDisplaySpec>,
+        looks: u32,
+        targets: std::sync::Arc<std::sync::Mutex<Vec<CaptureTarget>>>,
+        refuse_width: u32,
+    }
+
+    impl ScreenCapturer for VirtualCapturer {
+        fn start(&mut self, target: CaptureTarget) -> Result<()> {
+            self.targets.lock().unwrap().push(target);
+            Ok(())
+        }
+        fn next_frame(&mut self) -> Result<Option<Frame>> {
+            Ok(None)
+        }
+        fn stop(&mut self) {}
+        fn input_capability(&self) -> InputCapability {
+            InputCapability::None
+        }
+        fn virtual_display_supported(&self) -> bool {
+            true
+        }
+        fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+            self.asked = Some(spec);
+            self.looks = 0;
+            Ok(())
+        }
+        fn virtual_display(&mut self) -> VirtualDisplayState {
+            let Some(spec) = self.asked else {
+                return VirtualDisplayState::None;
+            };
+            self.looks += 1;
+            if self.looks < 2 {
+                VirtualDisplayState::Starting
+            } else if spec.width == self.refuse_width {
+                self.asked = None;
+                VirtualDisplayState::Failed("no".to_owned())
+            } else {
+                VirtualDisplayState::Ready(HostMonitor {
+                    id: 1,
+                    width: spec.width,
+                    height: spec.height,
+                    primary: false,
+                })
+            }
+        }
+        fn remove_virtual_display(&mut self) {
+            self.asked = None;
+        }
+    }
+
+    const VIRTUAL: VirtualDisplaySpec = VirtualDisplaySpec {
+        width: 1_601,
+        height: 901,
+        scale_percent: 100,
+        refresh_hz: 60,
+    };
+
+    /// ADR 0197: a virtual display is shown once it is there, is not shown
+    /// again over a guest's own later pick, and what was shown before comes
+    /// back when it goes.
+    #[test]
+    fn a_virtual_display_is_shown_once_and_what_was_there_comes_back() {
+        let targets = std::sync::Arc::default();
+        let mut controller = CaptureController::new(
+            Box::new(VirtualCapturer {
+                targets: std::sync::Arc::clone(&targets),
+                ..VirtualCapturer::default()
+            }),
+            CaptureTarget::Display(0),
+        );
+        controller.add_viewer(peer(1)).unwrap();
+        controller.add_virtual_display(VIRTUAL).unwrap();
+        assert_eq!(controller.virtual_display(), VirtualDisplayState::Starting);
+        assert_eq!(controller.target(), CaptureTarget::Display(0));
+        let VirtualDisplayState::Ready(monitor) = controller.virtual_display() else {
+            panic!("it is there at the second look");
+        };
+        assert_eq!((monitor.width, monitor.height), (1_600, 900));
+        assert_eq!(controller.target(), CaptureTarget::Display(1));
+
+        controller.set_target(CaptureTarget::Display(0)).unwrap();
+        let _ = controller.virtual_display();
+        assert_eq!(controller.target(), CaptureTarget::Display(0));
+
+        // Asked for in another size it is shown again.
+        controller.add_virtual_display(VIRTUAL).unwrap();
+        let _ = controller.virtual_display();
+        let _ = controller.virtual_display();
+        assert_eq!(controller.target(), CaptureTarget::Display(1));
+        controller.remove_virtual_display();
+        assert_eq!(controller.target(), CaptureTarget::Display(0));
+        assert_eq!(controller.virtual_display(), VirtualDisplayState::None);
+        assert_eq!(
+            *targets.lock().unwrap(),
+            [0, 1, 0, 1, 0].map(CaptureTarget::Display)
+        );
+    }
+
+    /// A display refused while another size of it was being shown leaves the
+    /// guest on the monitor it had before either.
+    #[test]
+    fn a_refused_virtual_display_leaves_the_monitor_there_was() {
+        let mut controller = CaptureController::new(
+            Box::new(VirtualCapturer {
+                refuse_width: 800,
+                ..VirtualCapturer::default()
+            }),
+            CaptureTarget::PrimaryDisplay,
+        );
+        controller.add_virtual_display(VIRTUAL).unwrap();
+        let _ = controller.virtual_display();
+        let _ = controller.virtual_display();
+        assert_eq!(controller.target(), CaptureTarget::Display(1));
+        controller
+            .add_virtual_display(VirtualDisplaySpec {
+                width: 800,
+                ..VIRTUAL
+            })
+            .unwrap();
+        let _ = controller.virtual_display();
+        assert!(matches!(
+            controller.virtual_display(),
+            VirtualDisplayState::Failed(_)
+        ));
+        assert_eq!(controller.target(), CaptureTarget::PrimaryDisplay);
+    }
+
+    /// A backend that says nothing about virtual displays refuses one.
+    #[test]
+    fn a_backend_without_virtual_displays_refuses_one() {
+        let mut controller = CaptureController::new(
+            Box::new(StubCapturer::default()),
+            CaptureTarget::PrimaryDisplay,
+        );
+        assert!(!controller.virtual_display_supported());
+        assert!(controller.add_virtual_display(VIRTUAL).is_err());
+        assert_eq!(controller.virtual_display(), VirtualDisplayState::None);
     }
 
     #[test]

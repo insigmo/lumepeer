@@ -8,7 +8,7 @@ use qrcode::{EcLevel, QrCode};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::protocol::{Direction, Failure, Invite, Peers, Status};
+use crate::protocol::{Direction, Display, Failure, Invite, Peers, Status};
 
 /// Version of the JSON output. A field may be added under the same number; it
 /// goes up when one changes its meaning or goes away.
@@ -64,6 +64,8 @@ pub fn exit_code(failure: &Failure) -> u8 {
         "USAGE" | "BAD_TICKET" | "UNKNOWN_PEER" | "AMBIGUOUS_NAME" => 2,
         "NOT_RUNNING" => 3,
         "REFUSED"
+        | "DISPLAY_REFUSED"
+        | "DISPLAY_IN_USE"
         | "DENIED"
         | "REJECTED"
         | "FREE_LIMIT_HOST"
@@ -198,6 +200,20 @@ pub fn peers(peers: &Peers, now: u64) -> Answer {
         lines.push("No saved computers.".to_owned());
     }
     Answer::new(lines.join("\n"), peers)
+}
+
+/// `display add`, once the screen is there.
+#[must_use]
+pub fn display(display: &Display) -> Answer {
+    let mut text = "The extra screen is there".to_owned();
+    if let (Some(width), Some(height)) = (display.width, display.height) {
+        let _ = write!(text, ": {width}x{height}");
+    }
+    if let Some(monitor) = display.monitor {
+        let _ = write!(text, ", screen {monitor}");
+    }
+    text.push('.');
+    Answer::new(text, display)
 }
 
 /// A length of time, to its largest unit.

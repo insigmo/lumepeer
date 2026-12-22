@@ -74,6 +74,8 @@ network here blocks the relays: a direct connection may still work, so go on.
 | `lumepeer-cli connect '<code or link>'` | Connects to another computer. The picture opens in a Lumepeer window here. Waits up to 120 seconds for the answer there; `--wait <seconds>` changes that |
 | `lumepeer-cli peers` | Lists the saved computers: name, system, whether they answer, id |
 | `lumepeer-cli wake <name or id>` | Wakes a sleeping saved computer and waits until it answers |
+| `lumepeer-cli display add --width <px> --height <px>` | Gives this computer an extra screen that exists only in software, for one with no monitor or a wrong size; run it again to resize. Linux and macOS; the system may ask the person at the screen first |
+| `lumepeer-cli display remove` | Takes the extra screen away. It also goes when Lumepeer closes |
 | `lumepeer-cli stop` | Ends every session, both ways |
 | `lumepeer-cli stop --quit` | The same, and closes Lumepeer |
 

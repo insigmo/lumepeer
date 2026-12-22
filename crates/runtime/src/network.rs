@@ -55,7 +55,7 @@ use lumepeer_core::protocol::{
     FEATURE_TERMINAL_ONLY, FEATURE_TUNNEL, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF,
     FileFetchRefusal, FileOp, FileOpRefusal, InputDetail, InputEventPayload, ManifestEntry,
     MediaCodec, MediaUnavailableReason, MessageKind, MonitorInfo, ProofKdf, RebootMode,
-    TerminalRefusal, TunnelRefusal, UnattendedRejection,
+    TerminalRefusal, TunnelRefusal, UnattendedRejection, VirtualDisplayStatus,
 };
 use lumepeer_core::remote_path::{
     is_safe_component, relative_components, safe_browse_path, safe_relative_path, split_entry_path,
@@ -66,8 +66,8 @@ use lumepeer_core::wake::{WakeTarget, may_wake};
 use lumepeer_core::{CoreError, NodeId};
 use lumepeer_media::audio_meter::{AudioMeter, AudioMeterSnapshot};
 use lumepeer_media::capture::{
-    CaptureController, CaptureTarget, InputInjector, StubCapturer, platform_backend,
-    platform_injector,
+    CaptureController, CaptureTarget, InputInjector, StubCapturer, VirtualDisplaySpec,
+    platform_backend, platform_injector,
 };
 use lumepeer_media::encode::software_av1;
 use lumepeer_media::encode::{
@@ -110,6 +110,10 @@ use crate::view::{
     spawn_media_receiver, window_label,
 };
 use crate::wake_store::WakeStore;
+
+mod virtual_display;
+
+use self::virtual_display::{HostVirtualDisplay, VirtualDisplayCommand};
 
 /// First `PROTOCOL_MINOR` that carries `MessageKind::FileTransferStart`, and
 /// therefore the floor for offering a file to a host (§9.1; ADR 0032).
@@ -1856,6 +1860,8 @@ enum ActorCommand {
         mode_id: u32,
         reply: oneshot::Sender<Result<(), ActorError>>,
     },
+    /// Either side: a host's virtual display (ADR 0197).
+    VirtualDisplay(VirtualDisplayCommand),
     /// Guest side: the encoders the watched host announced for this guest's
     /// picture (ADR 0143).
     EncoderOptions {
@@ -5067,6 +5073,8 @@ struct ViewState {
     display_modes: Vec<DisplayModeInfo>,
     /// Why `display_modes` is empty, when it is.
     display_modes_reason: Option<DisplayModeUnavailableReason>,
+    /// How the host's virtual display stands, as it last said (ADR 0197).
+    virtual_display: Option<VirtualDisplayStatus>,
     /// The encoders the host announced for this guest's picture and the one
     /// in use, as it last announced them (ADR 0143). `None` until a host at
     /// [`ENCODER_CHOICE_MINOR`] starts a stream.
@@ -5140,6 +5148,8 @@ struct PictureAsks {
     size: Option<(u32, u32)>,
     /// The encoder the window picked.
     encoder: Option<EncoderChoice>,
+    /// The virtual display the window is fitted with (ADR 0197).
+    virtual_display: Option<VirtualDisplaySpec>,
 }
 
 /// What a spawned per-connection task reports back to the main loop.
@@ -5369,6 +5379,9 @@ enum ActorEvent {
     /// capture has answered successfully since the switch, before deciding
     /// whether there is anything left to revert.
     DisplayModeConfirmTimeout { generation: u64 },
+    /// Host side: time to look whether the virtual display asked for has
+    /// appeared (ADR 0197). `generation` ties it to that request.
+    VirtualDisplayCheck { generation: u64 },
     /// Host side: a reboot warning window elapsed off the actor loop
     /// (ADR 0084). `generation` ties it to the window that armed it; the
     /// actor checks that its own `pending_reboot` still matches, and re-reads
@@ -5964,6 +5977,8 @@ struct Actor {
     /// so a late confirm-timeout event can tell whether it is still about
     /// the switch that armed it (docs/bugs/16-host-display-mode.md #3).
     display_mode_generation: u64,
+    /// Host side: the monitor this host made in software, if any (ADR 0197).
+    virtual_display: HostVirtualDisplay,
     /// Host side: peers whose `Hello` advertised `FEATURE_CURSOR_SHAPE`, and
     /// which may therefore be sent one (§11).
     speaks_cursor_shape: std::collections::HashSet<NodeId>,
@@ -6977,6 +6992,7 @@ impl Actor {
             self.reconcile_host_bar();
             self.reconcile_stay_awake();
         }
+        lock_capture(&self.capture).remove_virtual_display();
         // Nothing is being served any more, so nothing is left to show.
         self.windows.set_host_bar(false);
     }
@@ -10829,6 +10845,7 @@ impl Actor {
             ActorEvent::DisplayModeConfirmTimeout { generation } => {
                 self.on_display_mode_confirm_timeout(generation);
             }
+            ActorEvent::VirtualDisplayCheck { generation } => self.on_display_check(generation),
             ActorEvent::RebootCountdownElapsed { generation } => {
                 self.on_reboot_countdown_elapsed(generation);
             }
@@ -11421,6 +11438,7 @@ impl Actor {
                 monitors: Vec::new(),
                 display_modes: Vec::new(),
                 display_modes_reason: None,
+                virtual_display: None,
                 encoder_options: None,
                 dir_list_asked: None,
                 fetch_refused: None,
@@ -13071,6 +13089,26 @@ impl Actor {
             MessageKind::DisplaySetMode { mode_id } => {
                 self.on_display_set_mode(peer, mode_id);
             }
+            // Host side: the guest wants a virtual display (ADR 0197).
+            MessageKind::VirtualDisplayRequest {
+                width,
+                height,
+                scale_percent,
+                refresh_hz,
+            } => self.on_virtual_display_request(
+                peer,
+                VirtualDisplaySpec {
+                    width,
+                    height,
+                    scale_percent,
+                    refresh_hz,
+                },
+            ),
+            MessageKind::VirtualDisplayRemove => self.on_virtual_display_remove(peer),
+            // Guest side: how the host's virtual display stands (ADR 0197).
+            MessageKind::VirtualDisplayStatus(status) => {
+                self.on_virtual_display_status(peer, status);
+            }
             // Host side: the guest picked the encoder for its picture
             // (ADR 0143).
             MessageKind::EncoderSelect { choice } => self.on_encoder_select(peer, choice),
@@ -13458,6 +13496,8 @@ impl Actor {
         {
             self.restore_display_mode();
         }
+        // For the same reason (ADR 0197).
+        self.drop_display_of(peer);
         // Chat and clipboard state are per-session by design (§15): nothing
         // about a past peer survives its connection here.
         self.chat.drop_transcript(&peer);
@@ -13907,6 +13947,7 @@ impl Actor {
             } => {
                 let _ = reply.send(self.on_request_stream_size(&label, width, height));
             }
+            ActorCommand::VirtualDisplay(command) => self.on_virtual_display_command(command),
             ActorCommand::DisplayModesList { label, reply } => {
                 let _ = reply.send(self.on_announced_display_modes(&label));
             }
@@ -14606,6 +14647,9 @@ impl Actor {
                 .is_some_and(|c| c.peer_minor >= ENCODER_CHOICE_MINOR)
         {
             self.send_to(&peer, MessageKind::EncoderSelect { choice });
+        }
+        if let Some(spec) = asked.virtual_display {
+            self.repeat_display_request(peer, spec);
         }
     }
 
@@ -17099,6 +17143,7 @@ impl Actor {
             // reason for a lesser one — and `on_set_grant` re-announces
             // whenever the host moves the switch afterwards.
             self.announce_display_modes(peer);
+            self.announce_virtual_display(peer);
         }
         self.refresh_clipboard_watch();
         // A role change moves the `input` grant, and that is one of the two
@@ -17129,6 +17174,7 @@ impl Actor {
         self.unattended_proofs.remove(&peer);
         self.send_to(&peer, MessageKind::ConsentRevoke);
         self.stop_media(peer);
+        self.drop_display_of(peer);
         // A revoked session cannot be one of the reasons the clipboard is
         // being watched, and the last one leaving stops the poll outright.
         self.clipboard.remove(&peer);
@@ -17184,6 +17230,9 @@ impl Actor {
         if grant == IndependentGrant::DisplayMode {
             self.announce_display_modes(peer);
         }
+        if grant == IndependentGrant::VirtualDisplay {
+            self.announce_virtual_display(peer);
+        }
         // The two grants a guest spends on its own, without asking: it has to
         // know when they move (ADR 0123).
         if matches!(
@@ -17229,11 +17278,14 @@ impl Actor {
                 // shape: each `DirListRequest` is checked against the live
                 // grant when it arrives (ADR 0075), so a revoke lands on the
                 // next one and there is nothing running to stop.
+                // `virtual_display` was taken away by
+                // `announce_virtual_display` above.
                 IndependentGrant::ClipboardRead
                 | IndependentGrant::ClipboardWrite
                 | IndependentGrant::FileBrowse
                 | IndependentGrant::SecureDesktop
-                | IndependentGrant::SecureDesktopInput => {}
+                | IndependentGrant::SecureDesktopInput
+                | IndependentGrant::VirtualDisplay => {}
                 // Withdrawing the grant from whoever is actually holding the
                 // monitor in a switched mode restores it on the spot, the
                 // same way turning `recording` off stops the file rather
@@ -20924,6 +20976,7 @@ pub fn spawn_actor_with(
         h265,
         display_mode_state: None,
         display_mode_generation: 0,
+        virtual_display: HostVirtualDisplay::default(),
         speaks_cursor_shape: std::collections::HashSet::new(),
         speaks_file_browse: std::collections::HashSet::new(),
         file_browse_to_host: std::collections::HashMap::new(),
@@ -21091,7 +21144,7 @@ mod tests {
     use crate::view::{DetachedViewWindows, VIEW_FLAG_INPUT};
 
     /// Anything slower than this on loopback means the test is stuck.
-    const TIMEOUT: Duration = Duration::from_secs(20);
+    pub(super) const TIMEOUT: Duration = Duration::from_secs(20);
 
     /// ADR 0088 §1: typing on the logon screen needs `secure_desktop_input`,
     /// the same switch a UAC prompt needs — and off the secure desktop the
@@ -22078,7 +22131,7 @@ mod tests {
 
     /// A host that has a capture backend, like every machine the other tests
     /// pretend to run on.
-    fn test_media(capture: &SharedCapture) -> HostMedia {
+    pub(super) fn test_media(capture: &SharedCapture) -> HostMedia {
         HostMedia {
             capture: Arc::clone(capture),
             health: Arc::new(MediaHealth::healthy()),
@@ -22243,7 +22296,7 @@ mod tests {
     /// [`ViewWindows`] that records what the actor asked for, so the guest side
     /// of a grant can be asserted without a Tauri runtime.
     #[derive(Debug, Default)]
-    struct RecordingWindows {
+    pub(super) struct RecordingWindows {
         opened: std::sync::Mutex<Vec<(String, String, bool, ViewSurface)>>,
         /// The stable host label of every `open`, in the same order.
         hosts: std::sync::Mutex<Vec<String>>,
@@ -22274,7 +22327,7 @@ mod tests {
         /// Every `open` this stand-in was asked for: window label, peer
         /// label, whether the window was armed for input, and whether it is a
         /// terminal-only window (ADR 0101).
-        fn opened(&self) -> Vec<(String, String, bool, ViewSurface)> {
+        pub(super) fn opened(&self) -> Vec<(String, String, bool, ViewSurface)> {
             self.opened.lock().unwrap().clone()
         }
 
@@ -22342,7 +22395,7 @@ mod tests {
         (handle, endpoint, capture)
     }
 
-    async fn actor_with_windows(
+    pub(super) async fn actor_with_windows(
         windows: Arc<dyn ViewWindows>,
     ) -> (
         ActorHandle,
@@ -22380,7 +22433,7 @@ mod tests {
 
     /// The seam every actor in these tests is built through: `media` is what
     /// decides whether this host believes it can produce a picture at all.
-    async fn actor_with_media(
+    pub(super) async fn actor_with_media(
         windows: Arc<dyn ViewWindows>,
         media: HostMedia,
     ) -> (ActorHandle, PeerEndpoint) {
@@ -25385,7 +25438,7 @@ mod tests {
     }
 
     /// Polls until `predicate` holds, or fails the test.
-    async fn wait_until(what: &str, mut predicate: impl FnMut() -> bool) {
+    pub(super) async fn wait_until(what: &str, mut predicate: impl FnMut() -> bool) {
         let deadline = tokio::time::Instant::now() + TIMEOUT;
         loop {
             if predicate() {
@@ -25457,7 +25510,7 @@ mod tests {
     }
 
     /// Polls `status` the way the frontend does until a pending row shows up.
-    async fn wait_for_pending(handle: &ActorHandle) -> String {
+    pub(super) async fn wait_for_pending(handle: &ActorHandle) -> String {
         let deadline = tokio::time::Instant::now() + TIMEOUT;
         loop {
             let rows = handle.status().await.unwrap();

@@ -1046,12 +1046,13 @@ mod tests {
         assert_eq!(manager.state(&peer(1)), SessionState::Active);
     }
 
-    const ALL_INDEPENDENT: [IndependentGrant; 10] = [
+    const ALL_INDEPENDENT: [IndependentGrant; 11] = [
         IndependentGrant::ClipboardRead,
         IndependentGrant::ClipboardWrite,
         IndependentGrant::FileTransfer,
         IndependentGrant::Recording,
         IndependentGrant::DisplayMode,
+        IndependentGrant::VirtualDisplay,
         IndependentGrant::SecureDesktop,
         IndependentGrant::SecureDesktopInput,
         IndependentGrant::Tunnel,

@@ -24,12 +24,25 @@
 //! so only the first guest needs somebody at the host's screen (ADR 0160).
 //! A token the portal no longer honours costs one dialog, never a session that
 //! waits for nothing: the handshake forgets it and asks again.
+//!
+//! A virtual display (ADR 0197) is a portal session too, one whose source is
+//! a monitor the desktop makes for it. It is negotiated beside the running
+//! session and takes its place once granted, so a person who says no leaves
+//! the guest with the picture it had. Being a capture itself, it cannot
+//! outlive one: there is none before a guest watches, and none after.
 
 #[cfg(feature = "capture-portal")]
 use std::sync::{Arc, Mutex};
 
 use crate::capture::{CaptureTarget, Frame, InputCapability, ScreenCapturer};
+#[cfg(feature = "capture-portal")]
+use crate::capture::{HostMonitor, VirtualDisplaySpec, VirtualDisplayState};
 use crate::error::{MediaError, Result};
+
+/// How long an answer about the desktop's virtual displays may keep the
+/// network actor waiting, once: the question went out when the host started.
+#[cfg(feature = "capture-portal")]
+const VIRTUAL_SOURCE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// One step of the portal handshake, in the order §11 fixes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,6 +81,44 @@ pub struct WaylandPortalCapturer {
     /// Where the portal's grant is kept between handshakes (ADR 0160).
     #[cfg(feature = "capture-portal")]
     grant: portal::RememberedGrant,
+    /// The virtual display asked for, while one is wanted (ADR 0197).
+    #[cfg(feature = "capture-portal")]
+    virtual_spec: Option<VirtualDisplaySpec>,
+    /// The handshake for it, while its dialog is up.
+    #[cfg(feature = "capture-portal")]
+    negotiating_virtual: Option<std::sync::mpsc::Receiver<Result<portal::PortalHandle>>>,
+    /// Whether the session in `shared` is the virtual display's.
+    #[cfg(feature = "capture-portal")]
+    virtual_granted: bool,
+    /// Whether this desktop makes virtual displays: asked once, on a thread
+    /// of its own, and kept.
+    #[cfg(feature = "capture-portal")]
+    virtual_source: Option<std::sync::mpsc::Receiver<bool>>,
+    #[cfg(feature = "capture-portal")]
+    virtual_source_known: std::cell::Cell<Option<bool>>,
+}
+
+/// Runs a handshake for `source` on a thread of its own.
+///
+/// `Start` shows the portal's dialog and does not answer until a person has,
+/// while the capturer runs on the network actor: waiting for it there stalled
+/// every command the host had, the grant itself included, for as long as the
+/// dialog stayed up.
+#[cfg(feature = "capture-portal")]
+fn negotiate_apart(
+    grant: portal::RememberedGrant,
+    source: portal::Source,
+) -> Result<std::sync::mpsc::Receiver<Result<portal::PortalHandle>>> {
+    let (answer, negotiating) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("wayland-portal".to_owned())
+        .spawn(move || {
+            // Nobody is waiting any more if the capturer was stopped
+            // meanwhile; the session is dropped here.
+            let _ = answer.send(portal::PortalHandle::negotiate(&grant, source));
+        })
+        .map_err(|e| MediaError::CaptureUnavailable(e.to_string()))?;
+    Ok(negotiating)
 }
 
 impl WaylandPortalCapturer {
@@ -85,12 +136,18 @@ impl WaylandPortalCapturer {
     #[must_use]
     pub fn paired_with_injector(grant: portal::RememberedGrant) -> (Self, WaylandPortalInjector) {
         let shared = Arc::new(Mutex::new(None));
+        let (answer, virtual_source) = std::sync::mpsc::channel();
+        let asked = std::thread::Builder::new()
+            .name("wayland-portal".to_owned())
+            .spawn(move || {
+                let _ = answer.send(portal::has_virtual_source());
+            });
         (
             Self {
                 shared: Arc::clone(&shared),
-                stream: None,
-                negotiating: None,
                 grant,
+                virtual_source: asked.is_ok().then_some(virtual_source),
+                ..Self::default()
             },
             WaylandPortalInjector::new(shared),
         )
@@ -119,11 +176,60 @@ impl WaylandPortalCapturer {
         let node_id = node_id.ok_or_else(|| {
             MediaError::CaptureUnavailable("the portal granted no PipeWire stream".to_owned())
         })?;
+        // The desktop makes a virtual display as large as the stream that
+        // looks at it asks for; a monitor is as large as it is.
+        let size = self
+            .virtual_spec
+            .filter(|_| self.virtual_granted)
+            .map(|spec| (spec.width, spec.height));
         self.stream = Some(crate::capture::pipewire_stream::PipeWireFrameThread::spawn(
             node_id,
             stream_size,
+            size,
         )?);
         Ok(())
+    }
+
+    /// Puts `handle`'s session where the capturer and the injector find it,
+    /// closing the one that was there.
+    #[cfg(feature = "capture-portal")]
+    fn adopt(&mut self, handle: portal::PortalHandle) {
+        *self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+    }
+
+    /// The virtual display's handshake as far as it has got: its session
+    /// takes over the moment it is granted.
+    #[cfg(feature = "capture-portal")]
+    fn poll_virtual(&mut self) -> Result<()> {
+        use std::sync::mpsc::TryRecvError;
+
+        let answer = match self
+            .negotiating_virtual
+            .as_ref()
+            .map(std::sync::mpsc::Receiver::try_recv)
+        {
+            None | Some(Err(TryRecvError::Empty)) => return Ok(()),
+            Some(Err(TryRecvError::Disconnected)) => Err(MediaError::CaptureUnavailable(
+                "the portal handshake ended without an answer".to_owned(),
+            )),
+            Some(Ok(answer)) => answer,
+        };
+        self.negotiating_virtual = None;
+        let handle = answer?;
+        if handle.node_id().is_none() {
+            return Err(MediaError::CaptureUnavailable(
+                "the portal granted no virtual display".to_owned(),
+            ));
+        }
+        self.stream = None;
+        // A guest still waiting for the first dialog has its picture now.
+        self.negotiating = None;
+        self.adopt(handle);
+        self.virtual_granted = true;
+        self.start_stream()
     }
 }
 
@@ -139,24 +245,12 @@ impl ScreenCapturer for WaylandPortalCapturer {
             if negotiated {
                 return self.start_stream();
             }
-            // `Start` shows the portal's dialog and does not answer until a
-            // person has, while `start` runs on the network actor: waiting
-            // for it there stalled every command the host had, the grant
-            // itself included, for as long as the dialog stayed up. So the
-            // handshake runs on a thread of its own, and `next_frame` picks
-            // up its answer.
+            // `next_frame` picks up the answer.
             if self.negotiating.is_none() {
-                let (answer, negotiating) = std::sync::mpsc::channel();
-                let grant = self.grant.clone();
-                std::thread::Builder::new()
-                    .name("wayland-portal".to_owned())
-                    .spawn(move || {
-                        // Nobody is waiting any more if the capturer was
-                        // stopped meanwhile; the session is dropped here.
-                        let _ = answer.send(portal::PortalHandle::negotiate(&grant));
-                    })
-                    .map_err(|e| MediaError::CaptureUnavailable(e.to_string()))?;
-                self.negotiating = Some(negotiating);
+                self.negotiating = Some(negotiate_apart(
+                    self.grant.clone(),
+                    portal::Source::Monitor,
+                )?);
             }
             Ok(())
         }
@@ -190,10 +284,7 @@ impl ScreenCapturer for WaylandPortalCapturer {
                         "the portal handshake ended without an answer".to_owned(),
                     )
                 })??;
-                *self
-                    .shared
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+                self.adopt(handle);
                 self.start_stream()?;
             }
             let stream = self
@@ -213,6 +304,9 @@ impl ScreenCapturer for WaylandPortalCapturer {
         {
             self.stream = None;
             self.negotiating = None;
+            self.virtual_spec = None;
+            self.negotiating_virtual = None;
+            self.virtual_granted = false;
             let mut guard = self
                 .shared
                 .lock()
@@ -250,6 +344,104 @@ impl ScreenCapturer for WaylandPortalCapturer {
         }
         #[cfg(not(feature = "capture-portal"))]
         InputCapability::PortalRemoteDesktop
+    }
+
+    #[cfg(feature = "capture-portal")]
+    fn virtual_display_supported(&self) -> bool {
+        if self.virtual_source_known.get().is_none()
+            && let Some(asked) = &self.virtual_source
+        {
+            use std::sync::mpsc::RecvTimeoutError;
+            match asked.recv_timeout(VIRTUAL_SOURCE_WAIT) {
+                Ok(known) => self.virtual_source_known.set(Some(known)),
+                Err(RecvTimeoutError::Disconnected) => self.virtual_source_known.set(Some(false)),
+                // Asked again with the next guest.
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        self.virtual_source_known.get().unwrap_or(false)
+    }
+
+    #[cfg(feature = "capture-portal")]
+    fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+        if self.virtual_granted {
+            // The desktop resizes its display to what the stream asks for,
+            // and keeps it while no stream looks at it.
+            self.stream = None;
+            self.virtual_spec = Some(spec);
+            if let Some(handle) = self
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+            {
+                handle.forget_stream_size();
+            }
+            return self.start_stream();
+        }
+        let watched = self.stream.is_some() || self.negotiating.is_some();
+        if !watched {
+            return Err(MediaError::CaptureUnavailable(
+                "this desktop makes a virtual display only while a guest is watching".to_owned(),
+            ));
+        }
+        self.virtual_spec = Some(spec);
+        // One already waiting for its dialog is only given its new size.
+        if self.negotiating_virtual.is_none() {
+            self.negotiating_virtual = Some(negotiate_apart(
+                self.grant.for_virtual_display(),
+                portal::Source::Virtual,
+            )?);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "capture-portal")]
+    fn virtual_display(&mut self) -> VirtualDisplayState {
+        if self.virtual_spec.is_none() {
+            return VirtualDisplayState::None;
+        }
+        if let Err(error) = self.poll_virtual() {
+            self.remove_virtual_display();
+            return VirtualDisplayState::Failed(error.to_string());
+        }
+        let (width, height) = self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|_| self.virtual_granted)
+            .map_or((0, 0), portal::PortalHandle::stream_size);
+        if width == 0 || height == 0 {
+            return VirtualDisplayState::Starting;
+        }
+        // The one entry a portal session's monitor list has (ADR 0028), with
+        // the size the desktop made it, which is not always the one asked for.
+        VirtualDisplayState::Ready(HostMonitor {
+            id: 0,
+            width,
+            height,
+            primary: true,
+        })
+    }
+
+    #[cfg(feature = "capture-portal")]
+    fn remove_virtual_display(&mut self) {
+        self.virtual_spec = None;
+        self.negotiating_virtual = None;
+        if !std::mem::take(&mut self.virtual_granted) {
+            return;
+        }
+        self.stream = None;
+        *self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        // Back to the ordinary session. Its grant was remembered if anybody
+        // let it be, and otherwise the dialog comes up as for a new guest.
+        if let Err(error) = self.start(CaptureTarget::PrimaryDisplay) {
+            tracing::warn!(%error, "could not ask for the monitor again");
+        }
     }
 }
 
@@ -426,6 +618,48 @@ pub mod portal {
     };
     use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 
+    /// What a session looks at.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Source {
+        /// A monitor of this machine, picked in the portal's dialog.
+        Monitor,
+        /// One the desktop makes for this session (ADR 0197).
+        Virtual,
+    }
+
+    impl Source {
+        const fn source_type(self) -> SourceType {
+            match self {
+                Self::Monitor => SourceType::Monitor,
+                Self::Virtual => SourceType::Virtual,
+            }
+        }
+    }
+
+    /// Whether this desktop's portal says it makes virtual displays. Raises
+    /// no dialog; `false` for anything that keeps it from saying so.
+    pub(super) fn has_virtual_source() -> bool {
+        let answer = PortalRuntime::new().and_then(|runtime| {
+            runtime.block_on(async {
+                let (_remote, screencast) = connect().await?;
+                screencast
+                    .available_source_types()
+                    .await
+                    .map_err(map_portal_error)
+            })?
+        });
+        match answer {
+            Ok(sources) => {
+                tracing::info!(?sources, "what this desktop's portal can show");
+                sources.contains(SourceType::Virtual)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "the portal did not say what it can show");
+                false
+            }
+        }
+    }
+
     use super::{PORTAL_CALL_ORDER, PortalStep};
     use crate::capture::InputCapability;
     use crate::error::{MediaError, Result};
@@ -513,6 +747,20 @@ pub mod portal {
         #[must_use]
         pub const fn at(path: std::path::PathBuf) -> Self {
             Self { path: Some(path) }
+        }
+
+        /// Where the grant of a virtual display is kept: beside this one. A
+        /// token stands for the whole answer to a dialog, screen included, so
+        /// the two sessions cannot share one.
+        #[must_use]
+        pub fn for_virtual_display(&self) -> Self {
+            Self {
+                path: self.path.as_ref().map(|path| {
+                    let mut name = path.file_name().unwrap_or_default().to_owned();
+                    name.push("-virtual");
+                    path.with_file_name(name)
+                }),
+            }
         }
 
         /// What `SelectDevices` asks the portal to do with the grant.
@@ -688,9 +936,9 @@ pub mod portal {
         /// [`MediaError::PermissionDenied`] when the user dismisses the
         /// dialog, [`MediaError::CaptureUnavailable`] when no portal is
         /// reachable.
-        pub fn negotiate(grant: &RememberedGrant) -> Result<Self> {
+        pub fn negotiate(grant: &RememberedGrant, source: Source) -> Result<Self> {
             let runtime = PortalRuntime::new()?;
-            let (remote, granted) = runtime.block_on(Self::negotiate_async(grant))??;
+            let (remote, granted) = runtime.block_on(Self::negotiate_async(grant, source))??;
             Ok(Self {
                 runtime,
                 remote,
@@ -702,12 +950,15 @@ pub mod portal {
             })
         }
 
-        async fn negotiate_async(grant: &RememberedGrant) -> Result<(RemoteDesktop, Granted)> {
+        async fn negotiate_async(
+            grant: &RememberedGrant,
+            source: Source,
+        ) -> Result<(RemoteDesktop, Granted)> {
             let (remote, screencast) = connect().await?;
 
             if let Some(token) = grant.load() {
                 let asked = std::time::Instant::now();
-                match Self::ask(&remote, &screencast, grant, Some(&token)).await {
+                match Self::ask(&remote, &screencast, grant, source, Some(&token)).await {
                     Ok(granted) if granted.node_id.is_some() => {
                         // xdg-desktop-portal gives a token it still knew back
                         // unchanged, even when the desktop showed its dialog
@@ -755,7 +1006,7 @@ pub mod portal {
                 grant.forget();
             }
 
-            let granted = Self::ask(&remote, &screencast, grant, None).await?;
+            let granted = Self::ask(&remote, &screencast, grant, source, None).await?;
             grant.keep(granted.restore_token.as_deref());
             Ok((remote, granted))
         }
@@ -766,6 +1017,7 @@ pub mod portal {
             remote: &RemoteDesktop,
             screencast: &Screencast,
             grant: &RememberedGrant,
+            source: Source,
             token: Option<&str>,
         ) -> Result<Granted> {
             let mut steps = Vec::with_capacity(PORTAL_CALL_ORDER.len());
@@ -806,7 +1058,7 @@ pub mod portal {
                         &session,
                         SelectSourcesOptions::default()
                             .set_cursor_mode(CursorMode::Embedded)
-                            .set_sources(ashpd::enumflags2::BitFlags::from(SourceType::Monitor))
+                            .set_sources(ashpd::enumflags2::BitFlags::from(source.source_type()))
                             .set_multiple(false)
                             .set_persist_mode(PersistMode::DoNot),
                     )
@@ -914,6 +1166,12 @@ pub mod portal {
         pub fn stream_size(&self) -> (u32, u32) {
             self.stream_size.get()
         }
+
+        /// Back to `(0, 0)`: the next stream is asked for in another size,
+        /// and the old one must not be taken for its answer.
+        pub(super) fn forget_stream_size(&self) {
+            self.stream_size.set(0, 0);
+        }
     }
 
     /// The two portal interfaces one session talks to, on a session-bus
@@ -981,7 +1239,7 @@ pub mod portal {
         #![allow(clippy::unwrap_used, reason = "a failed assumption must fail the test")]
 
         use super::{
-            PersistMode, PortalHandle, PortalRuntime, RememberedGrant, connect, is_uuid,
+            PersistMode, PortalHandle, PortalRuntime, RememberedGrant, Source, connect, is_uuid,
             map_portal_error,
         };
         use crate::error::MediaError;
@@ -1029,7 +1287,7 @@ pub mod portal {
             if std::env::var("LUMEPEER_TEST_NO_CAPTURE_PORTAL").as_deref() != Ok("1") {
                 return;
             }
-            let refused = PortalHandle::negotiate(&RememberedGrant::default());
+            let refused = PortalHandle::negotiate(&RememberedGrant::default(), Source::Monitor);
             assert!(
                 matches!(refused, Err(MediaError::CaptureUnsupported(_))),
                 "{refused:?}"
@@ -1338,11 +1596,12 @@ mod tests {
             .map_or_else(portal::RememberedGrant::default, |path| {
                 portal::RememberedGrant::at(path.into())
             });
-        let handle = portal::PortalHandle::negotiate(&grant).unwrap();
+        let handle = portal::PortalHandle::negotiate(&grant, portal::Source::Monitor).unwrap();
         let stream = crate::capture::pipewire_stream::PipeWireFrameThread::spawn_offering(
             handle.node_id().unwrap(),
             handle.stream_size_handle(),
             true,
+            None,
         )
         .unwrap();
         // Generous: what this tells apart is a picture from none at all —

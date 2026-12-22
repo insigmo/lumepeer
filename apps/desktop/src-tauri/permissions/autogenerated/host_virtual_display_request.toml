@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-virtual-display-request"
+description = "Enables the host_virtual_display_request command without any pre-configured scope."
+commands.allow = ["host_virtual_display_request"]
+
+[[permission]]
+identifier = "deny-host-virtual-display-request"
+description = "Denies the host_virtual_display_request command without any pre-configured scope."
+commands.deny = ["host_virtual_display_request"]

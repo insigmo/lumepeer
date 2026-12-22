@@ -103,8 +103,10 @@ mod screen_capture_kit {
     };
 
     use crate::capture::{
-        CaptureTarget, Frame, InputCapability, InputInjector, LatestFrame, PixelFormat,
-        ScreenCapturer, cursor_shape, frame_wait,
+        CaptureTarget, Frame, HostMonitor, InputCapability, InputInjector, LatestFrame,
+        PixelFormat, ScreenCapturer, VirtualDisplaySpec, VirtualDisplayState, cursor_shape,
+        frame_wait,
+        macos_virtual::{self, MacosVirtualDisplay},
     };
     use crate::error::{MediaError, Result};
 
@@ -197,6 +199,36 @@ mod screen_capture_kit {
     /// normalizes against the picture, and the picture is whichever display it
     /// picked, which `MonitorSelect` tells the capturer and nothing else.
     static CAPTURED_DISPLAY: AtomicU32 = AtomicU32::new(0);
+
+    /// The virtual display this process made, 0 while there is none
+    /// (ADR 0197). It is captured in its pixels, where a screen is captured
+    /// in points: it was made for a guest's screen, pixel by pixel.
+    static VIRTUAL_DISPLAY: AtomicU32 = AtomicU32::new(0);
+
+    /// Pixels the picture of `display` has per point.
+    fn picture_scale(display: CGDirectDisplayID) -> f64 {
+        if display == 0 || display != VIRTUAL_DISPLAY.load(Ordering::Relaxed) {
+            return 1.0;
+        }
+        match (display_pixels(display), display_size(display)) {
+            (Some((pixels, _)), Some((points, _))) => {
+                f64::from(u32::try_from(pixels).unwrap_or(u32::MAX)) / points
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// The size `display` is captured in, given its size in points as
+    /// `ScreenCaptureKit` has it.
+    fn picture_size(display: CGDirectDisplayID, points: (isize, isize)) -> (isize, isize) {
+        if display != 0 && display == VIRTUAL_DISPLAY.load(Ordering::Relaxed) {
+            let pixels = display_pixels(display).and_then(|(width, height)| {
+                Some((isize::try_from(width).ok()?, isize::try_from(height).ok()?))
+            });
+            return pixels.unwrap_or(points);
+        }
+        points
+    }
 
     /// `kCVPixelBufferLock_ReadOnly`. Named rather than inlined because the
     /// lock and the matching unlock must be passed the identical flags:
@@ -966,9 +998,8 @@ mod screen_capture_kit {
         }
     }
 
-    /// A cursor dimension in points as a whole number of pixels at this
-    /// backend's scale (it captures in points), or `None` for one that is no
-    /// size at all.
+    /// A cursor dimension, in the picture's pixels, as a whole number of
+    /// them, or `None` for one that is no size at all.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -980,8 +1011,8 @@ mod screen_capture_kit {
             .then_some(rounded as u16)
     }
 
-    /// A hotspot coordinate in points, clamped onto the `len` pixels it has
-    /// to fall inside.
+    /// A hotspot coordinate in the picture's pixels, clamped onto the `len`
+    /// of them it has to fall inside.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -996,16 +1027,21 @@ mod screen_capture_kit {
         }
     }
 
-    /// `cursor` drawn at its size in points as premultiplied BGRA — the unit
-    /// this backend captures in and the layout [`CursorShapeData`] carries.
+    /// `cursor` drawn at `scale` pixels per point, the picture's own
+    /// ([`picture_scale`]), as premultiplied BGRA, the layout
+    /// [`CursorShapeData`] carries.
     ///
     /// Drawn rather than copied: the image holds a representation per scale
-    /// (28x40, 56x80, ... for the arrow), and the one that matches a 1x
+    /// (28x40, 56x80, ... for the arrow), and the one that matches the
     /// picture is whichever `CGImageForProposedRect` picks for that rect, so
     /// the bitmap is filled at exactly that size whatever it picked.
-    fn rasterize_cursor(cursor: &NSCursor) -> Option<CursorShapeData> {
+    fn rasterize_cursor(cursor: &NSCursor, scale: f64) -> Option<CursorShapeData> {
         let image = cursor.image();
-        let size = image.size();
+        let points = image.size();
+        let size = CGSize {
+            width: points.width * scale,
+            height: points.height * scale,
+        };
         let hotspot = cursor.hotSpot();
         let width = whole_points(size.width)?;
         let height = whole_points(size.height)?;
@@ -1053,8 +1089,8 @@ mod screen_capture_kit {
         cursor_shape(
             width,
             height,
-            hotspot_pixel(hotspot.x, width),
-            hotspot_pixel(hotspot.y, height),
+            hotspot_pixel(hotspot.x * scale, width),
+            hotspot_pixel(hotspot.y * scale, height),
             pixels,
         )
     }
@@ -1074,7 +1110,10 @@ mod screen_capture_kit {
                 reason = "the only API that reads another application's cursor; see the doc comment"
             )]
             let cursor = NSCursor::currentSystemCursor()?;
-            rasterize_cursor(&cursor)
+            rasterize_cursor(
+                &cursor,
+                picture_scale(CAPTURED_DISPLAY.load(Ordering::Relaxed)),
+            )
         })
     }
 
@@ -1448,6 +1487,10 @@ mod screen_capture_kit {
         /// (§11; `FEATURE_CURSOR_SHAPE`). Kept here rather than on the
         /// stream, so a capture restarted mid-session keeps it.
         embed_cursor: bool,
+        /// Not part of `active`: it outlives a capture that stopped
+        /// (ADR 0197). Its classes are used as Chromium uses them, from
+        /// whichever thread owns it.
+        virtual_display: Option<MacosVirtualDisplay>,
     }
 
     // SAFETY: the objc2 bindings do not claim thread-safety for any
@@ -1488,7 +1531,14 @@ mod screen_capture_kit {
                 active: None,
                 target: CaptureTarget::PrimaryDisplay,
                 embed_cursor: true,
+                virtual_display: None,
             }
+        }
+
+        /// Drops the virtual display and what was said about it.
+        fn forget_virtual_display(&mut self) {
+            self.virtual_display = None;
+            VIRTUAL_DISPLAY.store(0, Ordering::Relaxed);
         }
 
         /// Frames per second the stream is configured to cap at; the encoder
@@ -1522,6 +1572,7 @@ mod screen_capture_kit {
                 // SAFETY: as above.
                 let (display_id, width, height) =
                     unsafe { (display.displayID(), display.width(), display.height()) };
+                let (width, height) = picture_size(display_id, (width, height));
                 let primary = display_id == main;
                 primary_found |= primary;
                 #[allow(
@@ -1700,7 +1751,9 @@ mod screen_capture_kit {
                 display,
                 &excluded,
             );
-            (filter, display.width(), display.height())
+            let points = (display.width(), display.height());
+            let (width, height) = picture_size(display.displayID(), points);
+            (filter, width, height)
         };
         let sink = FrameSink::new(Arc::clone(shared));
 
@@ -1860,6 +1913,74 @@ mod screen_capture_kit {
                 // shape, even the one an earlier guest was already sent.
                 active.reported_cursor = None;
             }
+        }
+
+        /// Never on a Mac without Metal: its window server does not survive a
+        /// second compositing pass (ADR 0185), and nobody has tried it on a
+        /// second display.
+        fn virtual_display_supported(&self) -> bool {
+            has_metal() && macos_virtual::supported()
+        }
+
+        fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+            if !self.virtual_display_supported() {
+                return Err(MediaError::CaptureUnavailable(
+                    "this Mac cannot make a virtual display".to_owned(),
+                ));
+            }
+            // In place where it can be, which leaves the windows on it alone.
+            if let Some(display) = &self.virtual_display
+                && display.resize(spec)
+            {
+                return Ok(());
+            }
+            self.forget_virtual_display();
+            let display = MacosVirtualDisplay::create(spec)?;
+            VIRTUAL_DISPLAY.store(display.id(), Ordering::Relaxed);
+            self.virtual_display = Some(display);
+            Ok(())
+        }
+
+        fn virtual_display(&mut self) -> VirtualDisplayState {
+            let Some(display) = &self.virtual_display else {
+                return VirtualDisplayState::None;
+            };
+            // macOS configures a new display over the next second or so, and
+            // ScreenCaptureKit lists it a little after that.
+            if display_pixels(display.id()).is_none() {
+                return VirtualDisplayState::Starting;
+            }
+            let content = match shareable_content() {
+                Ok(content) => content,
+                Err(error) => {
+                    self.forget_virtual_display();
+                    return VirtualDisplayState::Failed(error.to_string());
+                }
+            };
+            // SAFETY: as in `attached_monitors_info`, whose order this index
+            // is into.
+            let found = unsafe { content.displays() }
+                .iter()
+                .enumerate()
+                .find(|(_, listed)| unsafe { listed.displayID() } == display.id())
+                .map(|(index, listed)| {
+                    // SAFETY: as above.
+                    (index, unsafe { (listed.width(), listed.height()) })
+                });
+            let Some((index, points)) = found else {
+                return VirtualDisplayState::Starting;
+            };
+            let (width, height) = picture_size(display.id(), points);
+            VirtualDisplayState::Ready(HostMonitor {
+                id: u32::try_from(index).unwrap_or(0),
+                width: u32::try_from(width).unwrap_or(0),
+                height: u32::try_from(height).unwrap_or(0),
+                primary: display.id() == CGMainDisplayID(),
+            })
+        }
+
+        fn remove_virtual_display(&mut self) {
+            self.forget_virtual_display();
         }
     }
 
@@ -3256,7 +3377,7 @@ mod screen_capture_kit {
                 return;
             };
             let size = cursor.image().size();
-            let Some(shape) = rasterize_cursor(&cursor) else {
+            let Some(shape) = rasterize_cursor(&cursor, 1.0) else {
                 panic!("the system cursor is not drawable");
             };
 

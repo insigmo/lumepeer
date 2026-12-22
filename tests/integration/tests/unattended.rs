@@ -204,6 +204,7 @@ fn an_admitted_session_holds_only_what_its_role_implies() {
         assert_eq!(grants.file_transfer, full);
         assert_eq!(grants.recording, full);
         assert_eq!(grants.display_mode, full);
+        assert_eq!(grants.virtual_display, full);
     }
 }
 

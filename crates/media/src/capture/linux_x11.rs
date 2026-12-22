@@ -29,8 +29,10 @@ use x11rb::rust_connection::RustConnection;
 
 use lumepeer_core::protocol::{InputDetail, InputEventPayload, POINTER_BUTTON_LOGICAL_BASE};
 
+use super::linux_x11_virtual::{self, X11VirtualDisplay};
 use crate::capture::{
-    CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat, ScreenCapturer, cursor_shape,
+    CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat, ScreenCapturer,
+    VirtualDisplaySpec, VirtualDisplayState, cursor_shape,
 };
 use crate::error::{MediaError, Result};
 
@@ -47,9 +49,9 @@ const OPAQUE: u16 = 255;
 /// 1.5 is what every X server shipped since 2015 answers; an older server
 /// simply fails `QueryVersion` and monitor enumeration falls back to the X
 /// screen (ADR 0028).
-const RANDR_MAJOR: u32 = 1;
+pub(super) const RANDR_MAJOR: u32 = 1;
 /// See [`RANDR_MAJOR`].
-const RANDR_MINOR: u32 = 5;
+pub(super) const RANDR_MINOR: u32 = 5;
 
 /// XFIXES version this backend asks for. 1.0 is where `GetCursorImage`
 /// appeared, and nothing here needs anything later.
@@ -210,6 +212,35 @@ pub fn host_monitors() -> Result<Vec<crate::capture::HostMonitor>> {
             primary: rect.primary,
         })
         .collect())
+}
+
+/// The entry of [`host_monitors`] that `output` drives (ADR 0197).
+fn monitor_on(output: u32) -> Result<crate::capture::HostMonitor> {
+    let refused =
+        |e: &dyn std::fmt::Display| MediaError::CaptureUnavailable(format!("GetMonitors: {e}"));
+    let (connection, screen_num) = x11rb::connect(None).map_err(|e| refused(&e))?;
+    let root = connection.setup().roots[screen_num].root;
+    let monitors = connection
+        .randr_get_monitors(root, true)
+        .map_err(|e| refused(&e))?
+        .reply()
+        .map_err(|e| refused(&e))?
+        .monitors;
+    // The filter and the bound `monitor_rects` applies, so the index is one
+    // `CaptureTarget::Display` takes.
+    monitors
+        .iter()
+        .filter(|info| info.width > 0 && info.height > 0)
+        .take(MAX_MONITORS_PER_HOST)
+        .enumerate()
+        .find(|(_, info)| info.outputs.contains(&output))
+        .map(|(index, info)| crate::capture::HostMonitor {
+            id: u32::try_from(index).unwrap_or(0),
+            width: u32::from(info.width),
+            height: u32::from(info.height),
+            primary: info.primary,
+        })
+        .ok_or_else(|| refused(&"the virtual display is not among them"))
 }
 
 /// Every mode the output driving `target`'s monitor supports (§11.1;
@@ -579,6 +610,8 @@ struct Active {
 #[derive(Debug, Default)]
 pub struct X11Capturer {
     active: Option<Active>,
+    /// Not part of `active`: it outlives a capture that stopped (ADR 0197).
+    virtual_display: Option<X11VirtualDisplay>,
 }
 
 /// What this process last started capturing (ADR 0162). The injector maps a
@@ -599,7 +632,10 @@ impl X11Capturer {
     /// Creates a capturer that connects on [`ScreenCapturer::start`].
     #[must_use]
     pub const fn new() -> Self {
-        Self { active: None }
+        Self {
+            active: None,
+            virtual_display: None,
+        }
     }
 
     /// Frames per second this backend is polled at; the caller paces itself,
@@ -785,6 +821,34 @@ impl ScreenCapturer for X11Capturer {
 
     fn current_display_mode(&self, target: CaptureTarget) -> Option<crate::capture::DisplayMode> {
         current_display_mode_for(target)
+    }
+
+    fn virtual_display_supported(&self) -> bool {
+        self.virtual_display.is_some() || linux_x11_virtual::supported()
+    }
+
+    fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+        // The old one first: it holds the output the new one is made on.
+        self.virtual_display = None;
+        self.virtual_display = Some(X11VirtualDisplay::create(spec)?);
+        Ok(())
+    }
+
+    fn virtual_display(&mut self) -> VirtualDisplayState {
+        let Some(display) = &self.virtual_display else {
+            return VirtualDisplayState::None;
+        };
+        match monitor_on(display.output()) {
+            Ok(monitor) => VirtualDisplayState::Ready(monitor),
+            Err(error) => {
+                self.virtual_display = None;
+                VirtualDisplayState::Failed(error.to_string())
+            }
+        }
+    }
+
+    fn remove_virtual_display(&mut self) {
+        self.virtual_display = None;
     }
 }
 
@@ -2115,5 +2179,88 @@ mod tests {
                 "{label}: the picture is not the screen as it is now"
             );
         }
+    }
+
+    /// ADR 0197, against a server that has a virtual output: the display is
+    /// the last entry of the monitor list, the picture and the pointer are on
+    /// it, another size replaces it, and nothing of it is left afterwards —
+    /// nor of one whose process died before it could take it away.
+    ///
+    /// Opt-in, because it changes the screen it runs on:
+    /// `LUMEPEER_TEST_VIRTUAL_DISPLAY=1` under a disposable `Xorg` with the
+    /// dummy driver.
+    #[test]
+    fn a_virtual_display_comes_is_resized_and_goes() {
+        if std::env::var("LUMEPEER_TEST_VIRTUAL_DISPLAY").as_deref() != Ok("1") {
+            return;
+        }
+        let spec = |width, height| VirtualDisplaySpec {
+            width,
+            height,
+            scale_percent: 100,
+            refresh_hz: 60,
+        };
+        let (connection, screen_num) = x11rb::connect(None).unwrap();
+        let root = connection.setup().roots[screen_num].root;
+        let screen_size = || {
+            let root = connection.get_geometry(root).unwrap().reply().unwrap();
+            (root.width, root.height)
+        };
+        let before = (host_monitors().unwrap(), screen_size());
+
+        let mut injector = X11Injector::connect().unwrap();
+        let mut capturer = X11Capturer::new();
+        assert!(capturer.virtual_display_supported());
+        capturer.start(CaptureTarget::PrimaryDisplay).unwrap();
+        for (width, height) in [(1_600, 900), (2_560, 1_440), (800, 600)] {
+            capturer.add_virtual_display(spec(width, height)).unwrap();
+            let VirtualDisplayState::Ready(monitor) = capturer.virtual_display() else {
+                panic!("{width}x{height} is not there");
+            };
+            assert_eq!((monitor.width, monitor.height), (width, height));
+            let monitors = host_monitors().unwrap();
+            assert_eq!(monitors.len(), before.0.len() + 1);
+            assert_eq!(monitors.last(), Some(&monitor));
+
+            capturer.start(CaptureTarget::Display(monitor.id)).unwrap();
+            let frame = capturer.snapshot().unwrap();
+            assert_eq!((frame.width, frame.height), (width, height));
+            injector
+                .inject(&InputEventPayload {
+                    logical: 0,
+                    scancode: 0,
+                    modifiers: 0,
+                    detail: InputDetail::PointerMove {
+                        x: u16::MAX / 2,
+                        y: u16::MAX / 2,
+                    },
+                })
+                .unwrap();
+            let rect = monitor_rects(&connection, &connection.setup().roots[screen_num])
+                [usize::try_from(monitor.id).unwrap()];
+            let pointer = connection.query_pointer(root).unwrap().reply().unwrap();
+            let off = |at: i16, origin: i16, size: u16| {
+                (i32::from(at) - i32::from(origin) - i32::from(size / 2)).abs()
+            };
+            assert!(
+                off(pointer.root_x, rect.x, rect.width) <= 1
+                    && off(pointer.root_y, rect.y, rect.height) <= 1,
+                "the middle of {rect:?} is not ({}, {})",
+                pointer.root_x,
+                pointer.root_y
+            );
+        }
+        capturer.remove_virtual_display();
+        assert_eq!(capturer.virtual_display(), VirtualDisplayState::None);
+        assert_eq!((host_monitors().unwrap(), screen_size()), before);
+
+        // One left behind is cleared away by the next one.
+        std::mem::forget(X11VirtualDisplay::create(spec(1_024, 768)).unwrap());
+        assert_eq!(host_monitors().unwrap().len(), before.0.len() + 1);
+        assert!(capturer.virtual_display_supported());
+        capturer.add_virtual_display(spec(1_280, 720)).unwrap();
+        assert_eq!(host_monitors().unwrap().len(), before.0.len() + 1);
+        drop(capturer);
+        assert_eq!((host_monitors().unwrap(), screen_size()), before);
     }
 }

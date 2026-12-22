@@ -46,6 +46,7 @@ function toolbarHooks(): ToolbarHooks {
     toggleTouchMode: () => {},
     keysVisible: () => false,
     toggleKeys: () => {},
+    windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},
     bind: () => {},
@@ -153,6 +154,9 @@ describe("the guest toolbar's clipboard indicator", () => {
       viewSetSize: vi.fn().mockResolvedValue(undefined),
       hostDisplayModes: vi.fn().mockResolvedValue({ modes: [], reason: null }),
       hostDisplaySetMode: vi.fn().mockResolvedValue(undefined),
+      hostVirtualDisplay: vi.fn().mockResolvedValue({ state: 'offered' }),
+      hostVirtualDisplayRequest: vi.fn().mockResolvedValue(undefined),
+      hostVirtualDisplayRemove: vi.fn().mockResolvedValue(undefined),
     };
   }
 
@@ -171,6 +175,7 @@ describe("the guest toolbar's clipboard indicator", () => {
       pickMonitor: () => {},
       pickQuality: () => {},
       pickHostResolution: () => {},
+      fitHostScreen: () => {},
       zoomBy: () => {},
       beginDrag: () => {},
       nudge: () => {},

@@ -23,6 +23,12 @@ Commands:
   peers                     The saved computers
   wake <name|id>            Turn a sleeping saved computer on
                             --no-wait  do not wait until it answers
+  display add --width <pixels> --height <pixels> [--hidpi]
+                            Give this computer an extra screen that exists
+                            only in software, or resize the one given before;
+                            it stays until it is removed or Lumepeer closes
+                            --hidpi  two pixels per point (macOS)
+  display remove            Take the extra screen away
   stop [--quit]             End every session
                             --quit  close Lumepeer as well
 
@@ -69,6 +75,17 @@ pub enum Command {
         /// Whether to wait until it answers.
         wait: bool,
     },
+    /// `display add`
+    DisplayAdd {
+        /// `--width`
+        width: u32,
+        /// `--height`
+        height: u32,
+        /// `--hidpi`
+        hidpi: bool,
+    },
+    /// `display remove`
+    DisplayRemove,
     /// `stop`
     Stop {
         /// `--quit`
@@ -90,6 +107,7 @@ impl Command {
             Self::Connect { .. } => "connect",
             Self::Peers => "peers",
             Self::Wake { .. } => "wake",
+            Self::DisplayAdd { .. } | Self::DisplayRemove => "display",
             Self::Stop { .. } => "stop",
             Self::Help => "help",
             Self::Version => "version",
@@ -105,6 +123,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     let mut words = Vec::new();
     let mut options = Vec::new();
     let mut wait = None;
+    let mut size = (None, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -119,6 +138,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
                     .filter(|seconds| *seconds <= MAX_WAIT_SECS)
                     .ok_or("--wait needs a number of seconds")?;
                 wait = Some(Duration::from_secs(seconds));
+            }
+            "--width" | "--height" => {
+                let pixels = args
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .ok_or_else(|| format!("{arg} needs a number of pixels"))?;
+                if arg == "--width" {
+                    size.0 = Some(pixels);
+                } else {
+                    size.1 = Some(pixels);
+                }
             }
             option if option.starts_with('-') => options.push(option.to_owned()),
             _ => words.push(arg),
@@ -147,6 +177,15 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
                 .ok_or("wake needs the name or id of a saved computer")?,
             wait: !has("--no-wait"),
         },
+        "display" => match words.next().as_deref() {
+            Some("add") => Command::DisplayAdd {
+                width: size.0.take().ok_or("display add needs --width")?,
+                height: size.1.take().ok_or("display add needs --height")?,
+                hidpi: has("--hidpi"),
+            },
+            Some("remove") => Command::DisplayRemove,
+            _ => return Err("display needs add or remove; see --help".to_owned()),
+        },
         "stop" => Command::Stop {
             quit: has("--quit"),
         },
@@ -158,6 +197,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     }
     if wait.is_some() {
         return Err(format!("{name} does not take \"--wait\"; see --help"));
+    }
+    if size != (None, None) {
+        return Err(format!("{name} does not take a size; see --help"));
     }
     Ok(command)
 }
@@ -203,6 +245,15 @@ mod tests {
                     wait: false,
                 },
             ),
+            (
+                "display add --width 1920 --hidpi --height 1080",
+                Command::DisplayAdd {
+                    width: 1_920,
+                    height: 1_080,
+                    hidpi: true,
+                },
+            ),
+            ("display remove", Command::DisplayRemove),
             ("stop", Command::Stop { quit: false }),
             ("stop --quit", Command::Stop { quit: true }),
             ("invite --help", Command::Help),
@@ -227,6 +278,13 @@ mod tests {
             "peers --wait 5",
             "wake",
             "stop --quit --quit",
+            "display",
+            "display add",
+            "display add --width 800",
+            "display add --width 800 --height wide",
+            "display add --width -800 --height 600",
+            "display remove --width 800",
+            "display remove --hidpi",
         ] {
             assert!(parsed(line).is_err(), "{line}");
         }

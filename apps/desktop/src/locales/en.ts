@@ -13,6 +13,7 @@ export const en: Dictionary = {
   'consent.full.clipboard': 'Read and change the clipboard',
   'consent.full.recording': 'Record the session',
   'consent.full.displayMode': 'Change the screen resolution',
+  'consent.full.virtualDisplay': 'Give this computer an extra screen that exists only in software',
   'consent.action.deny': 'Deny',
   'consent.action.allowView': 'Allow view only',
   'consent.action.allowFull': 'Allow full control',
@@ -357,6 +358,14 @@ export const en: Dictionary = {
   'toolbar.fullscreen': 'Full screen',
   'toolbar.fullscreen.exit': 'Leave full screen',
   'toolbar.settings.displayMode': 'Picture size',
+  'toolbar.settings.fitHost': "Fit the host's screen to this window",
+  'toolbar.fitHost.note': 'The host makes an extra screen the size of this window. Its own monitors stay as they are.',
+  'toolbar.fitHost.starting': 'Waiting for the host. Someone there may have to agree first.',
+  'toolbar.fitHost.tooOld': 'Lumepeer on the host is too old for this. Update it there.',
+  'toolbar.fitHost.notGranted': 'The host has not allowed making an extra screen.',
+  'toolbar.fitHost.platformUnsupported': "The host's system cannot make an extra screen.",
+  'toolbar.fitHost.inUse': "The host's extra screen is already in use.",
+  'toolbar.fitHost.refused': "The host's system refused to make the screen. Switch this on to try again.",
   'toolbar.settings.localCursor': 'Draw the pointer here',
   // Said as a fact about the other machine, not as a setting that is missing:
   // on this host the pointer is part of the picture and nothing here can

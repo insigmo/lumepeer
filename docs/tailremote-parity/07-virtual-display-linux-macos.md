@@ -37,6 +37,19 @@
 6. **CLI**: `lumepeer-cli display add --width --height [--hidpi]` и
    `display remove` поверх того же API (крейт из 03).
 
+## Сделано 2026-12-22
+
+Протокол (минор 27), грант `virtual_display`, X11, портал Wayland, macOS,
+переключатель «подогнать» у гостя, `lumepeer-cli display add/remove`, ADR 0197.
+
+Отличие от плана: `xrandr --setmonitor` не используется, он только делит уже
+существующий экран. Берётся свободный виртуальный выход и свой режим RandR.
+
+Проверено вживую: X11 на Xorg с драйвером `dummy` (создание, размер, захват,
+указатель, уборка). **Не проверено:** GNOME и KDE с настоящим порталом, X11 под
+Mutter и KWin, настоящий Mac (Mac VM — только с согласия владельца), пара из
+двух машин. debian и Pi в этот день не отвечали.
+
 ## Definition of done
 
 - debian (GNOME/Cinnamon — что даёт портал), WSL GUI, Pi: какие ветки

@@ -137,16 +137,25 @@ impl PipeWireFrameThread {
     /// (ADR 0161): a build with `encode-vaapi-zero-copy` running where VA-API
     /// does not encode takes shared memory, exactly as a build without the
     /// feature does.
-    pub(crate) fn spawn(node_id: u32, stream_size: Arc<StreamSize>) -> Result<Self> {
+    ///
+    /// `size` is the one a virtual display is wanted in (ADR 0197): the
+    /// desktop makes the display as large as this stream asks its pictures to
+    /// be. Such a stream takes shared memory only, so that there is one format
+    /// to fall back from when the desktop makes displays of one fixed size.
+    pub(crate) fn spawn(
+        node_id: u32,
+        stream_size: Arc<StreamSize>,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self> {
         #[cfg(feature = "encode-vaapi-zero-copy")]
-        let offer_dmabuf = crate::encode::linux_vaapi::takes_dmabuf();
+        let offer_dmabuf = size.is_none() && crate::encode::linux_vaapi::takes_dmabuf();
         #[cfg(not(feature = "encode-vaapi-zero-copy"))]
         let offer_dmabuf = false;
         tracing::info!(
             offer_dmabuf,
             "the portal stream asks for its frames (ADR 0088, ADR 0161)"
         );
-        Self::spawn_offering(node_id, stream_size, offer_dmabuf)
+        Self::spawn_offering(node_id, stream_size, offer_dmabuf, size)
     }
 
     /// [`Self::spawn`], saying whether to offer DMA-BUF at all.
@@ -161,6 +170,7 @@ impl PipeWireFrameThread {
         node_id: u32,
         stream_size: Arc<StreamSize>,
         offer_dmabuf: bool,
+        size: Option<(u32, u32)>,
     ) -> Result<Self> {
         let frames = Arc::new(LatestFrame::default());
         let frame_tx = Arc::clone(&frames);
@@ -169,9 +179,14 @@ impl PipeWireFrameThread {
         let handle = std::thread::Builder::new()
             .name("lumepeer-pipewire-capture".to_owned())
             .spawn(move || {
-                if let Err(err) =
-                    Self::run(node_id, &frame_tx, shutdown_rx, &stream_size, offer_dmabuf)
-                {
+                if let Err(err) = Self::run(
+                    node_id,
+                    &frame_tx,
+                    shutdown_rx,
+                    &stream_size,
+                    offer_dmabuf,
+                    size,
+                ) {
                     tracing::warn!("pipewire capture thread exited: {err}");
                 }
             })
@@ -194,6 +209,7 @@ impl PipeWireFrameThread {
         shutdown_rx: pipewire::channel::Receiver<Shutdown>,
         stream_size: &Arc<StreamSize>,
         offer_dmabuf: bool,
+        size: Option<(u32, u32)>,
     ) -> Result<()> {
         use pipewire::spa::param::video::VideoInfoRaw;
         use pipewire::spa::pod::Pod;
@@ -315,10 +331,20 @@ impl PipeWireFrameThread {
             .register()
             .map_err(|e| MediaError::CaptureUnavailable(e.to_string()))?;
 
-        let values = shared_memory_format()?;
-        let format_pod = Pod::from_bytes(&values).ok_or_else(|| {
-            MediaError::CaptureUnavailable("could not build format pod".to_owned())
-        })?;
+        // The wanted size first, then any: a desktop whose virtual displays
+        // have a size of their own takes the second, and is captured at that.
+        let sizes = size.map(Some).into_iter().chain([None]);
+        let values = sizes
+            .map(shared_memory_format)
+            .collect::<Result<Vec<_>>>()?;
+        let format_pods = values
+            .iter()
+            .map(|bytes| {
+                Pod::from_bytes(bytes).ok_or_else(|| {
+                    MediaError::CaptureUnavailable("could not build format pod".to_owned())
+                })
+            })
+            .collect::<Result<Vec<&Pod>>>()?;
 
         // The DMA-BUF format goes first: it is the one PipeWire tries before
         // falling back to the next (ADR 0088).
@@ -340,9 +366,9 @@ impl PipeWireFrameThread {
             })
             .transpose()?;
         #[cfg(feature = "encode-vaapi-zero-copy")]
-        let mut params: Vec<&Pod> = dmabuf_pod.into_iter().chain([format_pod]).collect();
+        let mut params: Vec<&Pod> = dmabuf_pod.into_iter().chain(format_pods).collect();
         #[cfg(not(feature = "encode-vaapi-zero-copy"))]
-        let mut params = [format_pod];
+        let mut params = format_pods;
 
         stream
             .connect(
@@ -372,21 +398,31 @@ impl PipeWireFrameThread {
 /// Built via the `object!`/`property!` macros the same way pipewire-rs's own
 /// `examples/streams.rs` builds an `EnumFormat` pod: safer than hand-rolling
 /// `libspa-sys` constant names. Also what a stream falls back to when the
-/// compositor never settles on a DMA-BUF it can take (ADR 0161).
-fn shared_memory_format() -> Result<Vec<u8>> {
+/// compositor never settles on a DMA-BUF it can take (ADR 0161). With `size`
+/// it takes pictures of that size alone, which is what makes a virtual display
+/// that large (ADR 0197).
+fn shared_memory_format(size: Option<(u32, u32)>) -> Result<Vec<u8>> {
     use pipewire::spa::param::format::{FormatProperties, MediaSubtype, MediaType};
     use pipewire::spa::param::video::VideoFormat;
     use pipewire::spa::pod::Value;
     use pipewire::spa::pod::serialize::PodSerializer;
-    use pipewire::spa::utils::SpaTypes;
+    use pipewire::spa::utils::{Rectangle, SpaTypes};
 
-    let format_obj = pipewire::spa::pod::object!(
+    let mut format_obj = pipewire::spa::pod::object!(
         SpaTypes::ObjectParamFormat,
         pipewire::spa::param::ParamType::EnumFormat,
         pipewire::spa::pod::property!(FormatProperties::MediaType, Id, MediaType::Video),
         pipewire::spa::pod::property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Raw),
         pipewire::spa::pod::property!(FormatProperties::VideoFormat, Id, VideoFormat::BGRx),
     );
+    if let Some((width, height)) = size {
+        format_obj
+            .properties
+            .push(pipewire::spa::pod::Property::new(
+                FormatProperties::VideoSize.as_raw(),
+                Value::Rectangle(Rectangle { width, height }),
+            ));
+    }
     Ok(
         PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &Value::Object(format_obj))
             .map_err(|e| MediaError::CaptureUnavailable(e.to_string()))?
@@ -803,7 +839,7 @@ mod dmabuf {
                 formats = UNSETTLED_FORMATS + 1,
                 "the compositor never settled on a DMA-BUF this stream can take; asking for shared memory instead (ADR 0161)"
             );
-            let Ok(bytes) = super::shared_memory_format() else {
+            let Ok(bytes) = super::shared_memory_format(None) else {
                 return;
             };
             let Some(pod) = Pod::from_bytes(&bytes) else {
@@ -1221,7 +1257,7 @@ mod dmabuf {
             assert!(enum_format().is_ok_and(|bytes| Pod::from_bytes(&bytes).is_some()));
             assert!(buffers_param(1 << 3).is_ok_and(|bytes| Pod::from_bytes(&bytes).is_some()));
             assert!(
-                super::super::shared_memory_format().is_ok_and(
+                super::super::shared_memory_format(None).is_ok_and(
                     |bytes| Pod::from_bytes(&bytes).is_some_and(|pod| !has_modifier(pod))
                 )
             );
@@ -1356,8 +1392,8 @@ mod dmabuf {
             for offer in [None, Some(true)] {
                 let size = Arc::new(StreamSize::default());
                 let stream = match offer {
-                    None => PipeWireFrameThread::spawn(node, size),
-                    Some(offer) => PipeWireFrameThread::spawn_offering(node, size, offer),
+                    None => PipeWireFrameThread::spawn(node, size, None),
+                    Some(offer) => PipeWireFrameThread::spawn_offering(node, size, offer, None),
                 }
                 .unwrap();
                 // Generous, as a picture or none is the question (ADR 0161).
@@ -1413,9 +1449,13 @@ mod dmabuf {
                 .unwrap();
 
             let (_proxy, session, node) = screencast_node(&runtime);
-            let offered =
-                PipeWireFrameThread::spawn_offering(node, Arc::new(StreamSize::default()), true)
-                    .unwrap();
+            let offered = PipeWireFrameThread::spawn_offering(
+                node,
+                Arc::new(StreamSize::default()),
+                true,
+                None,
+            )
+            .unwrap();
             let frame = first_frame(&offered);
             let Some(dmabuf) = frame.dmabuf.clone() else {
                 panic!("offered DMA-BUF, the stream still sent shared memory");
@@ -1435,9 +1475,13 @@ mod dmabuf {
             runtime.block_on(session.close()).unwrap();
 
             let (_proxy, session, node) = screencast_node(&runtime);
-            let plain =
-                PipeWireFrameThread::spawn_offering(node, Arc::new(StreamSize::default()), false)
-                    .unwrap();
+            let plain = PipeWireFrameThread::spawn_offering(
+                node,
+                Arc::new(StreamSize::default()),
+                false,
+                None,
+            )
+            .unwrap();
             // Not offered DMA-BUF, nothing may arrive as one. Whether shared
             // memory arrives at all is the compositor's choice: the one this
             // was written against (`xdg-desktop-portal-wlr` on a headless

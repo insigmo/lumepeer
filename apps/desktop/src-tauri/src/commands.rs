@@ -13,6 +13,8 @@
 
 use lumepeer_core::consent::IndependentGrant;
 use lumepeer_core::protocol::{MediaCodec, RebootMode};
+use lumepeer_core::protocol::{VirtualDisplayStatus, VirtualDisplayUnavailableReason};
+use lumepeer_media::capture::VirtualDisplaySpec;
 use serde::{Deserialize, Serialize};
 use tauri::Window;
 
@@ -4491,6 +4493,140 @@ pub async fn host_display_set_mode(
         .network
         .host_display_set_mode(args.peer, args.mode_id)
         .await?;
+    Ok(())
+}
+
+/// How the watched host's virtual display stands (ADR 0197).
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum VirtualDisplayDto {
+    /// There is none, and this guest may ask for one.
+    Offered,
+    /// Asked for, and not there yet.
+    Starting,
+    /// It is there, and it is what this window is shown.
+    Ready {
+        /// Its id in `monitors_list`.
+        monitor_id: u32,
+        /// Width in pixels, as made.
+        width: u32,
+        /// Height in pixels, as made.
+        height: u32,
+    },
+    /// There is none, for this reason.
+    Unavailable {
+        /// `not_granted`, `platform_unsupported`, `in_use` or `refused`.
+        reason: &'static str,
+    },
+}
+
+impl From<VirtualDisplayStatus> for VirtualDisplayDto {
+    fn from(status: VirtualDisplayStatus) -> Self {
+        match status {
+            VirtualDisplayStatus::Offered => Self::Offered,
+            VirtualDisplayStatus::Starting => Self::Starting,
+            VirtualDisplayStatus::Ready {
+                monitor_id,
+                width,
+                height,
+            } => Self::Ready {
+                monitor_id,
+                width,
+                height,
+            },
+            VirtualDisplayStatus::Unavailable(reason) => Self::Unavailable {
+                reason: match reason {
+                    VirtualDisplayUnavailableReason::NotGranted => "not_granted",
+                    VirtualDisplayUnavailableReason::PlatformUnsupported => "platform_unsupported",
+                    VirtualDisplayUnavailableReason::InUse => "in_use",
+                    VirtualDisplayUnavailableReason::Refused => "refused",
+                },
+            },
+        }
+    }
+}
+
+/// Refresh rate a virtual display is asked for: what every desktop can make
+/// and a session can carry at any of its sizes (ADR 0197).
+pub(crate) const VIRTUAL_DISPLAY_HZ: u32 = 60;
+
+/// Guest side: how the watched host's virtual display stands; `None` from a
+/// host too old to have one (ADR 0197).
+///
+/// # Errors
+/// [`IpcError`] when unallowed or the actor refuses.
+#[tauri::command]
+pub async fn host_virtual_display(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    peer: String,
+) -> Result<Option<VirtualDisplayDto>, IpcError> {
+    check_view_window(&window, &peer)?;
+    let status = state.network.host_virtual_display(peer).await?;
+    Ok(status.map(VirtualDisplayDto::from))
+}
+
+/// Argument of [`host_virtual_display_request`].
+#[derive(Debug, Deserialize)]
+pub struct HostVirtualDisplayRequestArgs {
+    /// Pseudonymized label of the host being watched.
+    pub peer: String,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Scale of the screen this window is on, in percent.
+    pub scale_percent: u32,
+}
+
+/// Guest side: asks the watched host for a virtual display of this size, or
+/// for the one there is to become this size (ADR 0197).
+///
+/// The host decides; what came of it is read from [`host_virtual_display`].
+///
+/// # Errors
+/// [`IpcError`] when unallowed, the size is out of range, or the host is too
+/// old to be asked.
+#[tauri::command]
+pub async fn host_virtual_display_request(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: HostVirtualDisplayRequestArgs,
+) -> Result<(), IpcError> {
+    check_view_window(&window, &args.peer)?;
+    let spec = VirtualDisplaySpec {
+        width: args.width,
+        height: args.height,
+        scale_percent: args.scale_percent,
+        refresh_hz: VIRTUAL_DISPLAY_HZ,
+    };
+    state
+        .network
+        .host_virtual_display_request(args.peer, spec)
+        .await?;
+    Ok(())
+}
+
+/// Argument of [`host_virtual_display_remove`].
+#[derive(Debug, Deserialize)]
+pub struct HostVirtualDisplayRemoveArgs {
+    /// Pseudonymized label of the host being watched.
+    pub peer: String,
+}
+
+/// Guest side: asks the watched host to take this guest's virtual display
+/// away (ADR 0197).
+///
+/// # Errors
+/// [`IpcError`] when unallowed or the host is too old to be asked.
+#[tauri::command]
+pub async fn host_virtual_display_remove(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: HostVirtualDisplayRemoveArgs,
+) -> Result<(), IpcError> {
+    check_view_window(&window, &args.peer)?;
+    state.network.host_virtual_display_remove(args.peer).await?;
     Ok(())
 }
 

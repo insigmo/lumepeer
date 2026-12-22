@@ -520,6 +520,17 @@ describe('view window: how the picture is resampled', () => {
     expect(imageRenderingFor(defaultLayout(), frame, window960, 1)).toBe('auto');
   });
 
+  it('draws a host screen made for this window pixel for pixel (ADR 0197)', () => {
+    // A display's width comes in cells of eight: up to seven pixels stay empty.
+    const window967 = { width: 967, height: 641 };
+    expect(effectiveScale(defaultLayout(), { width: 960, height: 640 }, window967, 1)).toBe(1);
+    expect(effectiveScale(defaultLayout(), { width: 952, height: 640 }, window967, 1)).toBeCloseTo(
+      641 / 640,
+    );
+    // At 200 % the window has twice as many pixels to fill.
+    expect(effectiveScale(defaultLayout(), { width: 1928, height: 1280 }, window967, 2)).toBe(1);
+  });
+
   it('leaves 1:1 and anything magnified alone', () => {
     const actual: ViewLayout = { ...defaultLayout(), mode: 'actual' };
     expect(imageRenderingFor(actual, frame, window960, 1)).toBe('pixelated');

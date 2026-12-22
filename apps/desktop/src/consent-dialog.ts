@@ -32,6 +32,7 @@ export const FULL_CONTROL_GRANTS: readonly TranslationKey[] = [
   'consent.full.clipboard',
   'consent.full.recording',
   'consent.full.displayMode',
+  'consent.full.virtualDisplay',
 ];
 
 async function grant(peer: string, role: Role): Promise<void> {

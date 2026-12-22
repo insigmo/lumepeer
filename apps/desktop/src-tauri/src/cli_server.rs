@@ -9,11 +9,13 @@
 use std::time::Duration;
 
 use lumepeer_cli::protocol::{
-    Check, ConnectState, Direction, Failure, Invite, Peer, Peers, Reply, Request, Session, Status,
-    Stopped, Wake,
+    Check, ConnectState, Direction, Display, DisplayRemoved, Failure, Invite, Peer, Peers, Reply,
+    Request, Session, Status, Stopped, Wake,
 };
+use lumepeer_core::protocol::{VirtualDisplayStatus, VirtualDisplayUnavailableReason as Reason};
+use lumepeer_media::capture::VirtualDisplaySpec;
 use lumepeer_net::ticket::{invite_code_in, invite_link};
-use lumepeer_runtime::network::PeerDevice;
+use lumepeer_runtime::network::{ActorError, PeerDevice};
 use tauri::Manager as _;
 
 use crate::AppState;
@@ -86,22 +88,7 @@ async fn answer(app: &tauri::AppHandle, request: Request) -> Result<Reply, IpcEr
             commands::connect_cancel(window()?, state()).await?;
             Reply::Done
         }
-        Request::Peers => {
-            let saved = commands::connection_history(window()?, state()).await?;
-            Reply::Peers(Peers {
-                peers: saved
-                    .into_iter()
-                    .map(|entry| Peer {
-                        id: entry.peer_label,
-                        name: entry.device_name,
-                        os: entry.device_os,
-                        online: entry.online,
-                        last_seen_at: entry.last_seen_at,
-                        can_wake: entry.can_wake,
-                    })
-                    .collect(),
-            })
-        }
+        Request::Peers => Reply::Peers(peers(&state, &window()?).await?),
         Request::Wake { id } => {
             let args = HistoryWakeArgs { peer: id };
             let sent = commands::history_wake(window()?, state(), args).await?;
@@ -114,6 +101,24 @@ async fn answer(app: &tauri::AppHandle, request: Request) -> Result<Reply, IpcEr
                 online: check.outcome == "online",
                 rtt_ms: check.rtt_ms,
             })
+        }
+        Request::DisplayAdd {
+            width,
+            height,
+            hidpi,
+        } => {
+            let spec = VirtualDisplaySpec {
+                width,
+                height,
+                scale_percent: if hidpi { 200 } else { 100 },
+                refresh_hz: commands::VIRTUAL_DISPLAY_HZ,
+            };
+            display(state().network.virtual_display_add(spec).await)?
+        }
+        Request::DisplayStatus => display(state().network.virtual_display_status().await)?,
+        Request::DisplayRemove => {
+            let removed = state().network.virtual_display_remove().await?;
+            Reply::DisplayRemoved(DisplayRemoved { removed })
         }
         Request::Stop { quit } => {
             let sessions = stop(app, &window()?).await?;
@@ -130,6 +135,72 @@ async fn answer(app: &tauri::AppHandle, request: Request) -> Result<Reply, IpcEr
             })
         }
     })
+}
+
+async fn peers<'a>(
+    state: &impl Fn() -> tauri::State<'a, AppState>,
+    window: &tauri::Window,
+) -> Result<Peers, IpcError> {
+    let saved = commands::connection_history(window.clone(), state()).await?;
+    Ok(Peers {
+        peers: saved
+            .into_iter()
+            .map(|entry| Peer {
+                id: entry.peer_label,
+                name: entry.device_name,
+                os: entry.device_os,
+                online: entry.online,
+                last_seen_at: entry.last_seen_at,
+                can_wake: entry.can_wake,
+            })
+            .collect(),
+    })
+}
+
+/// A virtual display as the command line reads it: one there is, or is about
+/// to be, or why there is none.
+fn display(status: Result<VirtualDisplayStatus, ActorError>) -> Result<Reply, IpcError> {
+    let refused = |code, message: &str| {
+        Err(IpcError {
+            code,
+            message: message.to_owned(),
+        })
+    };
+    let (state, made) = match status {
+        Err(ActorError::Core(_)) => {
+            return refused("USAGE", "no screen of that size can be made");
+        }
+        Err(error) => return Err(error.into()),
+        Ok(VirtualDisplayStatus::Unavailable(reason)) => {
+            return match reason {
+                Reason::PlatformUnsupported => refused(
+                    "DISPLAY_UNSUPPORTED",
+                    "this computer has no way to make an extra screen",
+                ),
+                Reason::InUse => refused(
+                    "DISPLAY_IN_USE",
+                    "the extra screen belongs to somebody who is connected",
+                ),
+                Reason::NotGranted | Reason::Refused => {
+                    refused("DISPLAY_REFUSED", "the system refused to make the screen")
+                }
+            };
+        }
+        Ok(VirtualDisplayStatus::Offered) => ("none", None),
+        Ok(VirtualDisplayStatus::Starting) => ("starting", None),
+        Ok(VirtualDisplayStatus::Ready {
+            monitor_id,
+            width,
+            height,
+        }) => ("ready", Some((monitor_id, width, height))),
+    };
+    Ok(Reply::Display(Display {
+        state: state.to_owned(),
+        // Counted from one, as the window counts them.
+        monitor: made.map(|(id, _, _)| id + 1),
+        width: made.map(|(_, width, _)| width),
+        height: made.map(|(_, _, height)| height),
+    }))
 }
 
 async fn status(app: &tauri::AppHandle, window: &tauri::Window) -> Result<Status, IpcError> {

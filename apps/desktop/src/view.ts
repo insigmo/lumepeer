@@ -88,6 +88,7 @@ import {
   type ViewLayout,
   type ViewStatus,
 } from './view-window';
+import { displaySizeFor } from './virtual-display';
 
 /**
  * How often the window asks whether the host's cursor changed.
@@ -1210,6 +1211,7 @@ async function main(): Promise<void> {
         keys?.toggle();
         toolbar?.redraw();
       },
+      windowSize: () => displaySizeFor(viewportBox(), window.devicePixelRatio || 1),
       openingQuality: () => (coarse && onMobileData(connection()) ? 'economy' : 'quality'),
       qualityChanged(preset): void {
         economy = preset === 'economy';

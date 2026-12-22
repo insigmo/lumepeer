@@ -12,7 +12,8 @@ use serde_json::Value;
 use super::*;
 use crate::output::{exit_code, json};
 use crate::protocol::{
-    Check, Direction, Invite, Peers, Session, Status, Stopped, UNSUPPORTED, Wake,
+    Check, Direction, Display, DisplayRemoved, Invite, Peers, Session, Status, Stopped,
+    UNSUPPORTED, Wake,
 };
 
 /// An application that gives the answers it was told to, in order, and notes
@@ -276,6 +277,59 @@ fn a_computer_is_woken_by_name_or_id_and_never_by_guess() {
         (asleep.code.as_str(), exit_code(&asleep)),
         ("STILL_ASLEEP", 5)
     );
+}
+
+#[test]
+fn an_extra_screen_is_waited_for_and_a_no_says_why() {
+    let line = ["display", "add", "--width", "1600", "--height", "900"];
+    let display = |state: &str, made: bool| {
+        Ok(Reply::Display(Display {
+            state: state.to_owned(),
+            monitor: made.then_some(2),
+            width: made.then_some(1_600),
+            height: made.then_some(900),
+        }))
+    };
+    let app = Scripted::new([
+        display("starting", false),
+        display("starting", false),
+        display("ready", true),
+    ]);
+    let answer = app.run(&line).unwrap();
+    assert_eq!(
+        answer.text,
+        "The extra screen is there: 1600x900, screen 2."
+    );
+    assert_eq!(answer.fields["monitor"], json!(2));
+    assert_eq!(
+        *app.asked.borrow(),
+        [
+            Request::DisplayAdd {
+                width: 1_600,
+                height: 900,
+                hidpi: false
+            },
+            Request::DisplayStatus,
+            Request::DisplayStatus,
+        ]
+    );
+
+    let app = Scripted::new([display("starting", false), display("none", false)]);
+    let gone = app.run(&line).unwrap_err();
+    assert_eq!(
+        (gone.code.as_str(), exit_code(&gone)),
+        ("DISPLAY_REFUSED", 4)
+    );
+
+    let removed = |removed| Ok(Reply::DisplayRemoved(DisplayRemoved { removed }));
+    let text = |answer| {
+        Scripted::new([answer])
+            .run(&["display", "remove"])
+            .unwrap()
+            .text
+    };
+    assert_eq!(text(removed(true)), "The extra screen is gone.");
+    assert_eq!(text(removed(false)), "There was no extra screen.");
 }
 
 #[test]

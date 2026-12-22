@@ -208,6 +208,12 @@ export function defaultLayout(): ViewLayout {
 }
 
 /**
+ * A host screen made to fit this window (ADR 0197) is up to this many pixels
+ * smaller: a display's width comes in cells of eight.
+ */
+const DISPLAY_CELL_PX = 8;
+
+/**
  * Device pixels per frame pixel for this layout.
  *
  * `fit` is computed from the window; the other two are the operator's own
@@ -232,6 +238,14 @@ export function effectiveScale(
     (viewport.width * devicePixelRatio) / frame.width,
     (viewport.height * devicePixelRatio) / frame.height,
   );
+  if (
+    // Drawn pixel for pixel rather than blurred to win those few pixels.
+    scale > 1 &&
+    viewport.width * devicePixelRatio - frame.width < DISPLAY_CELL_PX &&
+    viewport.height * devicePixelRatio - frame.height < DISPLAY_CELL_PX
+  ) {
+    return 1;
+  }
   return scale > 0 && Number.isFinite(scale) ? scale : 1;
 }
 
