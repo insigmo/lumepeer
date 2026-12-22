@@ -70,12 +70,17 @@ away. `crates/cli/src/run_tests.rs` holds every one of these to the letter.
 | `wake`    | `id`, `sent`, `online` (null with `--no-wait`)                                                                                                                                                              |
 | `stop`    | `sessions` (how many ended), `quitting`                                                                                                                                                                     |
 
+`online` is what the window's "Ready to connect" says: a relay answers, or, in
+the LAN and VPN mode, the computer is on a network. Where a network blocks the
+relays it stays false, and a direct connection can still work.
+
 A failure is `ok: false` with `error: { code, message }`. The code is for
 programs, the message for people.
 
 **Exit codes:** 0 done, 1 something else, 2 the command, the invite or the name
 is wrong, 3 not running, 4 refused by this computer or the other, 5 the other
-computer cannot be reached, 6 nobody has answered yet.
+computer cannot be reached, 6 nobody has answered yet or another connect is
+still under way.
 
 **On the PATH.** The Linux packages put it in `/usr/bin`. On macOS it is inside
 the application, and `install.sh` links it into `/usr/local/bin` where that is

@@ -38,7 +38,7 @@ Exit codes:
   3  Lumepeer is not running
   4  refused, by this computer or by the other one
   5  the network: the other computer cannot be reached
-  6  nobody has answered yet
+  6  nobody has answered yet, or another connect is still under way
 ";
 
 /// One command, as typed.

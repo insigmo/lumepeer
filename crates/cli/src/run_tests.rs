@@ -232,7 +232,14 @@ fn a_connect_is_waited_for_as_long_as_was_asked() {
     assert_eq!(app.asked.borrow().last(), Some(&Request::ConnectStatus));
 
     let already = Reply::Failed(Failure::new("ALREADY_CONNECTED", ""));
-    assert!(Scripted::new([Ok(already)]).run(&line).is_ok());
+    let again = |now| Scripted::new([Ok(already.clone()), now]).run(&line);
+    assert!(again(phase("connected", None)).is_ok());
+    assert!(again(phase("idle", None)).is_ok());
+    for unfinished in ["dialing", "awaiting_consent", "awaiting_credentials"] {
+        let failure = again(phase(unfinished, None)).unwrap_err();
+        assert_eq!(failure.code, "CONNECT_UNDER_WAY", "{unfinished}");
+        assert_eq!(exit_code(&failure), 6);
+    }
 }
 
 #[test]

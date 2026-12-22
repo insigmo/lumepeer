@@ -60,8 +60,9 @@ control the computer. Only the user can give it, in System Settings.
 lumepeer-cli status
 ```
 
-`Reachable: yes` means others can connect. Right after the start it says
-`not yet`; ask again after a few seconds.
+`Reachable: yes` means others can connect. Right after the start it says that
+no relay answers yet; ask again after a few seconds. If it stays that way, the
+network here blocks the relays: a direct connection may still work, so go on.
 
 ## 4. Use
 
@@ -93,5 +94,5 @@ other person connects, and that they have to accept it.
 | 3 | Lumepeer is not running for this user | Start it (step 2). As root or with sudo you are another user |
 | 4 | Refused, here or by the other computer | Do not retry on your own; tell the user |
 | 5 | The other computer cannot be reached | It must be on and running Lumepeer; ask its owner for a new invite, or try `wake` |
-| 6 | Nobody has answered yet | The request still stands in the window. Ask the person there to accept it |
+| 6 | Nobody has answered yet, or another connect is still under way | The request still stands in the window. Ask the person there to accept it |
 | 1 | Something else | Read the message. `UNSUPPORTED` means the running application is older: restart it after an update |

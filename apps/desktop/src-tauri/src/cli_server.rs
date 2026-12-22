@@ -178,21 +178,27 @@ async fn sessions(
         })
         .collect();
     let incoming = sessions.len();
-    let saved = commands::connection_history(window.clone(), state()).await?;
+    // A saved computer goes by a label of its own, which outlives the session;
+    // the view a host opens the moment it lets this one in connects the two.
+    let mut watched = Vec::new();
+    for entry in commands::connection_history(window.clone(), state()).await? {
+        if let Some(session) = state().network.watching_host(entry.peer_label).await? {
+            watched.push((session, entry.device_name));
+        }
+    }
+    let connecting = commands::connect_status(window.clone(), state())
+        .await?
+        .pending;
     for link in &links {
         let id = &link.peer_label;
         if sessions[..incoming].iter().any(|session| session.id == *id) {
             continue;
         }
-        // A view onto it is what a host opens the moment it lets a guest in.
-        let watched = state().network.watching_host(id.clone()).await?.is_some();
+        let host = watched.iter().find(|(session, _)| session == id);
         sessions.push(Session {
             direction: Direction::Outgoing,
-            name: saved
-                .iter()
-                .find(|entry| entry.peer_label == *id)
-                .and_then(|entry| entry.device_name.clone()),
-            state: pending_or_active(!watched),
+            name: host.and_then(|(_, name)| name.clone()),
+            state: pending_or_active(host.is_none() && connecting),
             path: Some(link.path.to_owned()),
             rtt_ms: link.rtt_ms,
             id: id.clone(),

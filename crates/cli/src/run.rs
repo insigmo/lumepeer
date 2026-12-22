@@ -18,6 +18,9 @@ const WAKE_POLL: Duration = Duration::from_secs(5);
 /// sleep and find its network.
 const WAKE_CHECKS: u32 = 18;
 
+/// How the phases begin in which a person at the other computer is to act.
+const AWAITING: &str = "awaiting_";
+
 /// The running application, and the clock; a test puts its own in place.
 pub trait Application {
     /// Asks one thing.
@@ -136,8 +139,19 @@ fn connect(app: &impl Application, invite: &str, wait: Duration) -> Result<Answe
     };
     match ask(app, &request) {
         Ok(_) => {}
-        // What was asked for is so.
+        // Said of a session that stands and of a connect still under way,
+        // here or from the window, to this computer or to another.
         Err(failure) if failure.code == "ALREADY_CONNECTED" => {
+            let Reply::Connect(state) = ask(app, &Request::ConnectStatus)? else {
+                return Err(nonsense());
+            };
+            if state.phase == "dialing" || state.phase.starts_with(AWAITING) {
+                return Err(Failure::new(
+                    "CONNECT_UNDER_WAY",
+                    "another connect is still under way: wait for it, or call it off in the \
+                     Lumepeer window",
+                ));
+            }
             return connected("Already connected.");
         }
         Err(failure) => return Err(failure),
@@ -173,7 +187,7 @@ fn connect(app: &impl Application, invite: &str, wait: Duration) -> Result<Answe
             waiting_for.clone_into(&mut told);
         }
         if waited >= wait {
-            if phase.starts_with("awaiting_") {
+            if phase.starts_with(AWAITING) {
                 // Left to run: somebody may still answer it.
                 return Err(Failure::new(
                     "NOBODY_ANSWERED",

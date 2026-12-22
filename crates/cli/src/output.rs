@@ -71,7 +71,7 @@ pub fn exit_code(failure: &Failure) -> u8 {
         | "HOST_SERVICE_REFUSED" => 4,
         "DIAL_FAILED" | "LAN_UNREACHABLE" | "OFFLINE" | "TRANSPORT_LOST" | "WAKE_NOT_SENT"
         | "STILL_ASLEEP" => 5,
-        "NOBODY_ANSWERED" => 6,
+        "NOBODY_ANSWERED" | "CONNECT_UNDER_WAY" => 6,
         _ => 1,
     }
 }
@@ -91,7 +91,7 @@ pub fn status(status: &Status) -> Answer {
     text.push_str(match (status.online, status.lan_only) {
         (true, false) => "\nReachable: yes",
         (true, true) => "\nReachable: from the local network and VPNs only",
-        (false, false) => "\nReachable: not yet, still connecting to the network",
+        (false, false) => "\nReachable: directly at most, no relay answers yet",
         (false, true) => "\nReachable: no, this computer is on no network",
     });
     if status.hosted_by_service {
