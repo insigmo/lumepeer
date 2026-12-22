@@ -1095,6 +1095,54 @@ mod video_toolbox {
             assert!(VideoToolboxEncoder::new(config).is_err());
         }
 
+        /// Reads how many pictures a decoder may hold back out of an H.265 SPS
+        /// NAL unit, its two header bytes included (ITU-T H.265, 7.3.2.2.1).
+        fn h265_sps_max_num_reorder(nal: &[u8]) -> u32 {
+            let mut rbsp = Vec::new();
+            for byte in &nal[2..] {
+                if *byte == 3 && rbsp.ends_with(&[0, 0]) {
+                    continue; // emulation prevention
+                }
+                rbsp.push(*byte);
+            }
+            let mut at = 0usize;
+            let mut bits = |count: u32| {
+                (0..count).fold(0u32, |value, _| {
+                    let bit = (rbsp[at / 8] >> (7 - at % 8)) & 1;
+                    at += 1;
+                    (value << 1) | u32::from(bit)
+                })
+            };
+            let ue = |bits: &mut dyn FnMut(u32) -> u32| {
+                let mut zeros = 0;
+                while bits(1) == 0 {
+                    zeros += 1;
+                }
+                (1 << zeros) - 1 + bits(zeros)
+            };
+            bits(4); // sps_video_parameter_set_id
+            assert_eq!(bits(3), 0, "one temporal layer");
+            bits(1); // sps_temporal_id_nesting_flag
+            for _ in 0..12 {
+                bits(8); // profile_tier_level of one layer: 96 bits
+            }
+            ue(&mut bits); // sps_seq_parameter_set_id
+            assert_eq!(ue(&mut bits), 1, "4:2:0");
+            ue(&mut bits); // pic_width_in_luma_samples
+            ue(&mut bits); // pic_height_in_luma_samples
+            if bits(1) == 1 {
+                for _ in 0..4 {
+                    ue(&mut bits); // conf_win_*_offset
+                }
+            }
+            ue(&mut bits); // bit_depth_luma_minus8
+            ue(&mut bits); // bit_depth_chroma_minus8
+            ue(&mut bits); // log2_max_pic_order_cnt_lsb_minus4
+            bits(1); // sps_sub_layer_ordering_info_present_flag
+            ue(&mut bits); // sps_max_dec_pic_buffering_minus1
+            ue(&mut bits) // sps_max_num_reorder_pics
+        }
+
         /// ADR 0199: an H.265 probe that says yes means frames a guest can
         /// decode, each keyframe with its VPS, SPS and PPS, at the size of a
         /// screen. In a build without `h265` the probe must say no.
@@ -1121,6 +1169,17 @@ mod video_toolbox {
                 .map(|window| (window[4] >> 1) & 0x3F)
                 .collect();
             assert_eq!(types.get(..3), Some(&[32, 33, 34][..]), "VPS, SPS, PPS");
+            // A decoder told that pictures may be reordered holds them back,
+            // which is how a Mac's H.264 once came five pictures late
+            // (ADR 0155).
+            let sps = first
+                .data
+                .windows(5)
+                .position(|window| {
+                    window[..4] == super::super::ANNEX_B_START_CODE && window[4] >> 1 == 33
+                })
+                .unwrap();
+            assert_eq!(h265_sps_max_num_reorder(&first.data[sps + 4..]), 0);
             source.timestamp_us = 33_333;
             assert!(!encoder.encode(&source).unwrap().keyframe);
             encoder.request_keyframe().unwrap();

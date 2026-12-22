@@ -261,37 +261,38 @@ jobs:
       # (ADR 0017). Checked 2026-11-02: a .deb built on 26.04 installs and
       # starts on Ubuntu 22.04, 24.04 and 26.04 and on Debian 13.
       matrix:
+        # `h265` on every row, by the owner's decision (ADR 0199): the
+        # machine's own encoder where this build can drive one, and the
+        # WebView's decoder. On Linux that is the decoder alone.
         include:
           - name: linux-amd64 (deb/rpm)
             os: ubuntu-26.04
             target: x86_64-unknown-linux-gnu
-            features: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom
+            features: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom,h265
             nasm: true
             aom: true
           - name: linux-arm64 (deb/rpm)
             os: ubuntu-26.04-arm
             target: aarch64-unknown-linux-gnu
-            features: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom
+            features: capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom,h265
           - name: windows-amd64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            # H.265 through Media Foundation and the WebView's decoder, here
-            # and on no other row (ADR 0190).
             features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
             nasm: true
             aom: true
           - name: windows-arm64
             os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
+            features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
           - name: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin
-            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio
+            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
           - name: macos-amd64
             os: macos-15
             target: x86_64-apple-darwin
-            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio
+            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
             nasm: true
     runs-on: ${{ matrix.os }}
     steps:
@@ -484,8 +485,8 @@ jobs:
           DIRS=("${BUILD}/opusic-sys-*/out/build" "${BUILD}/lumepeer-aom-sys-*/out/build")
           PYTHON="$(command -v python3 || command -v python)"
           "${PYTHON}" ci/check-cmake-optimised.py "${DIRS[@]}"
-      # ADR 0190: H.265 comes from the machine (Media Foundation, the GPU, the
-      # WebView), never from a codec this release carries. `deny.toml` bans
+      # ADR 0190: H.265 comes from the machine (Media Foundation, VideoToolbox, the
+      # GPU, the WebView), never from a codec this release carries. `deny.toml` bans
       # the crates; this reads the executables and libraries that go into the
       # installers, on every row.
       - name: Check no H.265 codec library ships

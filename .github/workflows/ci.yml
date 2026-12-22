@@ -51,9 +51,9 @@ jobs:
   # Windows and macOS run clippy and the tests side by side: one job doing
   # both took over twenty minutes on Windows (ADR 0184).
   #
-  # Windows runs both twice: as above, and with `lumepeer-desktop/h265`, the
-  # feature the Windows x86-64 release alone is built with (ADR 0190). Every
-  # other release is the run without it.
+  # Every row builds with `lumepeer-desktop/h265`, as every release does
+  # (ADR 0199). Windows runs both a second time without it: that is what a
+  # plain `cargo build` gives, and what a release would go back to.
   build:
     name: build (${{ matrix.os }}, ${{ matrix.part }}${{ matrix.features && ', h265' || '' }})
     runs-on: ${{ matrix.os }}
@@ -64,13 +64,13 @@ jobs:
         include:
           # The Linux row is the image `release.yml` ships from (pipewire 0.10,
           # libclang 22), not `ubuntu-latest`.
-          - { os: ubuntu-26.04, part: all }
+          - { os: ubuntu-26.04, part: all, features: lumepeer-desktop/h265 }
           - { os: windows-latest, part: clippy }
           - { os: windows-latest, part: test }
           - { os: windows-latest, part: clippy, features: lumepeer-desktop/h265 }
           - { os: windows-latest, part: test, features: lumepeer-desktop/h265 }
-          - { os: macos-latest, part: clippy }
-          - { os: macos-latest, part: test }
+          - { os: macos-latest, part: clippy, features: lumepeer-desktop/h265 }
+          - { os: macos-latest, part: test, features: lumepeer-desktop/h265 }
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux system dependencies
@@ -182,7 +182,7 @@ jobs:
       # there timed out on whichever ran slowest — a different one each run.
       # Under nextest, two at a time, each of those tests set up in a process
       # of its own and the suite took 7.7 min against about 4 (2026-12-19).
-      - run: cargo test --workspace --no-fail-fast -- --test-threads=2
+      - run: cargo test --workspace --no-fail-fast --features "${{ matrix.features }}" -- --test-threads=2
         if: ${{ !cancelled() && matrix.part != 'clippy' && runner.os == 'macOS' }}
       # The runs above build no VideoToolbox, so a Mac's encoder was first
       # compiled by the release. Its H.265 test skips itself on a runner with
