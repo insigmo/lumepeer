@@ -184,6 +184,12 @@ jobs:
       # of its own and the suite took 7.7 min against about 4 (2026-12-19).
       - run: cargo test --workspace --no-fail-fast -- --test-threads=2
         if: ${{ !cancelled() && matrix.part != 'clippy' && runner.os == 'macOS' }}
+      # The runs above build no VideoToolbox, so a Mac's encoder was first
+      # compiled by the release. Its H.265 test skips itself on a runner with
+      # no hardware encoder, and `--nocapture` shows that it did (ADR 0199).
+      - name: The Mac's hardware encoder
+        if: ${{ !cancelled() && matrix.part != 'clippy' && runner.os == 'macOS' }}
+        run: cargo test -p lumepeer-media --lib --features encode-videotoolbox,h265 -- h265 --nocapture
       # The encode loop's wall-clock pacing tests (ADR 0136, 0139, 0144) are
       # `#[ignore]`d in the run above, where hundreds of other tests share the
       # runner's few cores and starve them. Here they run alone, one at a
