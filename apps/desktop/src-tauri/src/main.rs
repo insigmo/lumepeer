@@ -15,6 +15,7 @@
 mod access_settings;
 mod autostart;
 mod bootstrap;
+mod cli_server;
 mod commands;
 // The donate button: the two pages it may open (ADR 0186).
 mod donate;
@@ -564,6 +565,7 @@ fn setup_app(
         notifications,
     ));
     invite_link::install(app);
+    cli_server::start(app.handle());
     // The runtime owns every actor and connection task; dropping it here would
     // abort all of them.
     app.manage(runtime);

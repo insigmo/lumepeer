@@ -47,7 +47,7 @@ const DESKTOP = join(ROOT, 'apps', 'desktop');
 export const DOCUMENTS = ['eula', 'privacy'];
 export const LANGUAGES = ['en', 'ru'];
 /** The binaries an installer carries: the app and its sidecars. */
-const SHIPPED = ['lumepeer-desktop', 'lumepeer-decoder-worker', 'lumepeer-service', 'lumepeer-terminal-worker'];
+const SHIPPED = ['lumepeer-desktop', 'lumepeer-decoder-worker', 'lumepeer-service', 'lumepeer-terminal-worker', 'lumepeer-cli'];
 
 /** Reads legal.json, dropping the `_readme` note. */
 export function loadValues(path = join(LEGAL, 'legal.json')) {

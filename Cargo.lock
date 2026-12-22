@@ -3700,6 +3700,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lumepeer-cli"
+version = "0.0.194"
+dependencies = [
+ "lumepeer-service",
+ "qrcode",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lumepeer-core"
 version = "0.0.194"
 dependencies = [
@@ -3743,6 +3753,7 @@ dependencies = [
  "ed25519-dalek",
  "gdk",
  "iroh",
+ "lumepeer-cli",
  "lumepeer-core",
  "lumepeer-guestkeys",
  "lumepeer-media",
@@ -3935,6 +3946,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows 0.62.2",
+ "winreg 0.56.0",
 ]
 
 [[package]]

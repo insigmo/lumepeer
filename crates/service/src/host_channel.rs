@@ -28,32 +28,18 @@
               crate's Win32 surface (ADR 0043, ADR 0085)"
 )]
 
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _};
-use std::time::Duration;
+use std::os::windows::io::AsRawHandle as _;
 
-use windows::Win32::Foundation::{
-    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
-};
-use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_KERNEL_OBJECT,
-};
+use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows::Win32::Security::{
-    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    WinLocalSystemSid,
+    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, WinLocalSystemSid,
 };
-use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX,
-};
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_WAIT,
-};
-use windows::core::PCWSTR;
 
 use crate::host_channel_protocol::{
     Reply, Request, read_reply, read_request, write_reply, write_request,
 };
+use crate::pipe_listener::PipeListener;
 
 /// Prefix of the pipe's name; the user's SID follows it, so two people signed
 /// in on one machine never share a channel.
@@ -65,19 +51,6 @@ const ENDPOINT_PREFIX: &str = r"\\.\pipe\lumepeer-session-host-";
 /// client's own second window and a test probe; a handful because each is a
 /// thread in a `LocalSystem` process.
 const MAX_PANELS: u32 = 4;
-
-/// Bytes the pipe buffers in each direction: one snapshot's worth, so a reply
-/// does not trickle through a kernel buffer sized for two-byte frames.
-const PIPE_BUFFER_BYTES: u32 = 64 * 1024;
-
-/// How long a half-finished connection may sit, in milliseconds — the helper
-/// pipe's five seconds.
-const PIPE_TIMEOUT_MS: u32 = 5_000;
-
-/// How long the host waits before trying again when every instance is taken.
-const ALL_INSTANCES_BUSY_RETRY: Duration = Duration::from_millis(500);
-
-use crate::wide;
 
 /// The channel's name for the user `user_sid`.
 #[must_use]
@@ -99,12 +72,7 @@ fn sddl_for(user_sid: &str) -> String {
 /// The session host's end: hands out one [`PanelConnection`] per client.
 #[derive(Debug)]
 pub struct HostChannel {
-    name: Vec<u16>,
-    sddl: String,
-    /// Whether the first instance has been created; it is created with
-    /// `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name somebody else holds already
-    /// is a failure rather than a pipe shared with them.
-    first_created: bool,
+    listener: PipeListener,
 }
 
 impl HostChannel {
@@ -124,9 +92,7 @@ impl HostChannel {
             return None;
         }
         Some(Self {
-            name: wide(endpoint),
-            sddl: sddl_for(user_sid),
-            first_created: false,
+            listener: PipeListener::new("session host", endpoint, sddl_for(user_sid), MAX_PANELS),
         })
     }
 
@@ -137,113 +103,9 @@ impl HostChannel {
     /// can attach", never as a reason to listen somewhere else.
     #[must_use]
     pub fn accept(&mut self) -> Option<PanelConnection> {
-        loop {
-            let pipe = match self.create_instance() {
-                Created::Pipe(pipe) => pipe,
-                Created::Busy => {
-                    std::thread::sleep(ALL_INSTANCES_BUSY_RETRY);
-                    continue;
-                }
-                Created::Failed => return None,
-            };
-            // SAFETY: `pipe` is a live named-pipe server handle just created.
-            let connected = unsafe { ConnectNamedPipe(pipe, None) };
-            if connected.is_err() {
-                let error = windows::core::Error::from_thread();
-                if error.code() != windows::core::HRESULT::from_win32(ERROR_PIPE_CONNECTED.0) {
-                    tracing::warn!(?error, "the session host's channel stopped accepting");
-                    // SAFETY: `pipe` is ours and is not used again.
-                    unsafe {
-                        let _ = windows::Win32::Foundation::CloseHandle(pipe);
-                    }
-                    return None;
-                }
-            }
-            let mut client_pid = 0u32;
-            // SAFETY: `pipe` is live and connected; `client_pid` is a local
-            // the call writes.
-            let _ = unsafe { GetNamedPipeClientProcessId(pipe, &raw mut client_pid) };
-            // SAFETY: `pipe` is a live, connected handle nothing else owns;
-            // `File` takes over closing it.
-            let file = unsafe { std::fs::File::from_raw_handle(pipe.0.cast()) };
-            return Some(PanelConnection {
-                pipe: file,
-                client_pid,
-            });
-        }
+        let (pipe, client_pid) = self.listener.accept()?;
+        Some(PanelConnection { pipe, client_pid })
     }
-
-    /// Creates one instance of the pipe.
-    fn create_instance(&mut self) -> Created {
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        let encoded = wide(&self.sddl);
-        // SAFETY: `encoded` is a null-terminated wide string that outlives the
-        // call; the descriptor it allocates is freed below on every path.
-        let converted = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                PCWSTR(encoded.as_ptr()),
-                SDDL_REVISION_1,
-                &raw mut descriptor,
-                None,
-            )
-        };
-        if converted.is_err() {
-            tracing::error!("cannot build the session host channel's access list");
-            return Created::Failed;
-        }
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: false.into(),
-        };
-        let mut open_mode = PIPE_ACCESS_DUPLEX.0;
-        if !self.first_created {
-            open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE.0;
-        }
-        // SAFETY: `self.name` and `attributes` outlive the call.
-        let pipe = unsafe {
-            CreateNamedPipeW(
-                PCWSTR(self.name.as_ptr()),
-                FILE_FLAGS_AND_ATTRIBUTES(open_mode),
-                PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                MAX_PANELS,
-                PIPE_BUFFER_BYTES,
-                PIPE_BUFFER_BYTES,
-                PIPE_TIMEOUT_MS,
-                Some(&raw const attributes),
-            )
-        };
-        let error = windows::core::Error::from_thread();
-        // SAFETY: `descriptor.0` came from the conversion above and is not
-        // used again; the pipe holds its own copy by this point.
-        unsafe {
-            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        }
-        if pipe.is_invalid() {
-            if self.first_created
-                && error.code() == windows::core::HRESULT::from_win32(ERROR_PIPE_BUSY.0)
-            {
-                return Created::Busy;
-            }
-            tracing::error!(
-                ?error,
-                "cannot create the session host's channel; is another process holding its name?"
-            );
-            return Created::Failed;
-        }
-        self.first_created = true;
-        Created::Pipe(pipe)
-    }
-}
-
-/// What one try at creating an instance produced.
-enum Created {
-    /// A fresh instance to wait on.
-    Pipe(HANDLE),
-    /// Every instance is in use; wait and try again.
-    Busy,
-    /// The endpoint cannot be had.
-    Failed,
 }
 
 /// The session host's end of one client's connection: reads requests, writes
@@ -433,7 +295,7 @@ mod tests {
             }
         });
         // Give the accept a moment to be waiting.
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(100));
         let link = PanelLink::open(&endpoint);
         if sid == "S-1-5-18" {
             let mut link = link.expect("LocalSystem's own channel");

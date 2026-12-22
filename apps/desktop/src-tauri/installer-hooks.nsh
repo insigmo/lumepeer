@@ -74,6 +74,9 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   ; Runs before files are removed, so the sidecar is still there to call.
+  ; `--install` puts $INSTDIR on the PATH for `lumepeer-cli` (ADR 0194); this
+  ; takes it off. An update runs both.
+  ExecWait '"$INSTDIR\lumepeer-service.exe" --off-path'
   ExecWait '"$INSTDIR\lumepeer-service.exe" --uninstall'
   ; `--uninstall` stops the service asynchronously too, so wait the same way
   ; before the uninstaller starts deleting $INSTDIR.

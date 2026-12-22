@@ -88,3 +88,4 @@ if ($proc.ExitCode -ne 0) {
 Write-Host ""
 Write-Host "Installed Lumepeer $Version ($arch)."
 Write-Host "Launch it from the Start Menu."
+Write-Host "On the command line, in a new terminal and once it runs: lumepeer-cli --help"

@@ -188,6 +188,9 @@ tasks:
       # asks for, while a `cargo build` tree happens to work.
       - cargo build --release -p lumepeer-terminal-worker --target {{.TARGET}}
       - cp target/{{.TARGET}}/release/lumepeer-terminal-worker{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-terminal-worker-{{.TARGET}}{{.EXT}}
+      # The command line of ADR 0194.
+      - cargo build --release -p lumepeer-cli --target {{.TARGET}}
+      - cp target/{{.TARGET}}/release/lumepeer-cli{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-cli-{{.TARGET}}{{.EXT}}
 
   build:client:linux-amd64:
     desc: Build the Linux amd64 client (.deb + .rpm)

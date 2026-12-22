@@ -44,6 +44,8 @@ mod logon_screen_worker;
 #[cfg(target_os = "linux")]
 mod logon_supervisor;
 #[cfg(target_os = "windows")]
+mod path_entry;
+#[cfg(target_os = "windows")]
 mod secure_desktop;
 #[cfg(target_os = "windows")]
 mod secure_desktop_input;
@@ -138,6 +140,11 @@ fn main() {
             tracing::info!(path = %path.display(), "lumepeer-service is logging here");
         }
         if args.iter().any(|arg| arg == "--install") {
+            // The service matters more: without this only the short name of
+            // the command line is missing (ADR 0194).
+            if let Err(error) = path_entry::add() {
+                tracing::warn!(error, "lumepeer-cli is not on the PATH");
+            }
             match install::install() {
                 Ok(()) => return,
                 Err(error) => {
@@ -145,6 +152,15 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+        }
+        // The uninstaller's alone: "Remove" in the settings takes the service
+        // away and leaves the command line in place.
+        if args.iter().any(|arg| arg == "--off-path") {
+            if let Err(error) = path_entry::remove() {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
         }
         if args.iter().any(|arg| arg == "--uninstall") {
             match install::uninstall() {

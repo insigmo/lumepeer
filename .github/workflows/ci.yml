@@ -127,7 +127,7 @@ jobs:
       # same tree. The plain target/debug/lumepeer-decoder-worker this leaves
       # behind is also the worker `tests/integration/tests/media_pipeline.rs`
       # spawns.
-      # One cargo invocation for all three, so their shared dependencies
+      # One cargo invocation for all of them, so their shared dependencies
       # compile once and in parallel.
       - name: Build the sidecars
         if: matrix.part != 'clippy'
@@ -139,8 +139,8 @@ jobs:
             *) EXE= ;;
           esac
           mkdir -p apps/desktop/src-tauri/binaries
-          cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker
-          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
+          cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-cli
+          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
             cp "target/debug/${BIN}${EXE}" "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
           done
       # Clippy only checks that the sidecars and the bundle are there, so
@@ -155,7 +155,7 @@ jobs:
             *) EXE= ;;
           esac
           mkdir -p apps/desktop/src-tauri/binaries apps/desktop/dist
-          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
+          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
             touch "apps/desktop/src-tauri/binaries/${BIN}-${TRIPLE}${EXE}"
           done
           echo '<!doctype html>' > apps/desktop/dist/index.html

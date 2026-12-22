@@ -134,6 +134,7 @@ install_linux() {
   echo
   echo "Installed Lumepeer ${ver}."
   echo "Launch it from your applications menu, or run: lumepeer-desktop"
+  echo "On the command line, once it runs: lumepeer-cli --help"
 }
 
 install_macos() {
@@ -179,6 +180,14 @@ install_macos() {
   echo
   echo "Installed Lumepeer ${ver} to /Applications/${app_name}."
   echo "Unsigned build — first launch: right-click the app → Open, to bypass Gatekeeper."
+  local cli="/Applications/${app_name}/Contents/MacOS/lumepeer-cli"
+  if [ -x "${cli}" ]; then
+    if ln -sf "${cli}" /usr/local/bin/lumepeer-cli 2>/dev/null; then
+      echo "On the command line, once it runs: lumepeer-cli --help"
+    else
+      echo "For the command line, once: sudo mkdir -p /usr/local/bin && sudo ln -sf \"${cli}\" /usr/local/bin/lumepeer-cli"
+    fi
+  fi
 }
 
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"

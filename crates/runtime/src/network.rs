@@ -883,7 +883,8 @@ impl PeerDevice {
     }
 
     /// This machine, as it describes itself to a peer.
-    fn local() -> Option<Self> {
+    #[must_use]
+    pub fn local() -> Option<Self> {
         // The host name when there is no "pretty" device name, which on Linux
         // means no `/etc/machine-info`: the fallback whoami 1.x did itself.
         let name = whoami::devicename().or_else(|_| whoami::hostname()).ok()?;

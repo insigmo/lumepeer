@@ -25,6 +25,8 @@ pub mod agent_channel;
 #[cfg(target_os = "windows")]
 pub mod agent_launch;
 pub mod agent_protocol;
+#[cfg(target_os = "windows")]
+pub mod cli_channel;
 pub mod client;
 #[cfg(target_os = "windows")]
 pub mod client_launch;
@@ -52,6 +54,8 @@ pub mod logon_seat;
 pub mod machine_store;
 #[cfg(target_os = "windows")]
 pub mod person_token;
+#[cfg(target_os = "windows")]
+mod pipe_listener;
 #[cfg(target_os = "windows")]
 pub mod program_data;
 pub mod protocol;

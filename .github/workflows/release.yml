@@ -376,10 +376,11 @@ jobs:
           # is not per-platform; off Windows each exits with an explanation,
           # because there is no privileged action there for a daemon to hold
           # and no drop there for a worker to be on the far side of.
+          # `lumepeer-cli` is the command line of ADR 0194, useful everywhere.
           mkdir -p apps/desktop/src-tauri/binaries
           # One invocation, so what they share is built once and in parallel.
-          cargo build --release --target ${{ matrix.target }} -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker
-          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
+          cargo build --release --target ${{ matrix.target }} -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-cli
+          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
             cp "target/${{ matrix.target }}/release/${BIN}${EXE}"                "apps/desktop/src-tauri/binaries/${BIN}-${{ matrix.target }}${EXE}"
           done
       # macOS files a Screen Recording or Accessibility grant against the
@@ -514,7 +515,7 @@ jobs:
           $unpacked = Join-Path $env:RUNNER_TEMP 'msi-contents'
           Start-Process msiexec -Wait -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpacked`""
           $programs = @(Get-ChildItem -Path $unpacked -Recurse -Filter *.exe)
-          if ($programs.Count -lt 4) { throw "the MSI holds $($programs.Count) programs; expected the app and three sidecars" }
+          if ($programs.Count -lt 5) { throw "the MSI holds $($programs.Count) programs; expected the app and four sidecars" }
           ./ci/sign-windows.ps1 -Verify @($installers.FullName + $programs.FullName)
       # The build signs silently or not at all, so the row says which it was:
       # a bundle whose requirement names no certificate would lose every

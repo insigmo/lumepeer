@@ -1,0 +1,27 @@
+[package]
+name = "lumepeer-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "Lumepeer on the command line: talks to the running application (ADR 0194)"
+
+[[bin]]
+name = "lumepeer-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The invite as blocks in a terminal; the application draws the same link as
+# an SVG with the same crate (ADR 0192). No dependencies of its own.
+qrcode = { version = "0.15", default-features = false }
+
+# The pipe with the access list, which has no safe binding (ADR 0194).
+[target.'cfg(target_os = "windows")'.dependencies]
+lumepeer-service.workspace = true

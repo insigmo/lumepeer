@@ -22,7 +22,7 @@ use lumepeer_runtime::network::{ActorError, ActorHandle, SessionStateDto, Transp
 use lumepeer_runtime::view::TerminalWindow;
 
 /// Label of the window allowed to call the session and invite commands.
-const MAIN_WINDOW_LABEL: &str = "main";
+pub const MAIN_WINDOW_LABEL: &str = "main";
 
 /// Prefix of a remote-view window's label (`view-{peer label}`), the only other
 /// window this build ever creates.

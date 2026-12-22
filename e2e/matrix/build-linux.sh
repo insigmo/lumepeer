@@ -24,9 +24,9 @@ OUT=${E2E_LINUX_OUT:-target/e2e/linux}
 test -f apps/desktop/dist/index.html || { echo "no apps/desktop/dist: run 'npm run build' in apps/desktop" >&2; exit 1; }
 
 # tauri-build refuses to run until every externalBin exists for the triple.
-cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker
+cargo build -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-cli
 mkdir -p apps/desktop/src-tauri/binaries "$OUT"
-for bin in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker; do
+for bin in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
   cp "$CARGO_TARGET_DIR/debug/$bin" "apps/desktop/src-tauri/binaries/$bin-$TRIPLE"
   cp "$CARGO_TARGET_DIR/debug/$bin" "$OUT/"
 done

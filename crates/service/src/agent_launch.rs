@@ -42,8 +42,8 @@ use core::ffi::c_void;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{
-    DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ALL_ACCESS, TOKEN_USER,
-    TokenPrimary, TokenUser,
+    DuplicateTokenEx, GetTokenInformation, PSID, SecurityImpersonation, TOKEN_ALL_ACCESS,
+    TOKEN_USER, TokenPrimary, TokenUser,
 };
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows::Win32::System::RemoteDesktop::{
@@ -245,9 +245,15 @@ pub(crate) fn sid_of_token(token: HANDLE) -> Option<String> {
     let sid = unsafe { buffer.as_ptr().cast::<TOKEN_USER>().read_unaligned() }
         .User
         .Sid;
+    sid_text(sid)
+}
+
+/// `sid` in its string form. It must point at a live SID or be null, for which
+/// there is no answer.
+pub(crate) fn sid_text(sid: PSID) -> Option<String> {
     let mut text = PWSTR::null();
-    // SAFETY: `sid` came from the token information above and is valid for as
-    // long as `buffer` lives; `text` is a local the call allocates into.
+    // SAFETY: `sid` is live, as this function's callers promise, and a null or
+    // malformed one is refused by the call; `text` is a local it allocates into.
     unsafe { ConvertSidToStringSidW(sid, &raw mut text) }.ok()?;
     if text.is_null() {
         return None;
