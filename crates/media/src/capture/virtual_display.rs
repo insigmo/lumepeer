@@ -2,7 +2,8 @@
 //!
 //! What is here is the same on every platform: the size a guest asked for and
 //! where the display stands. How one is made is the backend's business —
-//! `linux_x11_virtual.rs`, `linux_wayland.rs` and `macos_virtual.rs`.
+//! `linux_x11_virtual.rs`, `linux_wayland.rs`, `macos_virtual.rs` and
+//! `windows_virtual.rs`.
 
 use super::HostMonitor;
 

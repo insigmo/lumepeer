@@ -1,0 +1,48 @@
+name: virtual-display
+
+# The virtual display on Windows installs a display driver and changes the
+# desktop (ADR 0198), so its tests are ignored everywhere but here, on machines
+# that are thrown away. They run when something they cover changes.
+on:
+  push:
+    paths:
+      - crates/media/drivers/**
+      - crates/media/src/capture/windows*.rs
+      - crates/service/src/virtual_display_driver.rs
+      - .github/workflows/virtual-display.yml
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    name: driver (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install, show, resize, take away
+        run: >-
+          cargo test -p lumepeer-media --features capture-windows --lib --
+          --ignored --nocapture --test-threads=1 windows_virtual
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          cargo build -p lumepeer-service
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((pnputil /enum-drivers | Out-String) -notmatch 'usbmmidd') { throw 'no driver to remove' }
+          & target/debug/lumepeer-service.exe --uninstall
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((pnputil /enum-drivers | Out-String) -match 'usbmmidd') { throw 'the driver is still there' }

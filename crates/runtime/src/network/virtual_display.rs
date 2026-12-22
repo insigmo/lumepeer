@@ -340,20 +340,33 @@ impl Actor {
         }
     }
 
-    /// The set of monitors changed: every guest that watches gets the new
-    /// list, and then how the display stands. `answer` is what the guest that
-    /// asked is told where that is more than the state it left.
-    fn tell_every_viewer(&mut self, answer: Option<(NodeId, Status)>) {
-        let viewers: Vec<NodeId> = self
-            .connections
+    /// Every guest that may watch.
+    fn viewers(&self) -> Vec<NodeId> {
+        self.connections
             .keys()
             .filter(|peer| {
                 self.sessions.state(peer) == SessionState::Active
                     && self.sessions.grants(peer).is_some_and(|grants| grants.view)
             })
             .copied()
-            .collect();
-        for peer in viewers {
+            .collect()
+    }
+
+    /// A guest that came to a computer without a monitor was admitted with
+    /// nothing to capture, and so to no picture. Now there is something.
+    fn admit_every_viewer(&self) {
+        for peer in self.viewers() {
+            if let Err(error) = lock_capture(&self.capture).add_viewer(peer) {
+                tracing::warn!(peer = %self.label_of(&peer), %error, "still nothing to show");
+            }
+        }
+    }
+
+    /// The set of monitors changed: every guest that watches gets the new
+    /// list, and then how the display stands. `answer` is what the guest that
+    /// asked is told where that is more than the state it left.
+    fn tell_every_viewer(&mut self, answer: Option<(NodeId, Status)>) {
+        for peer in self.viewers() {
             self.announce_monitors(peer);
             let status = match answer {
                 Some((asked, status)) if asked == peer => status,
@@ -472,6 +485,9 @@ impl Actor {
             matches!(status, Status::Ready { .. }).then_some(Made { status, ..made });
         if made.owner.is_none() {
             self.virtual_display.local = status;
+        }
+        if matches!(status, Status::Ready { .. }) {
+            self.admit_every_viewer();
         }
         self.tell_every_viewer(made.owner.map(|owner| (owner, status)));
     }

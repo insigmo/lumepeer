@@ -89,4 +89,4 @@ Lumepeer 对所有人免费。如果它对你有帮助，可以通过 [GitHub Sp
 
 ## 许可
 
-专有软件，保留所有权利：见 [LICENSE](../../LICENSE)。应用依据最终用户许可协议使用，并由隐私政策加以说明；两份文件位于 [`legal/`](../../legal/)，提供英文和俄文版本，随每个安装程序提供，并显示在应用的“关于”页面。[`legal/legal.json`](../../legal/legal.json) 中的当事方信息在构建时填入（`ci/render-legal.mjs`，[ADR 0175](../adr/0175-the-legal-texts-ship-with-every-build.md)）。第三方组件保留各自的许可；相关声明为每次构建生成，并显示在同一页面。
+专有软件，保留所有权利：见 [LICENSE](../../LICENSE)。应用依据最终用户许可协议使用，并由隐私政策加以说明；两份文件位于 [`legal/`](../../legal/)，提供英文和俄文版本，随每个安装程序提供，并显示在应用的“关于”页面。[`legal/legal.json`](../../legal/legal.json) 中的当事方信息在构建时填入（`ci/render-legal.mjs`，[ADR 0175](../adr/0175-the-legal-texts-ship-with-every-build.md)）。第三方组件保留各自的许可；相关声明为每次构建生成，并显示在同一页面。Windows 版本包含 Amyuni Technologies 的 USB Mobile Monitor Virtual Display 驱动程序。

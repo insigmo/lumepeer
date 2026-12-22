@@ -89,4 +89,4 @@ Lumepeer は誰でも無料で使えます。お役に立っていれば、[GitH
 
 ## ライセンス
 
-プロプライエタリ、無断転載禁止です。[LICENSE](../../LICENSE) をご覧ください。アプリの利用には使用許諾契約が適用され、アプリについてはプライバシーポリシーに記載されています。どちらも [`legal/`](../../legal/) に英語とロシア語で置かれ、すべてのインストーラーとアプリの「バージョン情報」画面に含まれます。当事者の情報は [`legal/legal.json`](../../legal/legal.json) からビルド時に埋め込まれます（`ci/render-legal.mjs`、[ADR 0175](../adr/0175-the-legal-texts-ship-with-every-build.md)）。サードパーティ製コンポーネントにはそれぞれのライセンスが適用され、その表示はビルドごとに生成されて同じ画面に表示されます。
+プロプライエタリ、無断転載禁止です。[LICENSE](../../LICENSE) をご覧ください。アプリの利用には使用許諾契約が適用され、アプリについてはプライバシーポリシーに記載されています。どちらも [`legal/`](../../legal/) に英語とロシア語で置かれ、すべてのインストーラーとアプリの「バージョン情報」画面に含まれます。当事者の情報は [`legal/legal.json`](../../legal/legal.json) からビルド時に埋め込まれます（`ci/render-legal.mjs`、[ADR 0175](../adr/0175-the-legal-texts-ship-with-every-build.md)）。サードパーティ製コンポーネントにはそれぞれのライセンスが適用され、その表示はビルドごとに生成されて同じ画面に表示されます。Windows 版には Amyuni Technologies のドライバー USB Mobile Monitor Virtual Display が含まれます。

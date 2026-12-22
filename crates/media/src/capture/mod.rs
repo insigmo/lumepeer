@@ -66,6 +66,13 @@ pub mod linux_wayland;
 ))]
 pub(crate) mod pipewire_stream;
 
+#[cfg(all(target_os = "windows", feature = "capture-windows"))]
+#[allow(
+    unsafe_code,
+    reason = "the driver store, the device and the display configuration are raw Win32. See ADR 0198."
+)]
+mod windows_virtual;
+
 pub mod virtual_display;
 pub use virtual_display::{VirtualDisplaySpec, VirtualDisplayState};
 

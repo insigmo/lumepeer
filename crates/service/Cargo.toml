@@ -36,6 +36,9 @@ rustix = { version = "1.1.5", features = ["net", "process"] }
 # The machine's PATH, at install and uninstall (ADR 0194).
 winreg.workspace = true
 windows = { version = "0.62.2", features = [
+    # The virtual display's driver, taken away at uninstall (ADR 0198).
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     # The session host's consent dialog (`consent_dialog`, ADR 0169 §5): the
     # TaskDialog and the machine's UI language it speaks.

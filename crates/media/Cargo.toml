@@ -188,6 +188,15 @@ capture-windows = [
     # measures how long the desktop has been idle before it touches it
     # (ADR 0123).
     "windows/Win32_System_SystemInformation",
+    # The virtual display (`capture::windows_virtual`, ADR 0198): the driver
+    # store, the device, its control interface, its sizes and where Windows
+    # puts the monitor.
+    "windows/Win32_Devices_DeviceAndDriverInstallation",
+    "windows/Win32_Devices_Display",
+    "windows/Win32_Devices_Enumeration_Pnp",
+    "windows/Win32_Devices_Properties",
+    "windows/Win32_System_IO",
+    "windows/Win32_System_Registry",
 ]
 
 [dependencies]

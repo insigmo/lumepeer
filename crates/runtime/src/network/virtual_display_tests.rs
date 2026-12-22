@@ -24,6 +24,8 @@ type Asked = Arc<Mutex<Vec<Option<u32>>>>;
 #[derive(Debug)]
 struct VirtualCapturer {
     supported: bool,
+    /// Whether the desktop has a monitor of its own.
+    monitor: bool,
     spec: Option<VirtualDisplaySpec>,
     looks: u32,
     asked: Asked,
@@ -42,7 +44,11 @@ impl VirtualCapturer {
 
 impl ScreenCapturer for VirtualCapturer {
     fn start(&mut self, _target: CaptureTarget) -> MediaResult<()> {
-        Ok(())
+        if self.monitor || self.spec.is_some() {
+            Ok(())
+        } else {
+            Err(MediaError::CaptureUnavailable("no monitor".to_owned()))
+        }
     }
     fn next_frame(&mut self) -> MediaResult<Option<Frame>> {
         Ok(None)
@@ -96,17 +102,23 @@ const READY: Status = Status::Ready {
     height: 900,
 };
 
-async fn host_with(supported: bool) -> (ActorHandle, Asked) {
+fn capture_of(supported: bool, monitor: bool) -> (Arc<Mutex<CaptureController>>, Asked) {
     let asked = Asked::default();
-    let capture = Arc::new(Mutex::new(CaptureController::new(
+    let capture = CaptureController::new(
         Box::new(VirtualCapturer {
             supported,
+            monitor,
             spec: None,
             looks: 0,
             asked: Arc::clone(&asked),
         }),
         CaptureTarget::PrimaryDisplay,
-    )));
+    );
+    (Arc::new(Mutex::new(capture)), asked)
+}
+
+async fn host_with(supported: bool) -> (ActorHandle, Asked) {
+    let (capture, asked) = capture_of(supported, true);
     let (host, _endpoint) =
         actor_with_media(Arc::new(DetachedViewWindows), test_media(&capture)).await;
     (host, asked)
@@ -295,4 +307,23 @@ async fn a_display_made_at_the_host_is_not_a_guests() {
     assert!(host.virtual_display_remove().await.unwrap());
     assert!(!host.virtual_display_remove().await.unwrap());
     assert_eq!(asked_so_far(&asked), [Some(1_600), None]);
+}
+
+/// A guest that came to a computer without a monitor watches the display it
+/// asked for: it was admitted when there was nothing to capture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_of_a_computer_without_a_monitor_sees_the_display() {
+    let (capture, _) = capture_of(true, false);
+    let (host, _endpoint) =
+        actor_with_media(Arc::new(DetachedViewWindows), test_media(&capture)).await;
+    let (guest, _, host_label) = guest_of(&host, Role::FullControl).await;
+    told(&guest, &host_label, Status::Offered).await;
+    assert_eq!(lock_capture(&capture).viewer_count(), 0);
+    guest
+        .host_virtual_display_request(host_label.clone(), SPEC)
+        .await
+        .unwrap();
+    told(&guest, &host_label, READY).await;
+    assert_eq!(lock_capture(&capture).viewer_count(), 1);
+    assert!(lock_capture(&capture).is_capturing());
 }

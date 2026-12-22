@@ -98,4 +98,5 @@ and in the app's About screen, with the party details of
 [`legal/legal.json`](legal/legal.json) filled in at build time
 (`ci/render-legal.mjs`, [ADR 0175](docs/adr/0175-the-legal-texts-ship-with-every-build.md)).
 Third-party components keep their own licenses; the notices are generated for
-each build and shown in About.
+each build and shown in About. The Windows version carries the USB Mobile Monitor Virtual Display
+driver by Amyuni Technologies.

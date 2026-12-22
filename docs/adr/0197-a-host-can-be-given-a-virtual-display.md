@@ -78,7 +78,8 @@ pixel and not stretched over them.
 | Sway, Hyprland, Cinnamon and other desktops whose portal has no remote desktop with that source | none | Says that the platform cannot |
 | macOS with Metal | `CGVirtualDisplay`; from 150 percent up at two pixels per point | Not checked on a real Mac. Compiled and linted only |
 | macOS without Metal (a virtual machine) | none | Says that the platform cannot |
-| Windows | none yet; it needs a signed display driver (plan `docs/tailremote-parity/08-virtual-display-windows.md`) | Says that the platform cannot |
+| Windows, x64 | a signed display driver that ships with the application ([ADR 0198](0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md)) | Works. Checked live on Windows Server 2022 and 2025 |
+| Windows on Arm | none | Says that the platform cannot |
 
 **X11.** `xrandr --setmonitor` was in the plan and is not used: it only names a
 part of a screen that is already there, so the desktop does not grow. A display
@@ -107,5 +108,6 @@ there (ADR 0150, ADR 0185), and nobody has tried this one.
 - Windows can move onto the new screen and are moved back by the desktop when it
   goes. A short loss of the connection does this too.
 - When the application is killed on X11, the screen stays until the next one is
-  made or the X server ends. Quitting takes it away.
+  made or the X server ends. Quitting takes it away. On Windows it goes with the
+  process either way.
 - The rate asked for is 60 Hz.

@@ -56,6 +56,8 @@ mod session_host_launch;
 #[cfg(target_os = "windows")]
 mod system_injector_launch;
 #[cfg(target_os = "windows")]
+mod virtual_display_driver;
+#[cfg(target_os = "windows")]
 mod windows_service;
 
 fn main() {
@@ -163,6 +165,11 @@ fn main() {
             return;
         }
         if args.iter().any(|arg| arg == "--uninstall") {
+            // The host that may have installed one goes with the service
+            // (ADR 0198). A driver left behind drives nothing.
+            if let Err(error) = virtual_display_driver::remove() {
+                tracing::warn!(error, "the virtual display's driver stays");
+            }
             match install::uninstall() {
                 Ok(()) => return,
                 Err(error) => {

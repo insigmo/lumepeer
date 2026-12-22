@@ -146,9 +146,10 @@ mod dxgi {
         KEEP_AWAKE_MAX_IDLE_MS, KEEP_AWAKE_MIN_IDLE_MS, MAX_CURSOR_SHAPE_PIXELS,
     };
 
+    use crate::capture::windows_virtual::{self, Progress, WindowsVirtualDisplay};
     use crate::capture::{
         CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat, ScreenCapturer,
-        cursor_shape as bounded_cursor_shape,
+        VirtualDisplaySpec, VirtualDisplayState, cursor_shape as bounded_cursor_shape,
     };
     use crate::error::{MediaError, Result};
 
@@ -444,6 +445,45 @@ mod dxgi {
             }
         }
         Ok(monitors)
+    }
+
+    /// [`crate::capture::host_monitors`] of `monitors`, in their order.
+    fn host_monitors(monitors: &[Monitor]) -> Vec<crate::capture::HostMonitor> {
+        monitors
+            .iter()
+            .enumerate()
+            .map(|(index, monitor)| {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "enumeration index, far below u32::MAX"
+                )]
+                crate::capture::HostMonitor {
+                    id: index as u32,
+                    // DesktopCoordinates are i32 RECT edges; a monitor
+                    // rectangle is non-degenerate, and saturating on the
+                    // subtraction keeps a broken driver report a zero
+                    // size instead of a wrapped one.
+                    width: u32::try_from(
+                        monitor
+                            .desc
+                            .DesktopCoordinates
+                            .right
+                            .saturating_sub(monitor.desc.DesktopCoordinates.left),
+                    )
+                    .unwrap_or(0),
+                    height: u32::try_from(
+                        monitor
+                            .desc
+                            .DesktopCoordinates
+                            .bottom
+                            .saturating_sub(monitor.desc.DesktopCoordinates.top),
+                    )
+                    .unwrap_or(0),
+                    primary: monitor.is_primary(),
+                }
+            })
+            .collect()
     }
 
     /// Picks the monitor `target` names out of `monitors`.
@@ -2296,6 +2336,15 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         /// picture, next to the one the guest already draws, and kept every
         /// frame off the GPU path.
         separate_cursor: bool,
+        /// The monitor that exists only in software (ADR 0198). Outlives
+        /// [`ScreenCapturer::stop`].
+        virtual_display: Option<WindowsVirtualDisplay>,
+        /// The virtual display's index, once it is there.
+        virtual_target: Option<CaptureTarget>,
+        /// The monitor being captured is away while it changes its size.
+        /// There is nothing to capture until [`ScreenCapturer::start`] is
+        /// told where it came back.
+        target_away: bool,
     }
 
     impl WindowsCapturer {
@@ -2308,6 +2357,9 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 target: None,
                 recovering: None,
                 separate_cursor: false,
+                virtual_display: None,
+                virtual_target: None,
+                target_away: false,
             }
         }
 
@@ -2332,42 +2384,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         /// # Errors
         /// [`MediaError::CaptureUnavailable`] if DXGI cannot be reached at all.
         pub fn attached_monitors_info() -> Result<Vec<crate::capture::HostMonitor>> {
-            let monitors = attached_monitors()?;
-            Ok(monitors
-                .iter()
-                .enumerate()
-                .map(|(index, monitor)| {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "enumeration index, far below u32::MAX"
-                    )]
-                    crate::capture::HostMonitor {
-                        id: index as u32,
-                        // DesktopCoordinates are i32 RECT edges; a monitor
-                        // rectangle is non-degenerate, and saturating on the
-                        // subtraction keeps a broken driver report a zero
-                        // size instead of a wrapped one.
-                        width: u32::try_from(
-                            monitor
-                                .desc
-                                .DesktopCoordinates
-                                .right
-                                .saturating_sub(monitor.desc.DesktopCoordinates.left),
-                        )
-                        .unwrap_or(0),
-                        height: u32::try_from(
-                            monitor
-                                .desc
-                                .DesktopCoordinates
-                                .bottom
-                                .saturating_sub(monitor.desc.DesktopCoordinates.top),
-                        )
-                        .unwrap_or(0),
-                        primary: monitor.is_primary(),
-                    }
-                })
-                .collect())
+            attached_monitors().map(|monitors| host_monitors(&monitors))
         }
 
         /// Every mode `target`'s monitor supports, via `EnumDisplaySettingsW`
@@ -2550,6 +2567,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             // display may have, so a restart must not compete with itself.
             self.active = None;
             self.recovering = None;
+            self.target_away = false;
             self.target = Some(target);
             (self.active, self.recovering) = begin(Active::open(target, !self.separate_cursor))?;
             Ok(())
@@ -2580,6 +2598,9 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         /// *not* the secure desktop still returns immediately, so a genuinely
         /// dead display still ends the session.
         fn next_frame(&mut self) -> Result<Option<Frame>> {
+            if self.target_away {
+                return Ok(None);
+            }
             if let Some(active) = self.active.as_mut() {
                 match active.next_frame() {
                     Err(MediaError::SecureDesktopActive(reason)) => {
@@ -2635,6 +2656,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             // to tear down, and dropping twice is a no-op.
             self.active = None;
             self.recovering = None;
+            self.target_away = false;
             self.target = None;
         }
 
@@ -2728,6 +2750,67 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             target: CaptureTarget,
         ) -> Option<crate::capture::DisplayMode> {
             Self::current_display_mode_for(target)
+        }
+
+        fn virtual_display_supported(&self) -> bool {
+            windows_virtual::supported()
+        }
+
+        fn add_virtual_display(&mut self, spec: VirtualDisplaySpec) -> Result<()> {
+            if !self.virtual_display_supported() {
+                return Err(MediaError::CaptureUnavailable(
+                    "this process cannot make a virtual display on this Windows".to_owned(),
+                ));
+            }
+            let Some(display) = &self.virtual_display else {
+                let display = WindowsVirtualDisplay::new(spec).map_err(|error| {
+                    MediaError::CaptureUnavailable(format!("no virtual display: {error}"))
+                })?;
+                self.virtual_display = Some(display);
+                return Ok(());
+            };
+            // Let go of the monitor before Windows takes it away: a capture
+            // that finds it gone is a capture that has failed.
+            if self.target.is_some() && self.target == self.virtual_target {
+                self.active = None;
+                self.recovering = None;
+                self.target_away = true;
+            }
+            self.virtual_target = None;
+            display.resize(spec);
+            Ok(())
+        }
+
+        fn virtual_display(&mut self) -> VirtualDisplayState {
+            let Some(display) = &self.virtual_display else {
+                return VirtualDisplayState::None;
+            };
+            let output = match display.progress() {
+                Progress::Starting => return VirtualDisplayState::Starting,
+                Progress::Ready(output) => output,
+                Progress::Failed(reason) => {
+                    self.virtual_display = None;
+                    return VirtualDisplayState::Failed(reason);
+                }
+            };
+            // DXGI may list the monitor a moment after GDI does.
+            let Ok(monitors) = attached_monitors() else {
+                return VirtualDisplayState::Starting;
+            };
+            let found = monitors
+                .iter()
+                .position(|monitor| monitor.desc.DeviceName == output)
+                .and_then(|index| host_monitors(&monitors).get(index).copied());
+            let Some(monitor) = found else {
+                return VirtualDisplayState::Starting;
+            };
+            self.virtual_target = Some(CaptureTarget::Display(monitor.id));
+            VirtualDisplayState::Ready(monitor)
+        }
+
+        fn remove_virtual_display(&mut self) {
+            self.virtual_target = None;
+            self.virtual_display = None;
         }
     }
 
