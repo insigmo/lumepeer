@@ -43,7 +43,9 @@ pub(crate) fn add() -> Result<(), String> {
     if !protected {
         return Ok(());
     }
-    change(|path| with(path, &directory))
+    change(&RegKey::predef(HKEY_LOCAL_MACHINE), ENVIRONMENT, |path| {
+        with(path, &directory)
+    })
 }
 
 /// Takes the directory of this program off the machine's `PATH`.
@@ -51,7 +53,12 @@ pub(crate) fn add() -> Result<(), String> {
 /// # Errors
 /// A description of what could not be read or written.
 pub(crate) fn remove() -> Result<(), String> {
-    own_directory().map_or(Ok(()), |directory| change(|path| without(path, &directory)))
+    let Some(directory) = own_directory() else {
+        return Ok(());
+    };
+    change(&RegKey::predef(HKEY_LOCAL_MACHINE), ENVIRONMENT, |path| {
+        without(path, &directory)
+    })
 }
 
 fn own_directory() -> Option<String> {
@@ -114,10 +121,16 @@ fn without(path: &str, directory: &str) -> Option<String> {
     (kept.len() != path.split(';').count()).then(|| kept.join(";"))
 }
 
-fn change(edit: impl Fn(&str) -> Option<String>) -> Result<(), String> {
+/// Writes the `Path` of `environment` back as `edit` made it, or leaves it
+/// alone when `edit` has nothing to change.
+fn change(
+    root: &RegKey,
+    environment: &str,
+    edit: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("cannot change the PATH of this machine: {error}");
-    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(ENVIRONMENT, KEY_READ | KEY_SET_VALUE)
+    let key = root
+        .open_subkey_with_flags(environment, KEY_READ | KEY_SET_VALUE)
         .map_err(failed)?;
     let raw = key.get_raw_value("Path").map_err(failed)?;
     if raw.vtype != REG_EXPAND_SZ && raw.vtype != REG_SZ {
@@ -175,6 +188,39 @@ mod tests {
         assert_eq!(without(SYSTEM, OURS), None);
         assert_eq!(with("", OURS).as_deref(), Some(OURS));
         assert_eq!(with("a;", OURS), Some(format!("a;{OURS}")));
+    }
+
+    /// In the registry, on a key of the test's own: the kind of the value and
+    /// its `%SystemRoot%` have to survive, or every program on the machine
+    /// loses its `PATH`.
+    #[test]
+    fn an_expandable_path_stays_one() -> Result<(), String> {
+        let text = |error: std::io::Error| error.to_string();
+        let root = RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        let name = format!(r"Software\lumepeer-path-test-{}", std::process::id());
+        let (key, _) = root.create_subkey(&name).map_err(text)?;
+        let mut value = SYSTEM.to_reg_value();
+        value.vtype = REG_EXPAND_SZ;
+        key.set_raw_value("Path", &value).map_err(text)?;
+
+        let added = change(&root, &name, |path| with(path, OURS));
+        let after_add = key.get_raw_value("Path");
+        let removed = change(&root, &name, |path| without(path, OURS));
+        let after_remove = key.get_raw_value("Path");
+        root.delete_subkey_all(&name).map_err(text)?;
+
+        added?;
+        removed?;
+        let after_add = after_add.map_err(text)?;
+        assert_eq!(after_add.vtype, REG_EXPAND_SZ);
+        assert_eq!(
+            String::from_reg_value(&after_add).map_err(text)?,
+            format!("{SYSTEM};{OURS}")
+        );
+        let after_remove = after_remove.map_err(text)?;
+        assert_eq!(after_remove.vtype, REG_EXPAND_SZ);
+        assert_eq!(after_remove.bytes, value.bytes, "byte for byte");
+        Ok(())
     }
 
     #[test]
