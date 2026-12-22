@@ -14,6 +14,7 @@ import {
   checkForUpdatesAtLaunch,
   h265InUse,
   onH265Switched,
+  onNetworkModeSwitched,
   onSystemStateChange,
   resetSystemSettings,
   systemSettings,
@@ -378,6 +379,51 @@ describe('version and updates (ADR 0117)', () => {
     checkForUpdatesAtLaunch(commands);
     await settle();
     expect(checkMock).not.toHaveBeenCalled();
+  });
+
+  it('asks nobody at launch while this machine keeps to the LAN', async () => {
+    commands.lanOnly = vi.fn().mockResolvedValue(true);
+    await checkForUpdatesAtLaunch(commands);
+    expect(checkMock).not.toHaveBeenCalled();
+    // Not knowing is no permission either.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    commands.lanOnly = vi.fn().mockRejectedValue(new Error('no'));
+    await checkForUpdatesAtLaunch(commands);
+    expect(checkMock).not.toHaveBeenCalled();
+  });
+
+  it('switches the network mode and says so to the rest of the window', async () => {
+    const set = vi.fn().mockResolvedValue(undefined);
+    const switched = vi.fn();
+    commands.lanOnly = vi.fn().mockResolvedValue(false);
+    commands.lanOnlySet = set;
+    onNetworkModeSwitched(switched);
+    mount();
+    await settle();
+    const toggle = container.querySelector('[data-testid="lan-only-toggle"]') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    expect(toggle.disabled).toBe(true);
+    await settle();
+    expect(set).toHaveBeenCalledWith(true);
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(false);
+    expect(switched).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the network mode the machine is really in when a switch failed', async () => {
+    commands.lanOnly = vi.fn().mockResolvedValue(false);
+    commands.lanOnlySet = vi.fn().mockRejectedValue({ code: 'NETWORK_MODE' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mount();
+    await settle();
+    const toggle = container.querySelector('[data-testid="lan-only-toggle"]') as HTMLInputElement;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    await settle();
+    expect(toggle.checked).toBe(false);
+    expect(container.querySelector('[data-testid="lan-only-error"]')).not.toBeNull();
   });
 
   it('keeps a failed launch-time check to itself', async () => {

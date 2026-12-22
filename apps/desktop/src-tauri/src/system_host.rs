@@ -13,15 +13,14 @@
 //! "who may do what").
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::SigningKey;
-use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::load_or_create;
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, default_capture, spawn_actor_with,
 };
+use lumepeer_runtime::network_mode::EndpointPlan;
 use lumepeer_runtime::view::ViewWindows;
 use lumepeer_service::host_role::{HostRole, HostRoleClaim, ReleaseRequests};
 
@@ -87,6 +86,8 @@ pub struct Hosting {
     pub relay_cache_file: &'static str,
     /// Whether this host offers H.265 (ADR 0190).
     pub h265: Arc<lumepeer_runtime::h265::H265Switch>,
+    /// Whether this host keeps to the local network and VPNs (ADR 0195).
+    pub network_mode: Arc<lumepeer_runtime::network_mode::NetworkModeSwitch>,
     /// What this host serves, for the log: "the logon screen".
     pub serving: &'static str,
     /// The exit code that says the host role was held by somebody else.
@@ -202,6 +203,7 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         relay_cache_file,
         serving,
         h265,
+        network_mode,
         ..
     } = hosting;
     let Placement {
@@ -224,7 +226,20 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
     // (as ADR 0087 §6 decided for the session-0 host).
     let settings = lumepeer_runtime::config::Settings::default();
     let relay_cache = invite_dir.as_ref().map(|dir| dir.join(relay_cache_file));
-    let endpoint = PeerEndpoint::bind_with_lan(secret_key, settings.relay_url(), relay_cache)
+    let endpoint_plan = EndpointPlan {
+        relay_url: settings.relay_url().map(str::to_owned),
+        relay_cache,
+        relay_only: false,
+        hosting: true,
+    };
+    let lan_only = network_mode.lan_only();
+    #[cfg(target_os = "windows")]
+    if lan_only {
+        // The rule may be older than this program's path, or gone.
+        tokio::task::spawn_blocking(|| crate::lan_firewall::allow(true));
+    }
+    let endpoint = endpoint_plan
+        .bind(secret_key, lan_only)
         .await
         .inspect_err(|error| tracing::error!(%error, "cannot bind the endpoint; not hosting"))
         .ok()?;
@@ -242,9 +257,11 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         remembered_password_keystore: remembered,
         audit,
         h265,
+        network_mode,
+        endpoint_plan,
     };
     let handle = spawn_actor_with(
-        endpoint.clone(),
+        endpoint,
         identity,
         screen,
         default_capture(None),
@@ -252,14 +269,6 @@ pub async fn open(hosting: Hosting) -> Option<ActorHandle> {
         stores,
         ActorPolicy::hosting(settings.obfuscated()),
     );
-    tokio::spawn({
-        let online = handle.online_flag();
-        async move {
-            endpoint.online().await;
-            online.store(true, Ordering::Relaxed);
-            tracing::info!("endpoint reached a relay; {serving} is dialable from outside the LAN");
-        }
-    });
     tracing::info!("hosting {serving}");
     Some(handle)
 }

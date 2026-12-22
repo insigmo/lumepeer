@@ -546,4 +546,11 @@ export const ja: Dictionary = {
   'system.wakeUnknown': 'ネットワークカードは、このコンピューターを起動できるかどうかを報告していません。',
   'system.wakeNone': 'このコンピューターを起動できるネットワークカードが接続されていません。',
   'system.wakeFastStartup': '高速スタートアップが有効です。シャットダウンではなくスリープにしないと、信号で起動しないことがあります。',
+  'status.readyLan': '準備完了(LAN と VPN のみ)',
+  'status.notReadyLan': 'LAN・VPN に接続していません',
+  'quality.path.lan': 'LAN または VPN のみ',
+  'invite.lanUnreachable': 'デバイスに接続できません。LAN モードでは、同じネットワークか同じ VPN にある必要があります。',
+  'system.lanOnly': 'ローカルネットワークと VPN のみ',
+  'system.lanOnlyNote': 'Lumepeer は公開サーバーに接続せず、更新も自動では確認しません。接続できるのは同じネットワークか VPN にあるデバイスだけです。切り替えると現在のセッションは終了します。',
+  'system.lanOnlyFailed': 'このデバイスのネットワークモードを完全には切り替えられませんでした。もう一度お試しください。',
 };

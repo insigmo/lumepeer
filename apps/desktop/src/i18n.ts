@@ -594,7 +594,42 @@ export type TranslationKey =
   | 'system.wakeOffMacos'
   | 'system.wakeUnknown'
   | 'system.wakeNone'
-  | 'system.wakeFastStartup';
+  | 'system.wakeFastStartup'
+  // L
+  // A
+  // N
+  // /
+  // V
+  // P
+  // N
+  // -
+  // o
+  // n
+  // l
+  // y
+  //  
+  // m
+  // o
+  // d
+  // e
+  //  
+  // (
+  // A
+  // D
+  // R
+  //  
+  // 0
+  // 1
+  // 9
+  // 5
+  // )
+  | 'status.readyLan'
+  | 'status.notReadyLan'
+  | 'quality.path.lan'
+  | 'invite.lanUnreachable'
+  | 'system.lanOnly'
+  | 'system.lanOnlyNote'
+  | 'system.lanOnlyFailed';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

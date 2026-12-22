@@ -90,9 +90,15 @@ fn host() -> u32 {
     let h265 = Arc::new(lumepeer_runtime::h265::H265Switch::open(
         placement.invite_dir.clone(),
     ));
+    // And its LAN/VPN-only switch, for the same reason: a machine told to stay
+    // away from public servers stays away at the logon screen too (ADR 0195).
+    let network_mode = Arc::new(lumepeer_runtime::network_mode::NetworkModeSwitch::open(
+        placement.invite_dir.clone(),
+    ));
     system_host::host(Hosting {
         placement,
         h265,
+        network_mode,
         screen: Arc::new(LogonScreen),
         relay_cache_file: RELAY_CACHE_FILE,
         serving: "the logon screen",

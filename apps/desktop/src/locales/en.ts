@@ -581,4 +581,11 @@ export const en: Dictionary = {
   'system.wakeUnknown': 'The network card does not say whether it can wake this computer.',
   'system.wakeNone': 'No network card is connected that could wake this computer.',
   'system.wakeFastStartup': 'Fast startup is on: put the computer to sleep rather than shut it down, or the signal may not wake it.',
+  'status.readyLan': 'Ready, LAN and VPN only',
+  'status.notReadyLan': 'No LAN or VPN connection',
+  'quality.path.lan': 'LAN or VPN only',
+  'invite.lanUnreachable': 'Could not reach that device. In LAN mode it has to be on the same network or the same VPN as this one.',
+  'system.lanOnly': 'LAN and VPN only',
+  'system.lanOnlyNote': 'Lumepeer contacts no public servers and does not check for updates by itself. Only devices on the same network or VPN can connect. Switching ends the current sessions.',
+  'system.lanOnlyFailed': 'Could not switch the network mode everywhere on this device. Try again.',
 };

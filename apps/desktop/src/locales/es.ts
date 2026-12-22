@@ -553,4 +553,11 @@ export const es: Dictionary = {
   'system.wakeUnknown': 'La tarjeta de red no indica si puede despertar este equipo.',
   'system.wakeNone': 'No hay conectada ninguna tarjeta de red que pueda despertar este equipo.',
   'system.wakeFastStartup': 'El inicio rápido está activado: suspenda el equipo en lugar de apagarlo, o la señal podría no despertarlo.',
+  'status.readyLan': 'Listo, solo LAN y VPN',
+  'status.notReadyLan': 'Sin conexión LAN ni VPN',
+  'quality.path.lan': 'Solo LAN o VPN',
+  'invite.lanUnreachable': 'No se puede contactar con ese dispositivo. En el modo LAN debe estar en la misma red o en la misma VPN.',
+  'system.lanOnly': 'Solo red local y VPN',
+  'system.lanOnlyNote': 'Lumepeer no contacta con servidores públicos ni busca actualizaciones por su cuenta. Solo pueden conectarse dispositivos de la misma red o VPN. El cambio termina las sesiones en curso.',
+  'system.lanOnlyFailed': 'No se ha podido cambiar por completo el modo de red en este dispositivo. Inténtelo de nuevo.',
 };

@@ -554,4 +554,11 @@ export const de: Dictionary = {
   'system.wakeUnknown': 'Die Netzwerkkarte gibt nicht an, ob sie diesen Computer aufwecken kann.',
   'system.wakeNone': 'Es ist keine Netzwerkkarte verbunden, die diesen Computer aufwecken könnte.',
   'system.wakeFastStartup': 'Der Schnellstart ist an: Den Computer schlafen legen statt herunterfahren, sonst weckt ihn das Signal womöglich nicht.',
+  'status.readyLan': 'Bereit, nur LAN und VPN',
+  'status.notReadyLan': 'Keine Verbindung zu LAN oder VPN',
+  'quality.path.lan': 'Nur LAN oder VPN',
+  'invite.lanUnreachable': 'Das Gerät ist nicht erreichbar. Im LAN-Modus muss es im selben Netzwerk oder im selben VPN sein.',
+  'system.lanOnly': 'Nur lokales Netzwerk und VPN',
+  'system.lanOnlyNote': 'Lumepeer kontaktiert keine öffentlichen Server und sucht nicht selbst nach Updates. Nur Geräte im selben Netzwerk oder VPN können sich verbinden. Das Umschalten beendet laufende Sitzungen.',
+  'system.lanOnlyFailed': 'Der Netzwerkmodus konnte auf diesem Gerät nicht vollständig umgeschaltet werden. Versuchen Sie es erneut.',
 };

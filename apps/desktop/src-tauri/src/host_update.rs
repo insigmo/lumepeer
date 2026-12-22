@@ -434,6 +434,11 @@ pub async fn keep_up_to_date(served: Arc<Served>) {
     // next check, so a broken release is not downloaded every second.
     let mut failed: Option<Version> = None;
     loop {
+        // Nothing public is asked while the person keeps this machine to the
+        // local network, unless they press the button (ADR 0195).
+        while served.network_mode().lan_only() && !updates.asked.load(Ordering::SeqCst) {
+            tokio::time::sleep(TICK).await;
+        }
         let offer = check(&source, &served).await;
         let next_check = Instant::now() + Duration::from_secs(UPDATE_CHECK_INTERVAL_SECS);
         loop {

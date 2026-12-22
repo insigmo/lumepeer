@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-network-mode-set"
+description = "Enables the network_mode_set command without any pre-configured scope."
+commands.allow = ["network_mode_set"]
+
+[[permission]]
+identifier = "deny-network-mode-set"
+description = "Denies the network_mode_set command without any pre-configured scope."
+commands.deny = ["network_mode_set"]

@@ -97,6 +97,10 @@ pub async fn open() -> Option<(ActorStores, PathBuf)> {
             remembered_password_keystore: Box::new(open_keystore(&secret)),
             audit,
             h265: std::sync::Arc::default(),
+            network_mode: std::sync::Arc::new(
+                lumepeer_runtime::network_mode::NetworkModeSwitch::open(Some(directory.clone())),
+            ),
+            endpoint_plan: lumepeer_runtime::network_mode::EndpointPlan::default(),
         },
         directory,
     ))

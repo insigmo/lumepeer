@@ -43,6 +43,9 @@ export interface SystemCommands {
   h265Set?(enabled: boolean): Promise<void>;
   /** Whether this machine would wake for a magic packet (ADR 0193). */
   wakeReadiness?(): Promise<WakeReadiness>;
+  /** Whether this machine keeps to the local network and VPNs (ADR 0195). */
+  lanOnly?(): Promise<boolean>;
+  lanOnlySet?(enabled: boolean): Promise<void>;
 }
 
 /** What this machine's own settings say about waking it (ADR 0193). */
@@ -102,6 +105,14 @@ export const tauriSystemCommands: SystemCommands = {
     const { invoke } = await import("@tauri-apps/api/core");
     return (await invoke("wake_readiness")) as WakeReadiness;
   },
+  async lanOnly() {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return ((await invoke("network_status")) as { lan_only: boolean }).lan_only;
+  },
+  async lanOnlySet(enabled: boolean) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("network_mode_set", { args: { lan_only: enabled } });
+  },
 };
 
 interface State {
@@ -138,6 +149,10 @@ interface State {
   h265Error: boolean;
   /** Whether this machine can be woken, or `null` until answered (ADR 0193). */
   wake: WakeReadiness | null;
+  /** The LAN/VPN-only switch, or `null` until answered (ADR 0195). */
+  lanOnly: boolean | null;
+  lanOnlySwitching: boolean;
+  lanOnlyError: boolean;
 }
 
 const state: State = {
@@ -155,6 +170,9 @@ const state: State = {
   h265: null,
   h265Error: false,
   wake: null,
+  lanOnly: null,
+  lanOnlySwitching: false,
+  lanOnlyError: false,
 };
 
 let onChange: (() => void) | undefined;
@@ -180,6 +198,16 @@ export function resetSystemSettings(): void {
   state.h265 = null;
   state.h265Error = false;
   state.wake = null;
+  state.lanOnly = null;
+  state.lanOnlySwitching = false;
+  state.lanOnlyError = false;
+}
+
+let onNetworkMode: (() => void) | undefined;
+
+/** Lets main.ts read the invite and the status again (ADR 0195). */
+export function onNetworkModeSwitched(callback: () => void): void {
+  onNetworkMode = callback;
 }
 
 let onH265Change: ((status: H265Status) => void) | undefined;
@@ -279,12 +307,23 @@ function runCheck(commands: SystemCommands, quiet: boolean): void {
 
 /**
  * The one check this app makes without being asked, once per launch (ADR
- * 0117): it reports, and never downloads or installs.
+ * 0117): it reports, and never downloads or installs. Not made while this
+ * machine keeps to the local network (ADR 0195), nor when it cannot be told
+ * whether it does.
  */
-export function checkForUpdatesAtLaunch(commands: SystemCommands = tauriSystemCommands): void {
-  if (getAutoCheck()) {
-    runCheck(commands, true);
+export async function checkForUpdatesAtLaunch(commands: SystemCommands = tauriSystemCommands): Promise<void> {
+  if (!getAutoCheck()) {
+    return;
   }
+  try {
+    if (await commands.lanOnly?.()) {
+      return;
+    }
+  } catch (error) {
+    console.warn("no launch-time update check, the network mode is unknown:", error);
+    return;
+  }
+  runCheck(commands, true);
 }
 
 function install(commands: SystemCommands): void {
@@ -356,6 +395,15 @@ export function systemSettings(
       },
       (error: unknown) => {
         console.error("wake_readiness failed:", error);
+      },
+    );
+    void commands.lanOnly?.().then(
+      (on) => {
+        state.lanOnly = on;
+        onChange?.();
+      },
+      (error: unknown) => {
+        console.error("the network mode is unknown:", error);
       },
     );
   }
@@ -467,7 +515,7 @@ export function systemSettings(
               </p>`
             : ""
         }
-        ${wakeRow(locale)} ${h265Row(locale, commands)}
+        ${lanOnlyRow(locale, commands)} ${wakeRow(locale)} ${h265Row(locale, commands)}
       </section>
       `}
     </div>
@@ -514,6 +562,64 @@ function wakeRow(locale: Locale): TemplateResult | string {
           : ""}
       </span>
     </div>
+  `;
+}
+
+/**
+ * The LAN/VPN-only switch (ADR 0195). In use at once, and it ends every running
+ * session, which the note says before it is pressed.
+ */
+function lanOnlyRow(locale: Locale, commands: SystemCommands): TemplateResult | string {
+  const on = state.lanOnly;
+  if (on === null) {
+    return "";
+  }
+  return html`
+    <label class="setting-row">
+      <span class="setting-text">
+        <span class="setting-label">${t(locale, "system.lanOnly")}</span>
+        <span class="setting-note">${t(locale, "system.lanOnlyNote")}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        class="switch"
+        data-testid="lan-only-toggle"
+        .checked=${on}
+        ?disabled=${state.lanOnlySwitching}
+        @change=${(event: Event) => {
+          const input = event.target as HTMLInputElement;
+          const wanted = input.checked;
+          state.lanOnlyError = false;
+          state.lanOnlySwitching = true;
+          onChange?.();
+          void (commands.lanOnlySet?.(wanted) ?? Promise.resolve())
+            .then(
+              () => {
+                state.lanOnly = wanted;
+              },
+              async (error: unknown) => {
+                console.error("network_mode_set failed:", error);
+                state.lanOnlyError = true;
+                // It may have changed here and not on the service that hosts
+                // this machine, so the answer is read rather than assumed.
+                state.lanOnly = (await commands.lanOnly?.().catch(() => on)) ?? on;
+                input.checked = state.lanOnly;
+              },
+            )
+            .then(() => {
+              state.lanOnlySwitching = false;
+              onNetworkMode?.();
+              onChange?.();
+            });
+        }}
+      />
+    </label>
+    ${state.lanOnlyError
+      ? html`<p class="system-error" role="status" data-testid="lan-only-error">
+          ${t(locale, "system.lanOnlyFailed")}
+        </p>`
+      : ""}
   `;
 }
 

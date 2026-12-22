@@ -555,4 +555,11 @@ export const fr: Dictionary = {
   'system.wakeUnknown': 'La carte réseau n’indique pas si elle peut réveiller cet ordinateur.',
   'system.wakeNone': 'Aucune carte réseau connectée ne pourrait réveiller cet ordinateur.',
   'system.wakeFastStartup': 'Le démarrage rapide est activé : mettez l’ordinateur en veille plutôt que de l’éteindre, sinon le signal pourrait ne pas le réveiller.',
+  'status.readyLan': 'Prêt, LAN et VPN uniquement',
+  'status.notReadyLan': 'Aucune connexion LAN ou VPN',
+  'quality.path.lan': 'LAN ou VPN uniquement',
+  'invite.lanUnreachable': 'Impossible de joindre cet appareil. En mode LAN, il doit être sur le même réseau ou le même VPN.',
+  'system.lanOnly': 'Réseau local et VPN uniquement',
+  'system.lanOnlyNote': 'Lumepeer ne contacte aucun serveur public et ne cherche pas de mises à jour de lui-même. Seuls les appareils du même réseau ou VPN peuvent se connecter. Le changement met fin aux sessions en cours.',
+  'system.lanOnlyFailed': 'Impossible de changer complètement le mode réseau sur cet appareil. Réessayez.',
 };

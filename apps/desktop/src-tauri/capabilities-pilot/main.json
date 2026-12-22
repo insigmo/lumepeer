@@ -64,6 +64,7 @@
     "allow-connect-cancel",
     "allow-report-decoder-codecs",
     "allow-network-status",
+    "allow-network-mode-set",
     "allow-connection-stats",
     "allow-donate-open",
     "allow-invite-create",

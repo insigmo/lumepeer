@@ -12,15 +12,14 @@
 //! here rather than inside the actor.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use ed25519_dalek::SigningKey;
 use lumepeer_net::NetError;
-use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::{Keystore, load_or_create};
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, address_book_path, default_capture, spawn_actor_with,
 };
+use lumepeer_runtime::network_mode::{EndpointPlan, NetworkModeSwitch};
 
 use crate::placement::{self, Placement, Profile};
 
@@ -86,6 +85,7 @@ pub async fn spawn_actor(
     settings: &lumepeer_runtime::config::Settings,
     policy: ActorPolicy,
     h265: Arc<lumepeer_runtime::h265::H265Switch>,
+    network_mode: Arc<NetworkModeSwitch>,
 ) -> Result<ActorHandle, NetError> {
     // Where every store lives this run: the profile, or — for an elevated
     // Windows client — a directory only administrators can write (ADR 0123).
@@ -99,21 +99,16 @@ pub async fn spawn_actor(
     } = placement::choose(profile(&app), &open_keystore)?;
     let secret_key = load_or_create(store.as_ref())?;
     let identity = SigningKey::from_bytes(&secret_key.to_bytes());
-    let relay = settings.relay_url();
-    let relay_cache = relay_cache_path(&app);
-    let portal_grant = portal_grant_path(&app);
-    // Relay-only is a WAN test, never the default: with the IP transports
-    // cleared every session lives or dies with one relay link, and a client
-    // whose relay flaps cannot connect at all (ADR 0026).
-    let endpoint = if settings.relay_only() {
-        tracing::info!(
-            "transport: relay only — direct IP paths are off, so every session goes over the internet"
-        );
-        PeerEndpoint::bind_relay_only(secret_key, relay, relay_cache).await?
-    } else {
-        tracing::info!("transport: direct IP paths preferred, relay as the fallback");
-        PeerEndpoint::bind_with_lan(secret_key, relay, relay_cache).await?
+    let endpoint_plan = EndpointPlan {
+        relay_url: settings.relay_url().map(str::to_owned),
+        relay_cache: relay_cache_path(&app),
+        relay_only: settings.relay_only(),
+        hosting: policy.hosting,
     };
+    let portal_grant = portal_grant_path(&app);
+    let endpoint = endpoint_plan
+        .bind(secret_key, network_mode.lan_only())
+        .await?;
     let audit = open_audit_log(audit, store.as_ref()).await;
     // `remembered_password_keystore` is a second, independent handle on the
     // same keystore: every backend opens its own connection per operation
@@ -138,10 +133,12 @@ pub async fn spawn_actor(
         remembered_password_keystore,
         audit,
         h265,
+        network_mode,
+        endpoint_plan,
     };
 
     let handle = spawn_actor_with(
-        endpoint.clone(),
+        endpoint,
         identity,
         Arc::new(crate::view_windows::TauriViewWindows::new(app)),
         default_capture(portal_grant),
@@ -162,15 +159,6 @@ pub async fn spawn_actor(
             {
                 crate::commands::host_logon_screen_unless_declined();
             }
-        }
-    });
-
-    tokio::spawn({
-        let online = handle.online_flag();
-        async move {
-            endpoint.online().await;
-            online.store(true, Ordering::Relaxed);
-            tracing::info!("endpoint reached a relay; invites are dialable from outside the LAN");
         }
     });
 

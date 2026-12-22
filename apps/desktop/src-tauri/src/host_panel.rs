@@ -400,6 +400,9 @@ mod served {
         /// Whether this host offers H.265, kept in the person's directory
         /// (ADR 0190).
         h265: OnceLock<Arc<lumepeer_runtime::h265::H265Switch>>,
+        /// Whether this host keeps to the local network and VPNs, kept in the
+        /// person's directory (ADR 0195).
+        network_mode: OnceLock<Arc<lumepeer_runtime::network_mode::NetworkModeSwitch>>,
     }
 
     impl Served {
@@ -417,6 +420,7 @@ mod served {
                 updates: Arc::default(),
                 directory: OnceLock::new(),
                 h265: OnceLock::new(),
+                network_mode: OnceLock::new(),
             })
         }
 
@@ -445,6 +449,9 @@ mod served {
                 .set(Arc::new(lumepeer_runtime::h265::H265Switch::open(Some(
                     directory.clone(),
                 ))));
+            let _ = self.network_mode.set(Arc::new(
+                lumepeer_runtime::network_mode::NetworkModeSwitch::open(Some(directory.clone())),
+            ));
             let _ = self.directory.set(directory);
         }
 
@@ -452,6 +459,32 @@ mod served {
         /// once [`Self::keeps_settings_in`] named it, this process until then.
         pub fn h265(&self) -> Arc<lumepeer_runtime::h265::H265Switch> {
             Arc::clone(self.h265.get_or_init(Arc::default))
+        }
+
+        /// Whether this host keeps to the local network and VPNs (ADR 0195),
+        /// from the same place as [`Self::h265`].
+        pub fn network_mode(&self) -> Arc<lumepeer_runtime::network_mode::NetworkModeSwitch> {
+            Arc::clone(self.network_mode.get_or_init(Arc::default))
+        }
+
+        /// A client's LAN/VPN-only switch (ADR 0195): in use at once on an
+        /// open host, from its next opening on a closed one.
+        fn lan_only_reply(&self, on: bool) -> Reply {
+            let kept = match self.actor() {
+                Some(actor) => self
+                    .runtime
+                    .block_on(actor.set_lan_only(on))
+                    .inspect_err(|error| {
+                        tracing::warn!(?error, on, "cannot switch the network mode");
+                    })
+                    .unwrap_or(false),
+                None => self.network_mode().set(on),
+            };
+            if !kept {
+                return Reply::Refused;
+            }
+            crate::lan_firewall::allow(on);
+            Reply::Done
         }
 
         /// A client's H.265 switch (ADR 0190), open or closed.
@@ -584,6 +617,7 @@ mod served {
                 // how a closed host stays closed after sign-in.
                 Request::AcceptAfterSignInOff => return self.accept_after_sign_in_off(),
                 Request::H265 { on } => return self.h265_reply(on),
+                Request::LanOnly { on } => return self.lan_only_reply(on),
                 _ => {}
             }
             let Some(actor) = self.actor() else {
@@ -672,7 +706,7 @@ mod served {
                     tracing::info!(off, "a client turned unattended access off");
                     done(off)
                 }
-                // The first three are answered above, open or closed. The
+                // The first five are answered above, open or closed. The
                 // guest stores are answered by `serve_one`, which knows
                 // whether this connection was handed them; a letting-go that
                 // reaches here was not, and lets nothing go.
@@ -680,6 +714,7 @@ mod served {
                 | Request::ExportRecording { .. }
                 | Request::AcceptAfterSignInOff
                 | Request::H265 { .. }
+                | Request::LanOnly { .. }
                 | Request::GuestStores
                 | Request::GuestStoresTaken => Reply::Refused,
                 Request::InstallUpdate => self.install_update(),

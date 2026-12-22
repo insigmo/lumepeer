@@ -281,6 +281,18 @@ impl InviteTicket {
         postcard::from_bytes(&self.node_addr).map_err(|_| NetError::MalformedTicket)
     }
 
+    /// Whether this invite is dialable from the host's own network or VPN
+    /// only: it names no relay and no address of the obfuscated transport
+    /// (ADR 0195). That is what an invite of the LAN/VPN-only mode looks like,
+    /// and one issued before the endpoint reached a relay.
+    #[must_use]
+    pub fn is_lan_only(&self) -> bool {
+        self.obfuscated_addr.is_none()
+            && self
+                .endpoint_addr()
+                .is_ok_and(|addr| addr.relay_urls().next().is_none())
+    }
+
     /// Encodes the ticket into the invite code the host shows and the guest
     /// pastes (§7).
     ///

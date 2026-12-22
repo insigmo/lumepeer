@@ -810,6 +810,8 @@ pub struct NetworkStatusDto {
     /// reach this machine until the service runs (ADR 0169 §2). The window
     /// says so, and offers [`service_start`].
     pub host_unreachable: bool,
+    /// True while this machine keeps to the local network and VPNs (ADR 0195).
+    pub lan_only: bool,
 }
 
 /// What one live connection's link actually looks like (§18; ADR 0026,
@@ -1754,6 +1756,7 @@ pub fn network_status(
             .then_some("chromeos-container"),
         hosted_by_service: !state.hosting,
         host_unreachable: session_host(&state).is_some_and(|panel| panel.unreachable()),
+        lan_only: state.network.lan_only(),
     })
 }
 
@@ -2201,6 +2204,14 @@ fn owner_entries() -> Result<Vec<(String, Vec<u8>)>, String> {
         {
             entries.push((entry.to_owned(), bytes));
         }
+    }
+    if lumepeer_runtime::network_mode::NetworkModeSwitch::open(crate::network_mode_directory())
+        .lan_only()
+    {
+        entries.push((
+            lumepeer_service::logon_enroll::LAN_ONLY_ENTRY.to_owned(),
+            vec![1],
+        ));
     }
     Ok(entries)
 }
@@ -5021,6 +5032,68 @@ pub async fn h265_set(
         Err(IpcError {
             code: "H265",
             message: "the H.265 switch holds until Lumepeer is closed".to_owned(),
+        })
+    }
+}
+
+/// Argument of [`network_mode_set`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct NetworkModeArgs {
+    /// `true` keeps this machine to the local network and VPNs.
+    pub lan_only: bool,
+}
+
+/// The LAN/VPN-only switch (ADR 0195), in use at once: here, on the session
+/// host that hosts this machine, if one does, and on the host of its sign-in
+/// screen. Every running session ends.
+///
+/// The session host goes first: while it still answers on public servers, this
+/// window must not say the machine is off them.
+///
+/// # Errors
+/// Rejects calls from any window but the main one; [`IpcError`] when the mode
+/// could not be changed, or not kept, here or on the session host.
+#[tauri::command]
+pub async fn network_mode_set(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    args: NetworkModeArgs,
+) -> Result<(), IpcError> {
+    check_window(&window)?;
+    if let Some(panel) = session_host(&state) {
+        panel_act(
+            panel,
+            lumepeer_service::host_channel_protocol::Request::LanOnly { on: args.lan_only },
+        )
+        .await?;
+    }
+    let mut kept = state.network.set_lan_only(args.lan_only).await?;
+    // The logon host of a client that hosts by itself reads the account's
+    // protected directory, or the copy it was handed.
+    #[cfg(target_os = "windows")]
+    if state.hosting
+        && let Some(directory) = crate::placement::protected_account()
+            .and_then(|account| lumepeer_service::program_data::user_directory(&account))
+    {
+        kept &= lumepeer_runtime::network_mode::NetworkModeSwitch::open(Some(directory))
+            .set(args.lan_only);
+    }
+    #[cfg(target_os = "linux")]
+    if logon_screen_status() == Some(true)
+        && let Err(message) = set_logon_screen(true)
+    {
+        tracing::warn!(
+            message,
+            "the sign-in screen host keeps the old network mode"
+        );
+        kept = false;
+    }
+    if kept {
+        Ok(())
+    } else {
+        Err(IpcError {
+            code: "NETWORK_MODE",
+            message: "the network mode was not kept everywhere".to_owned(),
         })
     }
 }

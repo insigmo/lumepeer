@@ -258,6 +258,7 @@ async fn serve(
         }),
         relay_cache_file: RELAY_CACHE_FILE,
         h265: served.h265(),
+        network_mode: served.network_mode(),
         serving: "the signed-in desktop",
         role_taken: SESSION_HOST_EXIT_ROLE_TAKEN,
         // The logon host comes next, and the guests' redial reaches it.

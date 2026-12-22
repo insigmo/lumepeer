@@ -553,4 +553,11 @@ export const pt: Dictionary = {
   'system.wakeUnknown': 'A placa de rede não informa se pode acordar este computador.',
   'system.wakeNone': 'Nenhuma placa de rede conectada poderia acordar este computador.',
   'system.wakeFastStartup': 'A inicialização rápida está ativada: suspenda o computador em vez de desligá-lo, ou o sinal pode não acordá-lo.',
+  'status.readyLan': 'Pronto, só LAN e VPN',
+  'status.notReadyLan': 'Sem conexão LAN ou VPN',
+  'quality.path.lan': 'Só LAN ou VPN',
+  'invite.lanUnreachable': 'Não foi possível contatar esse dispositivo. No modo LAN, ele precisa estar na mesma rede ou na mesma VPN.',
+  'system.lanOnly': 'Só rede local e VPN',
+  'system.lanOnlyNote': 'O Lumepeer não contata servidores públicos nem procura atualizações sozinho. Só dispositivos na mesma rede ou VPN podem se conectar. A troca encerra as sessões em andamento.',
+  'system.lanOnlyFailed': 'Não foi possível trocar totalmente o modo de rede neste dispositivo. Tente de novo.',
 };

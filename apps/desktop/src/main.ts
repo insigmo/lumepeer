@@ -39,6 +39,7 @@ import {
   h265InUse,
   loadAppVersion,
   onH265Switched,
+  onNetworkModeSwitched,
   onSystemStateChange,
   tauriSystemCommands,
 } from './system-settings';
@@ -69,6 +70,8 @@ let locale: Locale = resolveLocale(navigator);
 let sessions: SessionStatus[] = [];
 let history: HistoryEntry[] = [];
 let networkReady = false;
+// Whether this machine keeps to the local network and VPNs (ADR 0195).
+let lanOnly = false;
 // Host-side unattended access and address book (§8; ADR 0033, ADR 0034).
 // Both start from the safest reading: access off, nobody trusted. A poll that
 // fails leaves them there rather than claiming something is on.
@@ -340,7 +343,7 @@ function renderNow(): void {
               </div>
               ${inviteCodePanel(locale)}
               <div class="sidebar-bottom">
-                ${updateNotice()} ${statusPill(networkReady, locale)}
+                ${updateNotice()} ${statusPill(networkReady, locale, lanOnly)}
                 ${unattendedIndicator(unattended, locale)}
                 <div class="sidebar-divider"></div>
                 <div class="footer-tag">
@@ -475,6 +478,7 @@ async function refresh(): Promise<void> {
           capture_unavailable_reason: 'chromeos-container' | null;
           hosted_by_service?: boolean;
           host_unreachable?: boolean;
+          lan_only?: boolean;
         }>('network_status'),
         invoke<{
           phase: ConnectPhase;
@@ -524,6 +528,7 @@ async function refresh(): Promise<void> {
     unattended = unattendedResult;
     savedDevices = bookResult;
     networkReady = networkResult.ready;
+    lanOnly = networkResult.lan_only === true;
     canCapture = networkResult.can_capture;
     canEncode = networkResult.can_encode;
     chromeosContainer = networkResult.capture_unavailable_reason === 'chromeos-container';
@@ -638,6 +643,10 @@ void (async () => {
   const status = await tauriSystemCommands.h265Status?.().catch(() => null);
   await reportDecoderCodecs(h265InUse(status ?? null));
 })();
+onNetworkModeSwitched(() => {
+  void loadLiveInvite(true);
+  void refresh();
+});
 onH265Switched((status) => void reportDecoderCodecs(h265InUse(status)));
 // The invite code this host already has, if any. Read once, never issued from
 // here (ADR 0062): a code that survives restarts is only useful if the host

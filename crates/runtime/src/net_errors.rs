@@ -43,6 +43,10 @@ pub fn classify_net(error: &lumepeer_net::NetError) -> (&'static str, &'static s
         NetError::Dial(_) | NetError::Endpoint(_) => {
             ("DIAL_FAILED", "the host could not be reached")
         }
+        NetError::LanUnreachable => (
+            "LAN_UNREACHABLE",
+            "in the LAN mode the host has to be on the same network or VPN",
+        ),
         // This device, not the peer: nothing is wrong with the invite or
         // the far side, so it must not read like a rejection.
         NetError::Offline => (

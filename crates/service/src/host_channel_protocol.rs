@@ -123,6 +123,8 @@ const KIND_INSTALL_UPDATE: u8 = 0x40;
 
 /// Kind byte of [`Request::H265`] (ADR 0190).
 const KIND_H265: u8 = 0x60;
+/// Kind byte of [`Request::LanOnly`] (ADR 0195).
+const KIND_LAN_ONLY: u8 = 0x61;
 
 /// Kind byte of [`Request::CurrentInvite`] (ADR 0170).
 const KIND_CURRENT_INVITE: u8 = 0x05;
@@ -271,6 +273,14 @@ pub enum Request {
         /// The switch.
         on: bool,
     },
+    /// The person's LAN/VPN-only switch, as their client's settings have it
+    /// (ADR 0195). It decides which networks this host is reached over, never
+    /// who may come in: consent, the device password and every grant are what
+    /// they were.
+    LanOnly {
+        /// The switch.
+        on: bool,
+    },
 }
 
 /// What a running session's host can be asked to give it, in the session
@@ -335,6 +345,9 @@ pub enum Effect {
     /// Chooses which of the video codecs the host already has it may offer
     /// (ADR 0190). Admits nobody and raises nothing.
     Codecs,
+    /// Chooses which networks the host is reached over (ADR 0195). Admits
+    /// nobody and raises nothing.
+    Reach,
 }
 
 impl Request {
@@ -369,6 +382,7 @@ impl Request {
             Self::InstallUpdate => Effect::Updates,
             Self::Invite { .. } => Effect::Invites,
             Self::H265 { .. } => Effect::Codecs,
+            Self::LanOnly { .. } => Effect::Reach,
         }
     }
 }
@@ -502,6 +516,7 @@ fn encode_request(request: &Request) -> (u8, Vec<u8>) {
         Request::CurrentInvite => (KIND_CURRENT_INVITE, Vec::new()),
         Request::Invite { renew } => (KIND_INVITE, vec![u8::from(*renew)]),
         Request::H265 { on } => (KIND_H265, vec![u8::from(*on)]),
+        Request::LanOnly { on } => (KIND_LAN_ONLY, vec![u8::from(*on)]),
     }
 }
 
@@ -562,6 +577,11 @@ fn decode_request(kind: u8, payload: &[u8]) -> Option<Request> {
         KIND_H265 => match payload {
             [0] => Some(Request::H265 { on: false }),
             [1] => Some(Request::H265 { on: true }),
+            _ => None,
+        },
+        KIND_LAN_ONLY => match payload {
+            [0] => Some(Request::LanOnly { on: false }),
+            [1] => Some(Request::LanOnly { on: true }),
             _ => None,
         },
         _ => None,
@@ -647,6 +667,8 @@ mod tests {
             Request::Invite { renew: true },
             Request::H265 { on: false },
             Request::H265 { on: true },
+            Request::LanOnly { on: false },
+            Request::LanOnly { on: true },
         ]
     }
 
@@ -677,6 +699,7 @@ mod tests {
                         | Effect::Updates
                         | Effect::Invites
                         | Effect::Codecs
+                        | Effect::Reach
                 ),
                 "{request:?} is {effect:?}"
             );

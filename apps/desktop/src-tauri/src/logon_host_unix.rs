@@ -29,18 +29,18 @@
 //! to answer a dialog a host without one would admit nobody.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
 use lumepeer_core::consent::HostAttendance;
-use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::{
     AUDIT_SALT_ENTRY, IDENTITY_ENTRY, Keystore, MemoryKeystore, UNATTENDED_PASSWORD_ENTRY,
     UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY, load_or_create,
 };
 use lumepeer_runtime::network::{ActorPolicy, ActorStores, default_capture, spawn_actor_with};
+use lumepeer_runtime::network_mode::{EndpointPlan, NetworkModeSwitch};
 use lumepeer_runtime::view::{ViewSurface, ViewWindows};
+use lumepeer_service::logon_enroll::LAN_ONLY_ENTRY;
 
 /// Exit code of every refusal that should simply be tried again later.
 const EXIT_FAILED: u32 = 1;
@@ -123,7 +123,15 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
     // a process on the sign-in screen cannot read; the defaults are what the
     // client ships with, as ADR 0087 §6 decided for the session-0 host.
     let settings = lumepeer_runtime::config::Settings::default();
-    let endpoint = match PeerEndpoint::bind_with_lan(secret_key, settings.relay_url(), None).await {
+    // One choice of theirs does come along: a machine told to stay away from
+    // public servers stays away at the sign-in screen too (ADR 0195).
+    let lan_only = matches!(keystore.load_secret(LAN_ONLY_ENTRY), Ok(Some(_)));
+    let endpoint_plan = EndpointPlan {
+        relay_url: settings.relay_url().map(str::to_owned),
+        hosting: true,
+        ..EndpointPlan::default()
+    };
+    let endpoint = match endpoint_plan.bind(secret_key, lan_only).await {
         Ok(endpoint) => endpoint,
         Err(error) => {
             tracing::error!(%error, "cannot bind the endpoint; not hosting");
@@ -144,10 +152,12 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         remembered_password_keystore: Box::new(clone_keystore(&keystore)),
         audit: None,
         h265: Arc::default(),
+        network_mode: Arc::new(NetworkModeSwitch::told(lan_only)),
+        endpoint_plan,
     };
 
-    let handle = spawn_actor_with(
-        endpoint.clone(),
+    let _handle = spawn_actor_with(
+        endpoint,
         identity,
         Arc::new(LogonScreen),
         default_capture(None),
@@ -155,17 +165,6 @@ async fn serve(keystore: MemoryKeystore) -> u32 {
         stores,
         ActorPolicy::hosting(settings.obfuscated()),
     );
-
-    tokio::spawn({
-        let online = handle.online_flag();
-        async move {
-            endpoint.online().await;
-            online.store(true, Ordering::Relaxed);
-            tracing::info!(
-                "endpoint reached a relay; the sign-in screen is dialable from outside the LAN"
-            );
-        }
-    });
 
     tracing::info!("hosting the sign-in screen");
     loop {
@@ -244,6 +243,9 @@ mod linux {
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use lumepeer_runtime::network_mode::NetworkModeSwitch;
+    use lumepeer_service::logon_enroll::LAN_ONLY_ENTRY;
+
     use lumepeer_net::keystore::{
         AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, MemoryKeystore,
         UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
@@ -265,6 +267,11 @@ mod macos {
         };
         let file = FileKeystore::new(directory.join("identity.key"), &secret);
         let keystore = MemoryKeystore::new();
+        // The switch is a file in the directory the keystore's is in.
+        let mode = NetworkModeSwitch::open(directory.parent().map(std::path::Path::to_path_buf));
+        if mode.lan_only() && keystore.store_secret(LAN_ONLY_ENTRY, &[1]).is_err() {
+            return None;
+        }
         for entry in [
             IDENTITY_ENTRY,
             UNATTENDED_PASSWORD_ENTRY,

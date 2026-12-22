@@ -554,4 +554,11 @@ export const pl: Dictionary = {
   'system.wakeUnknown': 'Karta sieciowa nie podaje, czy może wybudzić ten komputer.',
   'system.wakeNone': 'Brak podłączonej karty sieciowej, która mogłaby wybudzić ten komputer.',
   'system.wakeFastStartup': 'Szybkie uruchamianie jest włączone: usypiaj komputer zamiast go wyłączać, bo sygnał może go nie wybudzić.',
+  'status.readyLan': 'Gotowe, tylko LAN i VPN',
+  'status.notReadyLan': 'Brak połączenia z LAN lub VPN',
+  'quality.path.lan': 'Tylko LAN lub VPN',
+  'invite.lanUnreachable': 'Nie można połączyć się z tym urządzeniem. W trybie LAN musi być w tej samej sieci lub w tym samym VPN.',
+  'system.lanOnly': 'Tylko sieć lokalna i VPN',
+  'system.lanOnlyNote': 'Lumepeer nie łączy się z serwerami publicznymi i sam nie sprawdza aktualizacji. Połączyć mogą się tylko urządzenia w tej samej sieci lub VPN. Przełączenie kończy trwające sesje.',
+  'system.lanOnlyFailed': 'Nie udało się w pełni przełączyć trybu sieci na tym urządzeniu. Spróbuj ponownie.',
 };

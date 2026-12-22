@@ -78,4 +78,10 @@
   ; `--uninstall` stops the service asynchronously too, so wait the same way
   ; before the uninstaller starts deleting $INSTDIR.
   !insertmacro LUMEPEER_STOP_SERVICE "uninstall"
+  ; The LAN/VPN-only mode's firewall rule (`lan_firewall.rs`, ADR 0195). An
+  ; update runs this too; the session host adds the rule again when it starts.
+  Push $R7
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Lumepeer (LAN and VPN only)"'
+  Pop $R7 ; discarded: there is no rule unless the mode was on
+  Pop $R7
 !macroend

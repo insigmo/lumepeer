@@ -51,6 +51,9 @@ rcgen = "0.14"
 # feature.
 lumepeer-media.workspace = true
 iroh-mainline-address-lookup = "=0.6.0"
+# Finding a host on the same network without any server, for the LAN/VPN-only
+# mode (ADR 0195): iroh's own multicast DNS lookup.
+iroh-mdns-address-lookup = "=0.6.1"
 # The stream combinators iroh's own address-lookup API hands back (ADR 0099).
 # Already in the dependency tree transitively via `iroh`; pinned here to the
 # exact version it resolves to, for the same reason `noq` is — the `Stream`

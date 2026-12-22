@@ -27,9 +27,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ed25519_dalek::SigningKey;
-use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::load_or_create;
 use lumepeer_runtime::network::{ActorPolicy, default_capture, spawn_actor_with};
+use lumepeer_runtime::network_mode::EndpointPlan;
 use lumepeer_service::host_role::HostRoleClaim;
 
 pub use crate::agent::SUPERVISION_TICK;
@@ -91,7 +91,7 @@ pub fn run(stopping: &AtomicBool) {
 
 /// The host, once the role is held and there is a runtime to build it in.
 async fn host(stopping: &AtomicBool) {
-    let Some((stores, directory)) = crate::stores::open().await else {
+    let Some((mut stores, directory)) = crate::stores::open().await else {
         tracing::error!(
             "cannot protect this machine's Lumepeer store, so there is nowhere safe to keep a \
              device password. Not hosting."
@@ -116,14 +116,23 @@ async fn host(stopping: &AtomicBool) {
     // ADR 0087 records making them configurable as not done.
     let settings = lumepeer_runtime::config::Settings::default();
     let relay_cache = Some(crate::stores::relay_cache_path(&directory));
-    let endpoint =
-        match PeerEndpoint::bind_with_lan(secret_key, settings.relay_url(), relay_cache).await {
-            Ok(endpoint) => endpoint,
-            Err(error) => {
-                tracing::error!(%error, "cannot bind this machine's endpoint; not hosting");
-                return;
-            }
-        };
+    stores.endpoint_plan = EndpointPlan {
+        relay_url: settings.relay_url().map(str::to_owned),
+        relay_cache,
+        relay_only: false,
+        hosting: true,
+    };
+    let endpoint = match stores
+        .endpoint_plan
+        .bind(secret_key, stores.network_mode.lan_only())
+        .await
+    {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            tracing::error!(%error, "cannot bind this machine's endpoint; not hosting");
+            return;
+        }
+    };
 
     let screen = Arc::new(AgentScreen::new());
     // No capture backend is compiled into this binary (see the crate header),
@@ -139,8 +148,8 @@ async fn host(stopping: &AtomicBool) {
     media.injector = Some(Box::new(crate::input::AgentInjector::new(Arc::clone(
         &screen,
     ))));
-    let handle = spawn_actor_with(
-        endpoint.clone(),
+    let _handle = spawn_actor_with(
+        endpoint,
         identity,
         Arc::new(AgentViewWindows::new(Arc::clone(&screen))),
         media,
@@ -150,17 +159,6 @@ async fn host(stopping: &AtomicBool) {
         // exits. Nothing else may host while it does.
         ActorPolicy::hosting(settings.obfuscated()),
     );
-
-    tokio::spawn({
-        let online = handle.online_flag();
-        async move {
-            endpoint.online().await;
-            online.store(true, Ordering::Relaxed);
-            tracing::info!(
-                "endpoint reached a relay; this machine is dialable from outside the LAN"
-            );
-        }
-    });
 
     // The supervision loop is three blocking threads deep (`agent.rs`), so it
     // gets a thread of its own rather than a task: a `ConnectNamedPipe` on a

@@ -226,7 +226,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm xvfb libx11-dev libxtst-dev libdbus-1-dev gnome-keyring libpipewire-0.3-dev libclang-dev libva-dev
+          sudo apt-get install -y nasm strace xvfb libx11-dev libxtst-dev libdbus-1-dev gnome-keyring libpipewire-0.3-dev libclang-dev libva-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -259,6 +259,13 @@ jobs:
           cargo clippy -p lumepeer-runtime --all-targets --features encode-aom -- -D warnings
           cargo test -p lumepeer-media --features encode-aom,decode-aom --lib -- encode:: decode::aom
           cargo test -p lumepeer-runtime --features encode-aom --lib -- codec software a_guest_picks a_restart_on_a_still_screen
+      # A host and a guest in the LAN/VPN-only mode, from the invite to a
+      # running session, traced: one address outside the local ranges fails it
+      # (ADR 0195).
+      - name: The LAN/VPN-only mode contacts nobody outside
+        run: |
+          cargo test -p lumepeer-runtime --features encode-aom --lib --no-run
+          python3 ci/check-lan-only-contacts.py -- cargo test --offline -p lumepeer-runtime --features encode-aom --lib -- --exact network::tests::a_lan_only_pair_runs_a_session
       - name: A build without nasm fails rather than losing libaom's assembly
         run: |
           if NASM=/nonexistent/nasm CARGO_TARGET_DIR=target/no-nasm cargo build -p lumepeer-aom-sys --features vendored 2> no-nasm.log; then

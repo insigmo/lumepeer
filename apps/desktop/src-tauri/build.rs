@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "connect_cancel",
     "report_decoder_codecs",
     "network_status",
+    "network_mode_set",
     "connection_stats",
     "donate_open",
     "invite_create",

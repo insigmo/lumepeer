@@ -27,6 +27,8 @@ mod host_update;
 mod keyboard_grab;
 // Invites as links and QR codes (ADR 0192).
 mod invite_link;
+#[cfg(target_os = "windows")]
+mod lan_firewall;
 mod logging;
 // The macOS permissions screen: Screen Recording, Accessibility, Microphone.
 mod mac_permissions;
@@ -136,6 +138,13 @@ pub type HostRoleGuard = std::convert::Infallible;
 /// whole run on a machine whose role came free a second later.
 #[cfg(target_os = "windows")]
 const HOST_ROLE_HANDOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Where the person's LAN/VPN-only switch is kept (ADR 0195): their
+/// configuration directory, which the sign-in screen's host on macOS and the
+/// copy handed to the one on Linux are read from as well.
+fn network_mode_directory() -> Option<std::path::PathBuf> {
+    config::config_dir()
+}
 
 /// Takes this machine's host role, if there is one to take.
 ///
@@ -479,12 +488,16 @@ fn setup_app(
     let h265 = std::sync::Arc::new(lumepeer_runtime::h265::H265Switch::open(
         tauri::Manager::path(app).app_local_data_dir().ok(),
     ));
+    let network_mode = std::sync::Arc::new(
+        lumepeer_runtime::network_mode::NetworkModeSwitch::open(network_mode_directory()),
+    );
     let network = runtime
         .block_on(bootstrap::spawn_actor(
             app.handle().clone(),
             settings,
             policy,
             std::sync::Arc::clone(&h265),
+            network_mode,
         ))
         .unwrap_or_else(|error| {
             // Into the log file as well: a GUI start has nowhere to show
@@ -744,6 +757,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::wake_readiness,
         commands::h265_status,
         commands::h265_set,
+        commands::network_mode_set,
         commands::view_h265_failed,
         commands::mac_permissions,
         commands::mac_permission_request,

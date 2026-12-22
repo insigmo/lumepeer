@@ -4,6 +4,8 @@
 //! media load, a file transfer, a tunnel or a shell's output can never delay a
 //! revoke on the control channel.
 
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+
 use iroh::endpoint::Builder as EndpointBuilder;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl};
@@ -53,6 +55,24 @@ pub const SUPPORTED_ALPNS: [&[u8]; 6] = [
     ALPN_TERMINAL,
     ALPN_WAKE,
 ];
+
+/// Whether `addr` reaches this machine from another one on the same LAN or VPN.
+fn for_others_on_lan(addr: &iroh::TransportAddr) -> bool {
+    matches!(addr, iroh::TransportAddr::Ip(ip) if crate::lan::is_lan_addr_for_others(ip))
+}
+
+/// What the LAN/VPN-only mode tells the local network about itself.
+fn lan_addr_filter() -> iroh::address_lookup::AddrFilter {
+    iroh::address_lookup::AddrFilter::new(|addrs| {
+        std::borrow::Cow::Owned(
+            addrs
+                .iter()
+                .filter(|addr| for_others_on_lan(addr))
+                .cloned()
+                .collect(),
+        )
+    })
+}
 
 fn alpn_list() -> Vec<Vec<u8>> {
     SUPPORTED_ALPNS.iter().map(|a| (*a).to_vec()).collect()
@@ -142,6 +162,8 @@ fn with_dht_lookup(builder: EndpointBuilder, secret_key: &iroh::SecretKey) -> En
 #[derive(Debug, Clone)]
 pub struct PeerEndpoint {
     inner: Endpoint,
+    /// Whether this endpoint keeps to the local network and VPNs (ADR 0195).
+    lan_only: bool,
 }
 
 /// Environment variable overriding the relay URL clients reach for when hole
@@ -269,7 +291,10 @@ impl PeerEndpoint {
         if let Some(fleet) = fleet {
             fleet.watch(inner.clone());
         }
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            lan_only: false,
+        })
     }
 
     /// Binds with relays and address lookup but **no** IP transports at all.
@@ -310,7 +335,10 @@ impl PeerEndpoint {
         if let Some(fleet) = fleet {
             fleet.watch(inner.clone());
         }
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            lan_only: false,
+        })
     }
 
     /// Binds an endpoint without relays or address lookup: the peers have to
@@ -325,7 +353,68 @@ impl PeerEndpoint {
             .bind()
             .await
             .map_err(|e| NetError::Endpoint(e.to_string()))?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            lan_only: false,
+        })
+    }
+
+    /// Binds an endpoint that keeps to the local network and to VPNs
+    /// (ADR 0195): no relay, no DHT, no DNS lookup, no port mapping on the
+    /// router. Other machines are found from the addresses of an invite and by
+    /// multicast DNS, which does not leave the network it is sent into.
+    ///
+    /// `port` is where a host listens, the same after every restart, so the
+    /// addresses of an invite stay true. Taken by something else, or `None`
+    /// for a node that hosts nothing, any free port does.
+    ///
+    /// # Errors
+    /// [`NetError::Endpoint`] if binding fails.
+    pub async fn bind_lan_only(secret_key: iroh::SecretKey, port: Option<u16>) -> Result<Self> {
+        let failed = |e: &dyn std::fmt::Display| NetError::Endpoint(e.to_string());
+        let builder = |port: u16| -> Result<EndpointBuilder> {
+            Endpoint::builder(presets::Minimal)
+                .secret_key(secret_key.clone())
+                .alpns(alpn_list())
+                .relay_mode(RelayMode::Disabled)
+                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+                .address_lookup(
+                    iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+                        .addr_filter(lan_addr_filter()),
+                )
+                .clear_ip_transports()
+                .bind_addr(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
+                .map_err(|e| failed(&e))?
+                .bind_addr_with_opts(
+                    SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+                    iroh::endpoint::BindOpts::default().set_is_required(false),
+                )
+                .map_err(|e| failed(&e))
+        };
+        let mut bound = None;
+        if let Some(port) = port {
+            match builder(port)?.bind().await {
+                Ok(inner) => bound = Some(inner),
+                Err(error) => {
+                    tracing::warn!(port, %error, "the LAN port is taken: listening on any free one");
+                }
+            }
+        }
+        let inner = match bound {
+            Some(inner) => inner,
+            None => builder(0)?.bind().await.map_err(|e| failed(&e))?,
+        };
+        tracing::info!(sockets = ?inner.bound_sockets(), "transport: local network and VPN only");
+        Ok(Self {
+            inner,
+            lan_only: true,
+        })
+    }
+
+    /// Whether this endpoint keeps to the local network and VPNs (ADR 0195).
+    #[must_use]
+    pub const fn is_lan_only(&self) -> bool {
+        self.lan_only
     }
 
     /// Local endpoint identity. In iroh 1.0 this is `EndpointId`, which is the
@@ -335,15 +424,34 @@ impl PeerEndpoint {
         self.inner.id()
     }
 
-    /// Address to put into an invite ticket (§7).
+    /// Address to put into an invite ticket (§7). In the LAN/VPN-only mode,
+    /// only what is dialable from there.
     #[must_use]
     pub fn addr(&self) -> EndpointAddr {
-        self.inner.addr()
+        let mut addr = self.inner.addr();
+        if self.lan_only {
+            addr.addrs.retain(for_others_on_lan);
+        }
+        addr
     }
 
     /// Waits until the endpoint has reached a relay, so that [`Self::addr`] is
     /// dialable from outside the local network.
+    ///
+    /// In the LAN/VPN-only mode: until it has an address there.
     pub async fn online(&self) {
+        if self.lan_only {
+            use iroh::Watcher as _;
+
+            let mut addrs = self.inner.watch_addr();
+            while self.addr().addrs.is_empty() {
+                if addrs.updated().await.is_err() {
+                    // Closed: it will never have one.
+                    std::future::pending::<()>().await;
+                }
+            }
+            return;
+        }
         self.inner.online().await;
     }
 
@@ -422,6 +530,10 @@ impl PeerEndpoint {
         addr: impl Into<EndpointAddr>,
         alpn: &[u8],
     ) -> Result<PeerConnection> {
+        let mut addr = addr.into();
+        if self.lan_only {
+            addr = crate::lan::only_lan(addr);
+        }
         self.inner
             .connect(addr, alpn)
             .await

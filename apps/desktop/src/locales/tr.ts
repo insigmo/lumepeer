@@ -554,4 +554,11 @@ export const tr: Dictionary = {
   'system.wakeUnknown': 'Ağ kartı bu bilgisayarı uyandırıp uyandıramayacağını bildirmiyor.',
   'system.wakeNone': 'Bu bilgisayarı uyandırabilecek bağlı bir ağ kartı yok.',
   'system.wakeFastStartup': 'Hızlı başlatma açık: bilgisayarı kapatmak yerine uyutun, yoksa sinyal onu uyandırmayabilir.',
+  'status.readyLan': 'Hazır, yalnızca LAN ve VPN',
+  'status.notReadyLan': 'LAN veya VPN bağlantısı yok',
+  'quality.path.lan': 'Yalnızca LAN veya VPN',
+  'invite.lanUnreachable': 'Cihaza ulaşılamadı. LAN modunda aynı ağda veya aynı VPN’de olması gerekir.',
+  'system.lanOnly': 'Yalnızca yerel ağ ve VPN',
+  'system.lanOnlyNote': 'Lumepeer herkese açık sunuculara bağlanmaz ve güncellemeleri kendiliğinden denetlemez. Yalnızca aynı ağdaki veya VPN’deki cihazlar bağlanabilir. Geçiş, süren oturumları sonlandırır.',
+  'system.lanOnlyFailed': 'Bu cihazda ağ modu tamamen değiştirilemedi. Yeniden deneyin.',
 };

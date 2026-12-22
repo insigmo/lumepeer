@@ -94,6 +94,10 @@ impl Reply {
     }
 }
 
+/// The entry that says the owner keeps to the local network and VPNs
+/// (ADR 0195). Its presence is the whole of it.
+pub const LAN_ONLY_ENTRY: &str = "lumepeer.network.lanonly";
+
 /// Whether `name` is a name an entry may have: `lumepeer.` and then lowercase
 /// letters, digits and dots, at most [`MAX_NAME`] long.
 #[must_use]

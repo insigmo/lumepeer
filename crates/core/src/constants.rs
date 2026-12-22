@@ -357,6 +357,13 @@ pub const MAX_WAKE_TARGETS: usize = 8;
 /// Hosts it connected to and guests that connected to it share the list, so
 /// it is wider than the fifty rows of the saved-host list.
 pub const MAX_WAKE_MACHINES: usize = 100;
+/// The UDP port a host listens on in the LAN/VPN-only mode (ADR 0195). Fixed,
+/// because nothing else tells a guest on a VPN where the host is after a
+/// restart; IANA has given it to nobody.
+pub const LAN_UDP_PORT: u16 = 47_811;
+/// How long switching between the public and the LAN/VPN-only mode waits for
+/// the new endpoint to be reachable before it takes over anyway (ADR 0195).
+pub const NETWORK_MODE_SWITCH_WAIT_SECS: u64 = 5;
 /// The UDP port magic packets go to (ADR 0193): "discard", the one every
 /// network card and every other sender of them agrees on.
 pub const WAKE_UDP_PORT: u16 = 9;

@@ -536,4 +536,11 @@ export const zh: Dictionary = {
   'system.wakeUnknown': '网卡没有说明能否唤醒这台电脑。',
   'system.wakeNone': '没有已连接的网卡可以唤醒这台电脑。',
   'system.wakeFastStartup': '快速启动已开启：请让电脑睡眠而不是关机，否则信号可能无法唤醒它。',
+  'status.readyLan': '已就绪，仅限局域网和 VPN',
+  'status.notReadyLan': '未连接局域网或 VPN',
+  'quality.path.lan': '仅限局域网或 VPN',
+  'invite.lanUnreachable': '无法连接该设备。在局域网模式下，它必须与本机处于同一网络或同一 VPN。',
+  'system.lanOnly': '仅限局域网和 VPN',
+  'system.lanOnlyNote': 'Lumepeer 不会连接任何公共服务器，也不会自动检查更新。只有同一网络或 VPN 中的设备才能连接。切换会结束当前会话。',
+  'system.lanOnlyFailed': '未能在本设备上完全切换网络模式。请重试。',
 };

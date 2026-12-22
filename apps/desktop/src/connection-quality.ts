@@ -19,7 +19,7 @@ import type { Locale, TranslationKey } from './i18n';
 import { t } from './i18n';
 
 /** How a peer is actually reached, as the Rust side classifies iroh's paths. */
-export type PathKind = 'direct' | 'relay' | 'mixed' | 'unknown';
+export type PathKind = 'direct' | 'relay' | 'mixed' | 'lan' | 'unknown';
 
 /**
  * Which of the two transports of ADR 0080 carries the session (gap-tasks/23
@@ -76,6 +76,8 @@ const PATH_KEY: Readonly<Record<PathKind, TranslationKey>> = {
   direct: 'quality.path.direct',
   relay: 'quality.path.relay',
   mixed: 'quality.path.mixed',
+  // This machine keeps to the local network and VPNs (ADR 0195).
+  lan: 'quality.path.lan',
   unknown: 'quality.path.unknown',
 };
 

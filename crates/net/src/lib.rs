@@ -14,6 +14,7 @@ pub mod fec;
 pub mod file_transfer;
 pub mod framing;
 pub mod keystore;
+pub mod lan;
 pub mod loss_tolerant;
 pub mod media;
 pub mod nostr;

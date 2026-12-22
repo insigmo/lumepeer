@@ -79,6 +79,11 @@ pub enum NetError {
     #[error("this device is not reachable yet")]
     Offline,
 
+    /// The host was not found on the local network or VPN, and that is the only
+    /// place this dial could look (ADR 0195): one side of it keeps to them.
+    #[error("the host was not found on the local network or VPN")]
+    LanUnreachable,
+
     /// More than `MAX_CONCURRENT_FILE_TRANSFERS` transfers are active (§9.2).
     #[error("too many concurrent file transfers")]
     TooManyTransfers,

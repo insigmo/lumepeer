@@ -7,9 +7,13 @@ import { html, type TemplateResult } from 'lit-html';
 import type { Locale } from './i18n';
 import { t } from './i18n';
 
-export function statusPill(ready: boolean, locale: Locale): TemplateResult {
+export function statusPill(ready: boolean, locale: Locale, lanOnly = false): TemplateResult {
   const state = ready ? 'ready' : 'not-ready';
-  const label = ready ? t(locale, 'status.ready') : t(locale, 'status.notReady');
+  // Said in either state: "ready" alone would promise the whole internet
+  // (ADR 0195).
+  const label = lanOnly
+    ? t(locale, ready ? 'status.readyLan' : 'status.notReadyLan')
+    : t(locale, ready ? 'status.ready' : 'status.notReady');
   return html`
     <div class="status-pill" data-state=${state} role="status" aria-live="polite">
       <span class="status-dot" aria-hidden="true"></span>

@@ -553,4 +553,11 @@ export const it: Dictionary = {
   'system.wakeUnknown': 'La scheda di rete non indica se può riattivare questo computer.',
   'system.wakeNone': 'Nessuna scheda di rete connessa può riattivare questo computer.',
   'system.wakeFastStartup': 'L’avvio rapido è attivo: sospendi il computer invece di spegnerlo, altrimenti il segnale potrebbe non riattivarlo.',
+  'status.readyLan': 'Pronto, solo LAN e VPN',
+  'status.notReadyLan': 'Nessuna connessione LAN o VPN',
+  'quality.path.lan': 'Solo LAN o VPN',
+  'invite.lanUnreachable': 'Impossibile raggiungere il dispositivo. In modalità LAN deve essere nella stessa rete o nella stessa VPN.',
+  'system.lanOnly': 'Solo rete locale e VPN',
+  'system.lanOnlyNote': 'Lumepeer non contatta server pubblici e non cerca aggiornamenti da solo. Possono connettersi solo i dispositivi della stessa rete o VPN. Il cambio termina le sessioni in corso.',
+  'system.lanOnlyFailed': 'Impossibile cambiare del tutto la modalità di rete su questo dispositivo. Riprova.',
 };

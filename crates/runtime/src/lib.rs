@@ -44,6 +44,7 @@ pub mod invite_store;
 pub mod media_stats;
 pub mod net_errors;
 pub mod network;
+pub mod network_mode;
 pub mod person;
 pub mod recorder;
 pub mod remembered_password;

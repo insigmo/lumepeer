@@ -51,6 +51,7 @@ export type ConnectPhase =
  */
 const FAILURE_TEXT: Record<string, TranslationKey> = {
   DIAL_FAILED: 'invite.unreachable',
+  LAN_UNREACHABLE: 'invite.lanUnreachable',
   BAD_TICKET: 'invite.badTicket',
   OFFLINE: 'invite.offline',
   INCOMPATIBLE_VERSION: 'invite.versionMismatch',
@@ -427,11 +428,13 @@ async function invoker(): Promise<(cmd: string, args?: unknown) => Promise<unkno
  * the same string it was yesterday, and a host reading it out to somebody
  * should not have to press anything to see it.
  */
-export async function loadLiveInvite(): Promise<void> {
+export async function loadLiveInvite(again = false): Promise<void> {
   try {
     const invoke = await invoker();
     const invite = (await invoke('invite_current')) as { code: string } | null;
-    if (invite && !lastCode) {
+    // `again` is after the network mode changed: the same invite, with other
+    // addresses in its code (ADR 0195).
+    if (invite && (again || !lastCode)) {
       lastCode = invite.code;
       notify();
     }

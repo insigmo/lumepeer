@@ -32,14 +32,14 @@ use lumepeer_core::constants::{
     DISPLAY_MODE_CONFIRM_TIMEOUT_SECS, ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_MAX_FPS,
     FILE_OFFER_LEGACY_MAX_BYTES, FILE_OFFER_MAX_BYTES, FILE_RESUME_ATTEMPTS,
     FILE_TRANSFER_START_TIMEOUT_SECS, HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS,
-    HOST_RESTART_REDIAL_SECS, INCOMING_ACCEPT_TIMEOUT_SECS, KEYFRAME_MIN_INTERVAL_MS,
+    HOST_RESTART_REDIAL_SECS, INCOMING_ACCEPT_TIMEOUT_SECS, KEYFRAME_MIN_INTERVAL_MS, LAN_UDP_PORT,
     MAX_CONCURRENT_FILE_TRANSFERS, MAX_DIR_ENTRIES_PER_RESPONSE, MAX_DIR_MANIFEST_ENTRIES,
     MAX_FILE_OPS_IN_FLIGHT, MAX_INFLIGHT_HANDSHAKES, MAX_PENDING_FILE_OFFERS, MAX_STREAM_PIXELS,
-    MAX_TERMINALS_PER_SESSION, MAX_TUNNEL_STREAMS_PER_SESSION, PING_INTERVAL_SECS,
-    PRESENCE_ATTEMPT_TIMEOUT_SECS, PRESENCE_PROBES_AT_ONCE, REBOOT_WAIT_CEILING_SECS,
-    REBOOT_WAIT_RETRY_SECS, REBOOT_WARNING_SECS, RECONNECT_WINDOW_SECS, RESTART_CLOSE_FLUSH_MS,
-    RESUME_ATTEMPT_TIMEOUT_SECS, RESUME_ATTEMPTS, RESUME_RETRY_SECS, RTT_EWMA_ALPHA,
-    RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS, SAVED_HOST_FIRST_REFRESH_SECS,
+    MAX_TERMINALS_PER_SESSION, MAX_TUNNEL_STREAMS_PER_SESSION, NETWORK_MODE_SWITCH_WAIT_SECS,
+    PING_INTERVAL_SECS, PRESENCE_ATTEMPT_TIMEOUT_SECS, PRESENCE_PROBES_AT_ONCE,
+    REBOOT_WAIT_CEILING_SECS, REBOOT_WAIT_RETRY_SECS, REBOOT_WARNING_SECS, RECONNECT_WINDOW_SECS,
+    RESTART_CLOSE_FLUSH_MS, RESUME_ATTEMPT_TIMEOUT_SECS, RESUME_ATTEMPTS, RESUME_RETRY_SECS,
+    RTT_EWMA_ALPHA, RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS, SAVED_HOST_FIRST_REFRESH_SECS,
     SAVED_HOST_LOOKUP_TIMEOUT_SECS, SAVED_HOST_REFRESH_SECS, SAVED_HOSTS_PER_REFRESH,
     STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_OUTPUT_MAX_BYTES,
     TERMINAL_SCROLLBACK_BYTES, TRANSPORT_PROBE_ATTEMPTS, TUNNEL_IDLE_TIMEOUT_SECS,
@@ -446,6 +446,8 @@ pub enum PathKind {
     Direct,
     /// Every open path goes through a relay.
     Relay,
+    /// Direct, on a node that keeps to the local network and VPNs (ADR 0195).
+    Lan,
     /// Both kinds are open; which one carries the next packet is iroh's.
     Mixed,
     /// The connection has no open path to report — it is coming up, or going
@@ -459,6 +461,7 @@ impl PathKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Direct => "direct",
+            Self::Lan => "lan",
             Self::Relay => "relay",
             Self::Mixed => "mixed",
             Self::Unknown => "unknown",
@@ -1490,6 +1493,11 @@ enum ActorCommand {
         label: String,
         reply: oneshot::Sender<Result<WakeReport, ActorError>>,
     },
+    /// Bind the endpoint again in the other network mode (ADR 0195).
+    SetLanOnly {
+        lan_only: bool,
+        reply: oneshot::Sender<Result<bool, ActorError>>,
+    },
     /// Guest side: ask the watched host to restart or shut down (ADR 0084).
     RebootRequest {
         label: String,
@@ -1932,10 +1940,13 @@ pub struct ActorHandle {
     tx: mpsc::Sender<ActorCommand>,
     notify: broadcast::Sender<ActorNotification>,
     /// Whether the local endpoint has reached a relay and is dialable from
-    /// outside the LAN. False from process start; flips true at most once,
-    /// when `PeerEndpoint::online()` first resolves (see `spawn_actor`) —
-    /// this crate never observes a relay going back offline.
+    /// outside the LAN; in the LAN/VPN-only mode, whether it has an address
+    /// there. False from process start and from every change of mode, true
+    /// once `PeerEndpoint::online()` resolves for the endpoint in use — this
+    /// crate never observes a relay going back offline.
     online: Arc<AtomicBool>,
+    /// Whether this node keeps to the local network and VPNs (ADR 0195).
+    network_mode: Arc<crate::network_mode::NetworkModeSwitch>,
     /// What this host knows about its own ability to produce a picture.
     /// Shared with the actor, which is what learns of an encoder fault.
     health: Arc<MediaHealth>,
@@ -1985,18 +1996,30 @@ impl ActorHandle {
         self.online.load(Ordering::Relaxed)
     }
 
-    /// The flag itself, for the front end that watches the endpoint reach a
-    /// relay and sets it (`apps/desktop/src-tauri/src/bootstrap.rs`).
-    ///
-    /// Reaching a relay is a fact about the endpoint, and which endpoint this
-    /// node got is the front end's decision — relay-only, LAN-preferred, or
-    /// whatever a session-0 host configures — so the watcher lives with the
-    /// bind rather than with the actor. This hands it the one flag it sets and
-    /// nothing else: the value is a `bool` that only ever moves from false to
-    /// true, so there is no state here a caller could corrupt.
+    /// Whether this node keeps to the local network and VPNs (ADR 0195).
     #[must_use]
-    pub fn online_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.online)
+    pub fn lan_only(&self) -> bool {
+        self.network_mode.lan_only()
+    }
+
+    /// Moves this node between the public and the LAN/VPN-only mode, by
+    /// binding its endpoint again (ADR 0195). Every session it has ends, and
+    /// the far side is told to dial a new one.
+    ///
+    /// Answers once the new endpoint is in use: `false` when the choice could
+    /// not be kept on disk, and so holds only until this process ends.
+    ///
+    /// # Errors
+    /// [`ActorError::Net`] when the new endpoint could not be bound, which
+    /// leaves the old one in use; [`ActorError::ChannelClosed`] if the actor
+    /// is gone.
+    pub async fn set_lan_only(&self, lan_only: bool) -> Result<bool, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::SetLanOnly { lan_only, reply })
+            .await
+            .map_err(|_| ActorError::ChannelClosed)?;
+        rx.await.map_err(|_| ActorError::ChannelClosed)?
     }
 
     /// What this host can do about producing a picture, for the status the UI
@@ -5277,6 +5300,16 @@ enum ActorEvent {
         /// The bound endpoint, or `None` when it could not be bound at all.
         endpoint: Option<Box<HostObfuscatedEndpoint>>,
     },
+    /// The endpoint [`ActorCommand::SetLanOnly`] asked for is bound, or could
+    /// not be, off the actor loop (ADR 0195).
+    EndpointRebound {
+        /// The mode it was bound for.
+        lan_only: bool,
+        /// The endpoint that takes over.
+        endpoint: Result<PeerEndpoint, NetError>,
+        /// The waiting `set_lan_only` call.
+        reply: oneshot::Sender<Result<bool, ActorError>>,
+    },
     /// A display-mode switch's confirmation window elapsed off the actor
     /// loop (docs/bugs/16-host-display-mode.md #3; ADR 0048). `generation`
     /// ties this to the switch that armed it; the actor checks both that its
@@ -6401,6 +6434,18 @@ struct Actor {
     /// The obfuscated transport, and whether this run may use it at all
     /// (gap-tasks/21; ADR 0080).
     obfuscated: ObfuscatedHost,
+    /// Whether the policy of this run offers that transport in the public mode.
+    obfuscated_offered: bool,
+    /// The person's LAN/VPN-only switch, kept across restarts (ADR 0195).
+    network_mode: Arc<crate::network_mode::NetworkModeSwitch>,
+    /// How to bind the endpoint again for the other mode (ADR 0195).
+    endpoint_plan: crate::network_mode::EndpointPlan,
+    /// Whether an endpoint for the other mode is being bound right now.
+    rebinding: bool,
+    /// What [`ActorHandle::online`] reads.
+    online: Arc<AtomicBool>,
+    /// The task that waits for the endpoint in use to become reachable.
+    online_watch: Option<tokio::task::AbortHandle>,
 }
 
 /// Host side: the warning window a guest's accepted `RebootRequest` started
@@ -6628,6 +6673,20 @@ struct ObfuscatedHost {
     rendezvous: Option<lumepeer_net::rendezvous::Rendezvous>,
 }
 
+impl ObfuscatedHost {
+    /// Nothing bound yet, on a node in the given network mode. The
+    /// LAN/VPN-only one has no use for a transport that is found through
+    /// public servers (ADR 0195).
+    fn new(offered: bool, lan_only: bool) -> Self {
+        let enabled = offered && !lan_only;
+        Self {
+            enabled,
+            rendezvous: enabled.then(start_rendezvous).flatten(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Actor {
     fn label_of(&self, peer: &NodeId) -> String {
         peer_tag(&self.install_salt, peer)
@@ -6790,6 +6849,7 @@ impl Actor {
         // Holds the desktop awake for a guest who can wake it (ADR 0123).
         let mut keep_awake = tokio::time::interval(Duration::from_secs(HOST_KEEP_AWAKE_SECS));
         keep_awake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        self.watch_online();
         self.rebind_restored_obfuscated();
         loop {
             tokio::select! {
@@ -6852,6 +6912,124 @@ impl Actor {
         }
         // Nothing is being served any more, so nothing is left to show.
         self.windows.set_host_bar(false);
+    }
+
+    /// Raises the "ready" flag once the endpoint in use can be reached.
+    fn watch_online(&mut self) {
+        if let Some(previous) = self.online_watch.take() {
+            previous.abort();
+        }
+        self.online.store(false, Ordering::Relaxed);
+        let endpoint = self.endpoint.clone();
+        let online = Arc::clone(&self.online);
+        self.online_watch = Some(
+            tokio::spawn(async move {
+                endpoint.online().await;
+                online.store(true, Ordering::Relaxed);
+                if endpoint.is_lan_only() {
+                    tracing::info!("dialable from the local network and VPNs");
+                } else {
+                    tracing::info!("endpoint reached a relay; dialable from outside the LAN");
+                }
+            })
+            .abort_handle(),
+        );
+    }
+
+    /// Starts binding the endpoint of the other network mode (ADR 0195). The
+    /// one in use stays until that one is there.
+    fn on_set_lan_only(
+        &mut self,
+        lan_only: bool,
+        reply: oneshot::Sender<Result<bool, ActorError>>,
+    ) {
+        if self.rebinding {
+            let _ = reply.send(Err(ActorError::Net(NetError::AlreadyConnected)));
+            return;
+        }
+        if self.endpoint.is_lan_only() == lan_only {
+            let _ = reply.send(Ok(self.network_mode.set(lan_only)));
+            return;
+        }
+        self.rebinding = true;
+        let plan = self.endpoint_plan.clone();
+        let secret_key = iroh::SecretKey::from_bytes(&self.identity.to_bytes());
+        let events = self.events_tx.clone();
+        tokio::spawn(async move {
+            let endpoint = plan.bind(secret_key, lan_only).await;
+            if let Ok(endpoint) = &endpoint {
+                // An invite asked for right after the switch should carry
+                // where this machine is; a network that is down must not hold
+                // the switch, though.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(NETWORK_MODE_SWITCH_WAIT_SECS),
+                    endpoint.online(),
+                )
+                .await;
+            }
+            let _ = events
+                .send(ActorEvent::EndpointRebound {
+                    lan_only,
+                    endpoint,
+                    reply,
+                })
+                .await;
+        });
+    }
+
+    /// Puts the endpoint of the other network mode in use (ADR 0195).
+    ///
+    /// Every connection of the old one ends with "dial again": a host that
+    /// merely vanished would be waited for by its guests until their idle
+    /// timeout. The invites handed out so far still claim; what they carry is
+    /// brought up to date by the next look at the invite
+    /// ([`Self::invite_is_outdated`]).
+    fn on_endpoint_rebound(
+        &mut self,
+        lan_only: bool,
+        endpoint: Result<PeerEndpoint, NetError>,
+        reply: oneshot::Sender<Result<bool, ActorError>>,
+    ) {
+        self.rebinding = false;
+        let endpoint = match endpoint {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                tracing::warn!(%error, lan_only, "cannot switch the network mode");
+                let _ = reply.send(Err(ActorError::Net(error)));
+                return;
+            }
+        };
+        tracing::info!(
+            lan_only,
+            sessions = self.connections.len(),
+            "switching the network mode"
+        );
+        let kept = self.network_mode.set(lan_only);
+        if self.connect_phase == ConnectPhase::Dialing && self.connect_peer.is_some() {
+            self.on_connect_cancel();
+        }
+        for handle in self.connections.values() {
+            handle.connection.close(
+                lumepeer_net::connection::CLOSE_RESTARTING.into(),
+                lumepeer_net::error::close_code::RESTARTING.as_bytes(),
+            );
+        }
+        self.replace_obfuscated_host(None);
+        // A bind in flight for the old mode answers into the new one, which
+        // turns it away; its flag is what keeps a second from starting.
+        self.obfuscated = ObfuscatedHost {
+            binding: self.obfuscated.binding,
+            restoring: self.obfuscated.restoring,
+            ..ObfuscatedHost::new(self.obfuscated_offered, lan_only)
+        };
+        let old = std::mem::replace(&mut self.endpoint, endpoint);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(RESTART_CLOSE_FLUSH_MS)).await;
+            old.close().await;
+        });
+        self.watch_online();
+        self.rebind_restored_obfuscated();
+        let _ = reply.send(Ok(kept));
     }
 
     /// Keeps this machine out of idle sleep while it hosts anybody.
@@ -10084,7 +10262,10 @@ impl Actor {
         self.connections
             .iter()
             .map(|(peer, handle)| {
-                let (path, relay_region) = path_of(&handle.connection);
+                let (mut path, relay_region) = path_of(&handle.connection);
+                if path == PathKind::Direct && self.endpoint.is_lan_only() {
+                    path = PathKind::Lan;
+                }
                 let reception = self.reception.get(peer).copied();
                 let target = self.media.get(peer).map(|session| session.control.target());
                 ConnectionStats {
@@ -10542,8 +10723,16 @@ impl Actor {
                 endpoint,
                 reply,
             } => self.on_obfuscated_bound(invite_id, role, endpoint, reply),
+            ActorEvent::EndpointRebound {
+                lan_only,
+                endpoint,
+                reply,
+            } => self.on_endpoint_rebound(lan_only, endpoint, reply),
             ActorEvent::ObfuscatedIncoming { connection } => {
-                self.spawn_obfuscated_incoming(*connection);
+                // One accepted just before the LAN/VPN-only switch is dropped.
+                if self.obfuscated.enabled {
+                    self.spawn_obfuscated_incoming(*connection);
+                }
             }
             ActorEvent::ObfuscatedRestored {
                 invite_id,
@@ -13378,6 +13567,7 @@ impl Actor {
             }
             ActorCommand::HistoryCheck { label, reply } => self.check_saved_host(label, reply),
             ActorCommand::HistoryWake { label, reply } => self.wake_saved_host(&label, reply),
+            ActorCommand::SetLanOnly { lan_only, reply } => self.on_set_lan_only(lan_only, reply),
             ActorCommand::HistoryConnect {
                 label,
                 surface,
@@ -14738,14 +14928,22 @@ impl Actor {
         // silently broke the code the guest already had. The stored invite is
         // handed straight back unless the caller asked for a new one, or the
         // role it was issued for no longer matches what is being asked.
+        //
+        // One that no longer says where this machine is gets the new
+        // addresses under the id it has, so the code a guest already holds
+        // keeps working beside the one shown from now on (ADR 0195).
+        let mut same_invite = None;
         if !renew
             && let Some(live) = self.live_invite.clone()
             && let Ok(ticket) = InviteTicket::from_code(&live.code)
             && ticket.allowed_request == role
             && !ticket.is_expired_at(now)
         {
-            let _ = reply.send(Ok(live));
-            return;
+            if !self.invite_is_outdated(&ticket) {
+                let _ = reply.send(Ok(live));
+                return;
+            }
+            same_invite = Some(ticket.invite_id);
         }
         // A bind for another invite is already in flight and owns the endpoint
         // this one would replace. Refusing is what keeps two issues from
@@ -14776,7 +14974,7 @@ impl Actor {
         // is exactly the "works locally, not over the internet" report of ADR
         // 0020, so it is said out loud here rather than discovered on the
         // guest's machine minutes later.
-        if addr.relay_urls().next().is_none() {
+        if addr.relay_urls().next().is_none() && !self.endpoint.is_lan_only() {
             tracing::warn!(
                 "issuing an invite with no relay address: this code is dialable from the local network only until the endpoint reaches a relay"
             );
@@ -14787,8 +14985,11 @@ impl Actor {
         // (`lumepeer_net::obfuscate`), so the endpoint has to be bound under
         // this id before the ticket that advertises it can be signed
         // (ADR 0080).
-        let mut invite_id = [0u8; lumepeer_net::ticket::INVITE_ID_BYTES];
-        rand::rng().fill_bytes(&mut invite_id);
+        let invite_id = same_invite.unwrap_or_else(|| {
+            let mut id = [0u8; lumepeer_net::ticket::INVITE_ID_BYTES];
+            rand::rng().fill_bytes(&mut id);
+            id
+        });
 
         if !self.obfuscated.enabled {
             // The shipping default: no obfuscated endpoint is bound, the
@@ -14839,6 +15040,24 @@ impl Actor {
                 })
                 .await;
         });
+    }
+
+    /// Whether the live invite no longer says where this machine is
+    /// (ADR 0195).
+    ///
+    /// In the LAN/VPN-only mode that is any address it lacks, since nothing
+    /// but the invite tells a guest on a VPN where to look, and any mention of
+    /// a public server. In the public mode it is an invite of the other mode,
+    /// or one issued before a relay was reached.
+    fn invite_is_outdated(&self, ticket: &InviteTicket) -> bool {
+        let now = self.endpoint.addr();
+        if !self.endpoint.is_lan_only() {
+            return ticket.is_lan_only() && now.relay_urls().next().is_some();
+        }
+        !ticket.is_lan_only()
+            || ticket
+                .endpoint_addr()
+                .is_ok_and(|said| now.addrs.iter().any(|addr| !said.addrs.contains(addr)))
     }
 
     /// Host side: signs, registers and stores the invite for `invite_id`.
@@ -14910,6 +15129,8 @@ impl Actor {
         reply: oneshot::Sender<Result<InviteDto, ActorError>>,
     ) {
         self.obfuscated.binding = false;
+        // Bound for the public mode and overtaken by the other one (ADR 0195).
+        let endpoint = endpoint.filter(|_| self.obfuscated.enabled);
         let usable = endpoint.and_then(|endpoint| {
             let addr = endpoint.public_addr?;
             Some((endpoint, addr))
@@ -15013,7 +15234,11 @@ impl Actor {
             .as_ref()
             .and_then(|live| InviteTicket::from_code(&live.code).ok())
             .is_some_and(|ticket| ticket.invite_id == invite_id);
-        if !still_live || self.obfuscated.endpoint.is_some() || endpoint.public_addr.is_none() {
+        if !still_live
+            || !self.obfuscated.enabled
+            || self.obfuscated.endpoint.is_some()
+            || endpoint.public_addr.is_none()
+        {
             tokio::spawn(async move { endpoint.close().await });
             return;
         }
@@ -17749,7 +17974,14 @@ impl Actor {
         // connect keeps dialing instead of ending (ADR 0096). Only a verdict
         // from the host ends a connect, and `is_verdict` is the one place that
         // list is written down (ADR 0100).
-        if is_retryable(error) && self.retry_connect_soon(peer) {
+        //
+        // Nor is a host that is not on this network: another round asks the
+        // same few addresses, and "it has to be on the same network or VPN" is
+        // something the user can act on (ADR 0195).
+        if is_retryable(error)
+            && !matches!(error, NetError::LanUnreachable)
+            && self.retry_connect_soon(peer)
+        {
             tracing::warn!(peer = %tag, %error, "a round of dialing found no answer");
             return;
         }
@@ -18254,13 +18486,29 @@ impl Actor {
     /// whole set, so an address that has since gone stale costs nothing but a
     /// probe.
     fn with_remembered_addrs(&self, mut addr: iroh::EndpointAddr) -> iroh::EndpointAddr {
-        let remembered: Vec<std::net::SocketAddr> = self
+        let mut remembered: Vec<std::net::SocketAddr> = self
             .history
             .addrs_of(&host_tag(&addr.id))
             .iter()
             .filter_map(|text| text.parse().ok())
-            .filter(|parsed| !addr.addrs.contains(&iroh::TransportAddr::Ip(*parsed)))
             .collect();
+        if self.endpoint.is_lan_only() {
+            // Where the same host listens in this mode: across a VPN nothing
+            // else would tell this node (ADR 0195). Never in the public mode,
+            // where the guess can only do harm: on an address that has since
+            // gone to another machine it is that machine's Lumepeer that
+            // answers, and its answer ends the dial.
+            let lan: Vec<_> = addr
+                .ip_addrs()
+                .chain(&remembered)
+                .filter(|known| lumepeer_net::lan::is_lan_addr_for_others(known))
+                .map(|known| std::net::SocketAddr::new(known.ip(), LAN_UDP_PORT))
+                .collect();
+            remembered.extend(lan);
+        }
+        remembered.retain(|parsed| !addr.addrs.contains(&iroh::TransportAddr::Ip(*parsed)));
+        remembered.sort_unstable();
+        remembered.dedup();
         if remembered.is_empty() {
             return addr;
         }
@@ -18454,6 +18702,8 @@ impl Actor {
         let code = raw.to_owned();
         let role = ticket.allowed_request;
         let peer = addr.id;
+        // Where a host nobody finds can only be: on this network or a VPN.
+        let lan_only = self.endpoint.is_lan_only() || ticket.is_lan_only();
         // Copied out here, on the actor's own thread, rather than read from
         // the dial task: the dial outlives this call and the actor keeps
         // running, so reading it later would be reading a field two threads
@@ -18472,7 +18722,10 @@ impl Actor {
                     dialer: Box::new(outcome.dialer),
                     fallbacks: outcome.fallbacks,
                     seq,
-                    result: outcome.result.map(Box::new),
+                    result: outcome.result.map(Box::new).map_err(|error| match error {
+                        NetError::Dial(_) if lan_only => NetError::LanUnreachable,
+                        error => error,
+                    }),
                 })
                 .await;
         });
@@ -18482,9 +18735,32 @@ impl Actor {
     /// Guest side: records whether a dial's host answered at all (ADR 0127). A
     /// session or a [verdict](is_verdict) came from a host that is on; only
     /// silence did not.
-    fn note_presence(&mut self, peer: &NodeId, result: &Result<Box<ControlConnection>, NetError>) {
+    ///
+    /// Gives the outcome back as this node's network mode leaves it
+    /// ([`Self::dialed_in_this_mode`]).
+    fn note_presence(
+        &mut self,
+        peer: &NodeId,
+        dialer: &HostDialer,
+        result: Result<Box<ControlConnection>, NetError>,
+    ) -> Result<Box<ControlConnection>, NetError> {
+        let result = self.dialed_in_this_mode(dialer, result);
         let answered = result.as_ref().map_or_else(is_verdict, |_| true);
         self.presence.insert(host_tag(peer), answered);
+        result
+    }
+
+    /// Drops a connection that was dialed through public servers before this
+    /// node was told to stay away from them (ADR 0195).
+    fn dialed_in_this_mode(
+        &self,
+        dialer: &HostDialer,
+        result: Result<Box<ControlConnection>, NetError>,
+    ) -> Result<Box<ControlConnection>, NetError> {
+        if self.endpoint.is_lan_only() && dialer.kind() == TransportKind::Obfuscated {
+            return result.and(Err(NetError::LanUnreachable));
+        }
+        result
     }
 
     /// Guest side: takes the outcome of [`Self::spawn_dial`] on the actor's own
@@ -18499,7 +18775,7 @@ impl Actor {
         result: Result<Box<ControlConnection>, NetError>,
     ) {
         let tag = self.label_of(&peer);
-        self.note_presence(&peer, &result);
+        let result = self.note_presence(&peer, &dialer, result);
         // A resume the user walked away from while it was on its way: the
         // connection it produced is the goodbye `say_goodbye` promised the
         // host (ADR 0119).
@@ -20249,6 +20525,10 @@ pub struct ActorStores {
     /// Whether this machine uses H.265 (ADR 0190); shared with whoever reads
     /// the update manifest and shows the settings.
     pub h265: Arc<crate::h265::H265Switch>,
+    /// Whether this node keeps to the local network and VPNs (ADR 0195).
+    pub network_mode: Arc<crate::network_mode::NetworkModeSwitch>,
+    /// How the endpoint was bound, for binding it again when that changes.
+    pub endpoint_plan: crate::network_mode::EndpointPlan,
 }
 
 impl std::fmt::Debug for ActorStores {
@@ -20275,6 +20555,8 @@ impl ActorStores {
             remembered_password_keystore: Box::new(lumepeer_net::keystore::MemoryKeystore::new()),
             audit: None,
             h265: Arc::default(),
+            network_mode: Arc::default(),
+            endpoint_plan: crate::network_mode::EndpointPlan::default(),
         }
     }
 }
@@ -20390,8 +20672,12 @@ pub fn spawn_actor_with(
         remembered_password_keystore,
         audit,
         h265,
+        network_mode,
+        endpoint_plan,
     } = stores;
     let node = endpoint.node_id();
+    let lan_only = endpoint.is_lan_only();
+    let online = Arc::new(AtomicBool::new(false));
     let remembered_passwords = RememberedPasswordStore::new(remembered_password_keystore);
     // Opened here rather than inside the struct literal below, so the keystore
     // probe that seeds `remembered_password_tags` has the rows to probe for.
@@ -20585,11 +20871,13 @@ pub fn spawn_actor_with(
         view_feeds: Arc::clone(&view_feeds),
         host_dialers: std::collections::HashMap::new(),
         transport_fallbacks: std::collections::HashMap::new(),
-        obfuscated: ObfuscatedHost {
-            enabled: policy.obfuscated,
-            rendezvous: policy.obfuscated.then(start_rendezvous).flatten(),
-            ..ObfuscatedHost::default()
-        },
+        obfuscated: ObfuscatedHost::new(policy.obfuscated, lan_only),
+        obfuscated_offered: policy.obfuscated,
+        network_mode: Arc::clone(&network_mode),
+        endpoint_plan,
+        rebinding: false,
+        online: Arc::clone(&online),
+        online_watch: None,
         hosting: policy.hosting,
         host_invites: std::collections::HashMap::new(),
         chat: ChatLog::new(),
@@ -20649,7 +20937,8 @@ pub fn spawn_actor_with(
     ActorHandle {
         tx,
         notify,
-        online: Arc::new(AtomicBool::new(false)),
+        online,
+        network_mode,
         health,
         views: view_feeds,
         audit: audit_reader,
@@ -27638,6 +27927,165 @@ mod tests {
             connection.closed_by_peer_with(lumepeer_net::connection::CLOSE_RESTARTING),
             "a guest that came after the word was not told the same"
         );
+    }
+
+    /// ADR 0195: the switch is thrown while a guest is there. The guest is told
+    /// to dial again, the invite is shown with local addresses only, and the
+    /// code handed out before the switch still names the same invite.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_lan_only_switch_ends_sessions_and_keeps_the_invite() {
+        let (host, _host_endpoint, _capture) = actor().await;
+        let before = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        let ticket = InviteTicket::from_code(&before.code).unwrap();
+        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let connection = guest
+            .connect_control(ticket.endpoint_addr().unwrap())
+            .await
+            .unwrap();
+        let _control = lumepeer_net::guest_resume_handshake(
+            connection.clone(),
+            Role::ViewOnly,
+            postcard::to_allocvec(&ticket).unwrap(),
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        wait_until_async("the host never took the guest in", || async {
+            !host.status().await.unwrap().is_empty()
+        })
+        .await;
+
+        assert!(host.set_lan_only(true).await.unwrap());
+        assert!(host.lan_only());
+        tokio::time::timeout(TIMEOUT, connection.closed())
+            .await
+            .expect("the guest was never told");
+        assert!(connection.closed_by_peer_with(lumepeer_net::connection::CLOSE_RESTARTING));
+        wait_until_async("the old session stayed", || async {
+            host.status().await.unwrap().is_empty()
+        })
+        .await;
+
+        let after = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        let shown = InviteTicket::from_code(&after.code).unwrap();
+        assert_eq!(shown.invite_id, ticket.invite_id, "it is the same invite");
+        assert!(shown.is_lan_only());
+        for addr in shown.endpoint_addr().unwrap().ip_addrs() {
+            assert!(
+                lumepeer_net::lan::is_lan_addr_for_others(addr),
+                "{addr} is not for a guest on the LAN"
+            );
+        }
+        let again = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        assert_eq!(again.code, after.code, "and it changes once, not each look");
+
+        // The old code, at the new address: what a guest that saved it dials.
+        let guest = PeerEndpoint::bind_lan_only(iroh::SecretKey::generate(), None)
+            .await
+            .unwrap();
+        let connection = guest
+            .connect_control(shown.endpoint_addr().unwrap())
+            .await
+            .unwrap();
+        let _control = lumepeer_net::guest_resume_handshake(
+            connection,
+            Role::ViewOnly,
+            postcard::to_allocvec(&ticket).unwrap(),
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        wait_until_async("the code from before the switch was refused", || async {
+            !host.status().await.unwrap().is_empty()
+        })
+        .await;
+    }
+
+    /// An actor in the LAN/VPN-only mode, bound the way the application binds
+    /// it, with the obfuscated transport offered as it is there.
+    async fn lan_only_actor(hosting: bool) -> ActorHandle {
+        let capture = test_capture();
+        let secret = iroh::SecretKey::generate();
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        let stores = ActorStores {
+            network_mode: Arc::new(crate::network_mode::NetworkModeSwitch::told(true)),
+            endpoint_plan: crate::network_mode::EndpointPlan {
+                hosting,
+                ..Default::default()
+            },
+            ..ActorStores::in_memory()
+        };
+        let endpoint = stores.endpoint_plan.bind(secret, true).await.unwrap();
+        spawn_actor_with(
+            endpoint,
+            identity,
+            Arc::new(DetachedViewWindows),
+            test_media(&capture),
+            crate::clipboard_os::no_clipboard(),
+            stores,
+            if hosting {
+                ActorPolicy::hosting(true)
+            } else {
+                ActorPolicy::not_hosting(true)
+            },
+        )
+    }
+
+    /// ADR 0195: a host and a guest that both keep to the LAN meet and run a
+    /// session. CI runs this one a second time under `strace`
+    /// (`ci/check-lan-only-contacts.py`), which fails on any address outside
+    /// the local ranges; the pause is there for what starts late.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lan_only_pair_runs_a_session() {
+        let host = lan_only_actor(true).await;
+        let guest = lan_only_actor(false).await;
+        wait_until("the host never found itself on a network", || host.online()).await;
+        let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
+        assert!(InviteTicket::from_code(&invite.code).unwrap().is_lan_only());
+        guest.invite_connect(invite.code).await.unwrap();
+        let label = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .expect("the guest never arrived");
+        host.grant(label, Role::ViewOnly).await.unwrap();
+        wait_for_phase(&guest, ConnectPhase::Connected).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!host.status().await.unwrap().is_empty());
+    }
+
+    /// ADR 0195: in the LAN/VPN-only mode a host that is not there ends the
+    /// connect with a reason, instead of a spinner that never stops.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_host_that_is_not_on_the_lan_ends_the_connect() {
+        let secret = iroh::SecretKey::generate();
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        // Only a public address: this guest may not even try it.
+        let addr = iroh::EndpointAddr::new(secret.public())
+            .with_ip_addr("203.0.113.7:4433".parse().unwrap());
+        let invite =
+            InviteTicket::issue(&identity, &addr, Role::ViewOnly, unix_now(), None, None).unwrap();
+        let (guest, _endpoint, _capture) = actor().await;
+        assert!(guest.set_lan_only(true).await.unwrap());
+        guest
+            .invite_connect(invite.to_code().unwrap())
+            .await
+            .unwrap();
+        let deadline = Duration::from_secs(DIAL_TOTAL_BUDGET_SECS * 2);
+        let ended = tokio::time::timeout(deadline, async {
+            loop {
+                let state = guest.connect_state().await.unwrap();
+                if state.phase == ConnectPhase::Failed {
+                    return state.code;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the connect never ended");
+        assert_eq!(ended, Some("LAN_UNREACHABLE"));
     }
 
     /// ADR 0089: the guest lost its link but the host has not noticed yet. A
