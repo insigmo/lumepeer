@@ -42,6 +42,28 @@ curl -fsSL https://raw.githubusercontent.com/insigmo/lumepeer/refs/heads/master/
 irm https://raw.githubusercontent.com/insigmo/lumepeer/refs/heads/master/install.ps1 | iex
 ```
 
+## Command line
+
+`lumepeer-cli` is installed with the application and talks to the one that is
+running:
+
+```sh
+lumepeer-cli status                    # is this computer reachable, who is connected
+lumepeer-cli invite --qr               # a link, a code and a QR code to connect here
+lumepeer-cli connect '<code or link>'  # connect to another computer
+lumepeer-cli peers                     # the saved computers
+lumepeer-cli wake <name>               # wake a sleeping one
+lumepeer-cli stop                      # end every session
+```
+
+Add `--json` for output a program can read. Letting somebody in, permissions
+and passwords stay in the window. [SKILL.md](SKILL.md) tells an AI agent how to
+install and use it; the details are in
+[ADR 0194](docs/adr/0194-a-command-line-that-asks-the-running-application.md).
+
+On macOS the program is inside the application; `install.sh` links it into
+`/usr/local/bin` or prints the command that does.
+
 ## Build from source
 
 ```sh
