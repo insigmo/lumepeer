@@ -1,7 +1,7 @@
 # ADR 0199 — H.265 beyond Windows
 
-Status: accepted in part; macOS is written and not yet run on a Mac, Linux is
-not written, and no release is built differently
+Status: accepted in part; macOS encodes on Apple silicon and has not served a
+session yet, Linux is not written, and no release is built differently
 Date: 2026-12-22
 
 Extends ADR 0190. Plan batch 09.
@@ -32,11 +32,12 @@ this changes.
 A Mac without the hardware, a virtual machine among them, fails the probe and
 goes on with H.264 or AV1 as before.
 
-It was type-checked for macOS on Windows, and its byte handling is tested on
-every system. It has not run on a Mac: the only one within reach is a virtual
-machine that was switched off. CI now compiles this backend on its macOS runner
-and runs the H.265 test there, which passes over the encoding when the runner
-has no encoder.
+CI compiles this backend on its macOS runner and runs the H.265 test there, which
+passes over the encoding when the runner has no encoder. The runner of 2026-12-22,
+macOS 26 on Apple silicon under a hypervisor, had one: it encoded 1280x720
+pictures, the keyframes began with their parameter sets, and a requested keyframe
+came. Nobody has watched a session from such a host, and an Intel Mac has not been
+tried.
 
 ### Linux: not written
 
@@ -84,7 +85,7 @@ Not measured:
 
 ## Left open
 
-- Run the macOS encoder on a Mac with the hardware, then decide its release.
+- Watch a session from a Mac that encodes H.265, then decide its release.
 - H.265 on Linux, when there is a machine with a working VA-API encoder.
 - Why AMD's H.264 encoder ignores its target under peak-constrained VBR
   (ADR 0144).
