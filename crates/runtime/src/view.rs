@@ -3797,6 +3797,24 @@ pub fn spawn_audio_loop(
     })
 }
 
+/// Runs an audio device's `start` where it may block, and hands the device
+/// back.
+///
+/// Opening a device asks the operating system's audio service, and a service
+/// that is not running answers only after seconds: with Windows Audio stopped
+/// it took five. On a tokio worker that wait held up whatever the worker had
+/// just been told to run next, which was the connection the picture travels
+/// on, so a host without working sound showed its guest nothing for as long.
+async fn start_device<D: Send + 'static>(
+    mut device: D,
+    start: impl FnOnce(&mut D) -> lumepeer_media::error::Result<()> + Send + 'static,
+) -> Result<D, String> {
+    tokio::task::spawn_blocking(move || start(&mut device).map(|()| device))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
 /// The body of [`spawn_audio_loop`], over whichever capturer it was handed.
 #[allow(
     clippy::too_many_lines,
@@ -3811,7 +3829,6 @@ async fn run_audio_loop(
     video_stream: impl Future<Output = bool>,
     meter: Arc<AudioMeter>,
 ) {
-    let mut capturer = Some(capturer);
     let mut encoder = match lumepeer_media::audio::OpusEncoder::new() {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -3835,14 +3852,14 @@ async fn run_audio_loop(
     meter.stream_opened();
     // `start` is fallible on the platform side; a refusal ends this loop
     // before any packet flows, leaving the session video-only (§18).
-    let Some(started) = capturer.as_mut() else {
-        return;
+    let mut capturer = match start_device(capturer, |device| device.start()).await {
+        Ok(started) => Some(started),
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "audio capture refused to start");
+            meter.device_failed(&error);
+            return;
+        }
     };
-    if let Err(error) = started.start() {
-        tracing::warn!(peer = %tag, %error, "audio capture refused to start");
-        meter.device_failed(&error.to_string());
-        return;
-    }
     meter.device_open();
     tracing::info!(peer = %tag, "audio loop started");
 
@@ -4199,15 +4216,14 @@ async fn run_mic_loop(
     tag: String,
     meter: Arc<AudioMeter>,
 ) {
-    let mut capturer = Some(capturer);
-    let Some(started) = capturer.as_mut() else {
-        return;
+    let mut capturer = match start_device(capturer, |device| device.start()).await {
+        Ok(started) => Some(started),
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "microphone capture refused to start");
+            meter.device_failed(&error);
+            return;
+        }
     };
-    if let Err(error) = started.start() {
-        tracing::warn!(peer = %tag, %error, "microphone capture refused to start");
-        meter.device_failed(&error.to_string());
-        return;
-    }
     meter.device_open();
     tracing::info!(peer = %tag, "mic loop started");
 
@@ -4421,7 +4437,7 @@ async fn play_guest_mic(
     };
     // Playback is a platform backend like capture is: a target without
     // one refuses here and the mic simply stays off (§18).
-    let mut player = match lumepeer_media::playout::platform_player() {
+    let player = match lumepeer_media::playout::platform_player() {
         Ok(player) => player,
         Err(error) => {
             tracing::warn!(peer = %tag, %error, "no playback backend: guest mic stays off");
@@ -4429,11 +4445,14 @@ async fn play_guest_mic(
             return;
         }
     };
-    if let Err(error) = player.start() {
-        tracing::warn!(peer = %tag, %error, "no playback device: guest mic stays off");
-        meter.device_failed(&error.to_string());
-        return;
-    }
+    let mut player = match start_device(player, |device| device.start()).await {
+        Ok(started) => started,
+        Err(error) => {
+            tracing::warn!(peer = %tag, %error, "no playback device: guest mic stays off");
+            meter.device_failed(&error);
+            return;
+        }
+    };
     meter.device_open();
     loop {
         let payload = match reader.read_frame().await {
@@ -4709,6 +4728,99 @@ mod tests {
         }
 
         fn stop(&mut self) {}
+    }
+
+    /// A device whose service does not answer: `start` blocks, then refuses.
+    #[derive(Debug)]
+    struct DeadService;
+
+    impl DeadService {
+        const SILENCE: Duration = Duration::from_millis(600);
+
+        fn ask() -> lumepeer_media::error::Result<()> {
+            std::thread::sleep(Self::SILENCE);
+            Err(lumepeer_media::MediaError::Audio(
+                "the audio service did not answer".to_owned(),
+            ))
+        }
+    }
+
+    impl lumepeer_media::capture_audio::AudioCapturer for DeadService {
+        fn start(&mut self) -> lumepeer_media::error::Result<()> {
+            Self::ask()
+        }
+        fn next_chunk(
+            &mut self,
+        ) -> lumepeer_media::error::Result<lumepeer_media::capture_audio::PcmChunk> {
+            unreachable!("it never started")
+        }
+        fn stop(&mut self) {}
+    }
+
+    impl lumepeer_media::capture_audio::MicCapturer for DeadService {
+        fn start(&mut self) -> lumepeer_media::error::Result<()> {
+            Self::ask()
+        }
+        fn next_chunk(
+            &mut self,
+        ) -> lumepeer_media::error::Result<lumepeer_media::capture_audio::PcmChunk> {
+            unreachable!("it never started")
+        }
+        fn stop(&mut self) {}
+    }
+
+    /// The longest the runtime went without running anything else while
+    /// `work` ran. One thread, so a blocked worker shows every time.
+    async fn longest_stall(work: impl Future<Output = ()> + Send + 'static) -> Duration {
+        let work = tokio::spawn(work);
+        let mut longest = Duration::ZERO;
+        while !work.is_finished() {
+            let asked = Instant::now();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            longest = longest.max(asked.elapsed());
+        }
+        work.await.unwrap();
+        longest
+    }
+
+    /// A host whose audio service is stopped still sends its picture: opening
+    /// the sound must not hold up the thread the connection is driven on.
+    #[tokio::test]
+    async fn a_dead_audio_service_does_not_hold_the_connection_up() {
+        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
+            .await
+            .unwrap();
+        let addr = host.addr();
+        let accepting = tokio::spawn(async move {
+            let connection = host.accept().await.unwrap().unwrap();
+            (host, connection)
+        });
+        let _guest_side = guest.connect(addr, lumepeer_net::ALPN_MEDIA).await.unwrap();
+        let (_host, host_side) = accepting.await.unwrap();
+
+        let sound = longest_stall(run_audio_loop(
+            Box::new(DeadService),
+            host_side,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            async { true },
+            Arc::default(),
+        ))
+        .await;
+        assert!(sound < DeadService::SILENCE / 2, "stalled for {sound:?}");
+
+        let mic = longest_stall(run_mic_loop(
+            Box::new(DeadService),
+            Arc::new(Mutex::new(None)),
+            "test-peer".to_owned(),
+            Arc::default(),
+        ))
+        .await;
+        assert!(mic < DeadService::SILENCE / 2, "stalled for {mic:?}");
     }
 
     /// Speakers that hand every chunk they are given to the test.
