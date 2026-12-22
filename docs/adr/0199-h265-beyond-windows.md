@@ -1,7 +1,7 @@
 # ADR 0199 — H.265 beyond Windows
 
-Status: accepted in part; macOS encodes on Apple silicon and has not served a
-session yet, Linux is not written, and no release is built differently
+Status: accepted; every release has H.265. macOS encodes on Apple silicon and has
+not served a session yet, and a Linux host does not encode it
 Date: 2026-12-22
 
 Extends ADR 0190. Plan batch 09.
@@ -51,13 +51,19 @@ because drivers differ in which headers they write themselves. H.265 has more of
 them, and `cros-libva` has no way to hand over a header the driver leaves out.
 A Linux host goes on with H.264 or AV1.
 
-### Which releases have it: unchanged
+### Which releases have it: all of them
 
-The feature is on in the Windows x86-64 release only. ADR 0190 records that as
-the owner's decision, taken without a patent licence. Windows on Arm needs no
-code, only the feature in its row of `release.yml`, and macOS the same. Each
-gives the encoder to more people without a licence, so each is the owner's to
-decide.
+On 2026-12-22 the owner decided to build every release with the `h265` feature,
+as the Windows x86-64 one already was. ADR 0190 records what that risks: no
+patent licence is held, and more copies now carry the use of H.265. The switch
+in the update channel (`docs/h265-remote-off.md`) turns it off on all of them.
+
+| Release | Encodes as a host | Decodes as a guest |
+|---|---|---|
+| Windows x86-64 | yes | when WebView2 can |
+| Windows Arm | same code, not tried | when WebView2 can |
+| macOS | Apple silicon tried in CI, Intel not tried | when WKWebView can |
+| Linux | no | when WebKitGTK can |
 
 ## Measured
 
@@ -85,7 +91,7 @@ Not measured:
 
 ## Left open
 
-- Watch a session from a Mac that encodes H.265, then decide its release.
+- Watch a session from a Mac that encodes H.265, and one from Windows on Arm.
 - H.265 on Linux, when there is a machine with a working VA-API encoder.
 - Why AMD's H.264 encoder ignores its target under peak-constrained VBR
   (ADR 0144).

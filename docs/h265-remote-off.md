@@ -1,6 +1,7 @@
 # Switching H.265 off on every installed copy (ADR 0190)
 
-The Windows x86-64 release uses H.265 through the machine's own encoder and
+Every release since v0.0.196, and the Windows x86-64 one since v0.0.195, uses
+H.265 through the machine's own encoder and
 decoder. If it has to stop — a letter about patents, a driver that breaks
 pictures — it can be switched off on every installed copy without a new
 release, through the update manifest the clients already read.

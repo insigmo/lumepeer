@@ -1,7 +1,8 @@
 # ADR 0190 — H.265 comes back, through the hardware both ends already have
 
 Status: accepted by the owner on 2026-12-20 — in the Windows x86-64 release,
-with no patent licence
+with no patent licence; extended to every release on 2026-12-22 by
+[ADR 0199](0199-h265-beyond-windows.md)
 Date: 2026-12-20
 
 Revises [ADR 0072](0072-h265-is-removed-and-av1-is-the-only-codec-above-the-baseline.md),

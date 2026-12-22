@@ -151,8 +151,8 @@ decode-aom = ["dep:lumepeer-aom-sys", "lumepeer-aom-sys/vendored"]
 # MFT for an IDR (`CODECAPI_AVEncVideoForceKeyFrame`, §11).
 encode-mf = ["windows/Win32_System_Ole"]
 # H.265 (ADR 0190, ADR 0199): lets `encode-mf` and `encode-videotoolbox` ask
-# the machine's own hardware encoder for it. Ships no codec of its own. On in the Windows x86-64 release only,
-# by the owner's decision, with no patent licence held (ADR 0190).
+# the machine's own hardware encoder for it. Ships no codec of its own. On in every
+# release, by the owner's decision, with no patent licence held.
 h265 = []
 # Hands the captured frame to the encoder as a GPU texture instead of as
 # bytes in main memory (§11, backlog item 33; ADR 0073). Its own feature
