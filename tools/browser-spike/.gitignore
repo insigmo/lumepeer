@@ -1,0 +1,3 @@
+# Build output: the wasm package, and target/ of the two crates.
+web/pkg/
+target/

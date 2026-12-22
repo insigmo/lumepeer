@@ -1,0 +1,21 @@
+[package]
+name = "browser-spike-rig"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Batch 10 spike (ADR 0200): the product's own session runtime as a host with a synthetic screen, and as the native guest the browser is measured against. Not part of the product, the workspace or any release build."
+
+[workspace]
+
+[dependencies]
+lumepeer-core = { path = "../../../crates/core" }
+lumepeer-net = { path = "../../../crates/net" }
+lumepeer-media = { path = "../../../crates/media" }
+lumepeer-runtime = { path = "../../../crates/runtime" }
+iroh = "=1.3.0"
+ed25519-dalek = "3.0.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+lumepeer-runtime = { path = "../../../crates/runtime", features = ["capture-windows", "encode-mf", "h265"] }
