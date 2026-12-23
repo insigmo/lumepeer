@@ -39,6 +39,13 @@ exactly that. No field was added, so older versions read the invite too. A
 guest in the ordinary mode with such an invite makes no detour over a relay the
 host is not on.
 
+An invite that names no relay is brought up to date whenever it lacks an
+address the machine has now, in either mode and under the same id. Until
+2026-12-23 the ordinary mode did that only once a relay had been reached. Where
+none can be, the invite kept the port from before a restart or from before the
+switch, and guests did not reach the host. The e2e scenarios `lan_only` and
+`link` found it.
+
 **A host listens on UDP port 47811** in this mode. With nobody to ask where a
 machine is now, the addresses in an invite have to stay true after a restart;
 the port is part of them. If something else has it, any free port is used and

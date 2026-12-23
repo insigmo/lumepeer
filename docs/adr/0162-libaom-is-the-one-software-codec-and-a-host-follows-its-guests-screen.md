@@ -177,6 +177,12 @@ picker and the pointer mapping need nothing more.
   with a hardware H.264 encoder.
 - The VA-API tests that decoded the hardware's stream with `openh264` to check
   it are gone with it.
+- Such a guest moves to the worker after the opening keyframe has gone to its
+  own decoder, so it needs another one. Until 2026-12-23 it asked for that when
+  the next frame arrived, and on a still screen none did: the window stayed
+  empty until something on the host moved (e2e scenario `codec`, WSL). The
+  frame poll now asks itself, once a second until the worker has a picture,
+  since the host ignores a request made within a second of the previous one.
 - Verified on this Windows machine: unit tests for the pointer mapping and
   the rotation, libaom encode and decode, the codec rule, and the actor tests
   that stream software AV1 from a host with no hardware H.264 to a guest that

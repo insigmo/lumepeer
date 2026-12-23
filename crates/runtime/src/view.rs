@@ -800,6 +800,9 @@ pub struct BitstreamFeed {
     queue: Mutex<BitstreamQueue>,
     ready: tokio::sync::Notify,
     path: std::sync::atomic::AtomicU8,
+    /// When the frame poll last asked the host for a keyframe because the
+    /// worker had shown nothing yet; see [`Self::owes_worker_a_keyframe`].
+    worker_asked: Mutex<Option<Instant>>,
     /// What arrived, for the view window's statistics overlay. Kept here
     /// because this is the one object the media receiver and the window's IPC
     /// both already hold, whichever side decodes.
@@ -827,6 +830,33 @@ impl BitstreamFeed {
     /// used.
     pub fn choose(&self, path: DecodePath) {
         self.path.store(path.code(), Ordering::Relaxed);
+    }
+
+    /// Whether the window's frame poll has to ask the host for a keyframe
+    /// now, for the worker of §11.3 to start from. Saying yes counts as
+    /// having asked.
+    ///
+    /// The receive loop starts the worker, and asks, when a frame arrives.
+    /// On a still screen none does: a window that moves its picture to the
+    /// worker after the opening keyframe went to its own decoder (ADR 0162)
+    /// would wait until something on the host moves. A live stream with no
+    /// picture decoded from it is that state. Repeated once per
+    /// [`KEYFRAME_MIN_INTERVAL_MS`], because the host drops a request that
+    /// comes too soon after the one the window's own decoder made.
+    pub fn owes_worker_a_keyframe(&self, slot: &ViewSlot, now: Instant) -> bool {
+        if slot.status != ViewStatus::Live || slot.frame.is_some() {
+            return false;
+        }
+        let mut asked = self
+            .worker_asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let budget = Duration::from_millis(KEYFRAME_MIN_INTERVAL_MS);
+        if asked.is_some_and(|at| now.saturating_duration_since(at) < budget) {
+            return false;
+        }
+        *asked = Some(now);
+        true
     }
 
     /// Queues one encoded frame and wakes whatever is waiting for it.
@@ -5372,6 +5402,31 @@ mod tests {
         // to the frame poll, so the newest caller wins.
         feed.choose(DecodePath::Worker);
         assert_eq!(feed.path(), DecodePath::Worker);
+    }
+
+    #[test]
+    fn a_worker_with_no_picture_yet_is_owed_a_keyframe_once_a_second() {
+        let feed = BitstreamFeed::default();
+        let start = Instant::now();
+        let second = Duration::from_millis(KEYFRAME_MIN_INTERVAL_MS);
+        // Nothing has arrived: the stream opens with a keyframe by itself.
+        assert!(!feed.owes_worker_a_keyframe(&ViewSlot::waiting(), start));
+
+        let mut slot = ViewSlot {
+            status: ViewStatus::Live,
+            frame: None,
+        };
+        assert!(feed.owes_worker_a_keyframe(&slot, start));
+        assert!(!feed.owes_worker_a_keyframe(&slot, start + second / 2));
+        assert!(feed.owes_worker_a_keyframe(&slot, start + second));
+
+        slot.frame = Some(DecodedFrame {
+            width: 2,
+            height: 2,
+            timestamp_us: 1,
+            data: vec![0; 16],
+        });
+        assert!(!feed.owes_worker_a_keyframe(&slot, start + second * 5));
     }
 
     /// Backdates the window so `due` answers without the test waiting out
