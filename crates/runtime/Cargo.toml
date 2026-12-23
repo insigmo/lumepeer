@@ -34,6 +34,8 @@ encode-videotoolbox = ["lumepeer-media/encode-videotoolbox"]
 [dependencies]
 arboard.workspace = true
 lumepeer-core.workspace = true
+# The guest half of a session that every front end shares (ADR 0201).
+lumepeer-guest.workspace = true
 lumepeer-net = { workspace = true, features = ["secret-service", "keyring"] }
 lumepeer-media = { workspace = true, features = ["audio-opus", "audio-capture"] }
 # The privileged helper's client half (ADR 0043) and the session-agent

@@ -4,9 +4,8 @@
 //! authenticated `NodeId`, the same `session_id` and unchanged grants.
 //! 0-RTT for application data is forbidden.
 
-use std::time::{Duration, Instant};
-
 use lumepeer_core::NodeId;
+use lumepeer_core::clock::{Duration, Instant};
 use lumepeer_core::constants::RECONNECT_WINDOW_SECS;
 
 /// State kept for a session that lost its transport.

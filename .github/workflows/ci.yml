@@ -203,6 +203,49 @@ jobs:
         if: ${{ !cancelled() && runner.os != 'macOS' && matrix.part != 'clippy' }}
         run: 'cargo test --workspace --tests --features "${{ matrix.features }}" -- --ignored --test-threads=1 view::tests::'
 
+  # The guest without a desktop under it (ADR 0201): what the browser and the
+  # phone apps are built on has to keep compiling for them, and nothing else
+  # here would notice a socket or a file slipping back in.
+  guest:
+    name: guest core (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: wasm32-unknown-unknown }
+          - { os: ubuntu-latest, target: aarch64-linux-android }
+          - { os: macos-latest, target: aarch64-apple-ios }
+    steps:
+      - uses: actions/checkout@v7
+      # By rustup, not by the toolchain action: `rust-toolchain.toml` picks the
+      # toolchain these commands use, and the target has to be that one's.
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      # `ring` compiles C for every one of them; iOS has Xcode's compiler.
+      - name: The browser's C compiler and random source
+        if: matrix.target == 'wasm32-unknown-unknown'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+          {
+            echo 'CC_wasm32_unknown_unknown=clang'
+            echo 'AR_wasm32_unknown_unknown=llvm-ar'
+            echo "RUSTFLAGS=${RUSTFLAGS} --cfg getrandom_backend=\"wasm_js\""
+          } >> "$GITHUB_ENV"
+      - name: Android's C compiler
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          BIN="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=${BIN}/aarch64-linux-android26-clang"
+            echo "AR_aarch64_linux_android=${BIN}/llvm-ar"
+          } >> "$GITHUB_ENV"
+      - run: cargo check -p lumepeer-core -p lumepeer-net -p lumepeer-guest --target ${{ matrix.target }}
+
   ui:
     name: ui (i18n + accessibility)
     runs-on: ubuntu-latest

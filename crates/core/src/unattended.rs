@@ -32,8 +32,6 @@
 //! password was set on — somebody who handed the guest their own invite code
 //! and asked for the password — learns nothing it can test a guess against.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use hmac::{Hmac, KeyInit, Mac};
@@ -42,6 +40,7 @@ use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::NodeId;
+use crate::clock::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::consent::Role;
 use crate::constants::{
     UNATTENDED_LOCKOUT_DURATION_SECS, UNATTENDED_LOCKOUT_MAX_SECS, UNATTENDED_MAX_FAILED_ATTEMPTS,

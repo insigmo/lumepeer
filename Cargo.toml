@@ -5,6 +5,7 @@ members = [
     "crates/net",
     "crates/media",
     "crates/aom-sys",
+    "crates/guest",
     "crates/runtime",
     "crates/host",
     "crates/decoder-worker",
@@ -34,6 +35,7 @@ lumepeer-core = { path = "crates/core" }
 lumepeer-net = { path = "crates/net" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
+lumepeer-guest = { path = "crates/guest" }
 lumepeer-runtime = { path = "crates/runtime" }
 lumepeer-service = { path = "crates/service" }
 lumepeer-cli = { path = "crates/cli" }

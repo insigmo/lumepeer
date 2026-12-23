@@ -39,7 +39,7 @@ use lumepeer_core::constants::{
     PING_INTERVAL_SECS, PRESENCE_ATTEMPT_TIMEOUT_SECS, PRESENCE_PROBES_AT_ONCE,
     REBOOT_WAIT_CEILING_SECS, REBOOT_WAIT_RETRY_SECS, REBOOT_WARNING_SECS, RECONNECT_WINDOW_SECS,
     RESTART_CLOSE_FLUSH_MS, RESUME_ATTEMPT_TIMEOUT_SECS, RESUME_ATTEMPTS, RESUME_RETRY_SECS,
-    RTT_EWMA_ALPHA, RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS, SAVED_HOST_FIRST_REFRESH_SECS,
+    RTT_MAX_PLAUSIBLE_MS, SAVED_HOST_ADDRS, SAVED_HOST_FIRST_REFRESH_SECS,
     SAVED_HOST_LOOKUP_TIMEOUT_SECS, SAVED_HOST_REFRESH_SECS, SAVED_HOSTS_PER_REFRESH,
     STREAM_SCALE_MAX_PERCENT, STREAM_SIZE_MIN_PX, TERMINAL_OUTPUT_MAX_BYTES,
     TERMINAL_SCROLLBACK_BYTES, TRANSPORT_PROBE_ATTEMPTS, TUNNEL_IDLE_TIMEOUT_SECS,
@@ -64,6 +64,7 @@ use lumepeer_core::session::{ReconnectDecision, SessionManager, SessionState, Tu
 use lumepeer_core::unattended::{UnattendedAccess, UnattendedError};
 use lumepeer_core::wake::{WakeTarget, may_wake};
 use lumepeer_core::{CoreError, NodeId};
+use lumepeer_guest::reception::RttTracker;
 use lumepeer_media::audio_meter::{AudioMeter, AudioMeterSnapshot};
 use lumepeer_media::capture::{
     CaptureController, CaptureTarget, InputInjector, StubCapturer, VirtualDisplaySpec,
@@ -381,73 +382,6 @@ fn should_auto_revert_display_mode(
     healthy_since_armed: bool,
 ) -> bool {
     current_generation == Some(timed_out_generation) && !healthy_since_armed
-}
-
-/// Blends one round-trip sample into the running average of [`RTT_EWMA_ALPHA`].
-///
-/// Pure, and separate from [`RttTracker`] so the smoothing can be checked
-/// without a clock: this is the whole of what the constant means.
-fn ewma_rtt(previous: Option<f32>, sample_ms: f32) -> f32 {
-    previous.map_or(sample_ms, |previous| {
-        previous + RTT_EWMA_ALPHA * (sample_ms - previous)
-    })
-}
-
-/// One peer's control-channel round trip, measured by `Ping`/`Pong` (§9.1).
-///
-/// Not a liveness watchdog. QUIC and `RECONNECT_WINDOW_SECS` already decide
-/// when a session is gone; a missing `Pong` here costs a measurement and
-/// nothing else, which is why an unanswered ping is simply overwritten by the
-/// next one.
-#[derive(Debug, Default)]
-struct RttTracker {
-    /// The nonce this side is waiting on, and when it went out.
-    outstanding: Option<(u64, std::time::Instant)>,
-    /// Smoothed round trip in milliseconds; `None` until the first sample.
-    smoothed_ms: Option<f32>,
-}
-
-impl RttTracker {
-    /// Records that `nonce` has just gone out.
-    fn sent(&mut self, nonce: u64) {
-        self.outstanding = Some((nonce, std::time::Instant::now()));
-    }
-
-    /// Folds a returned nonce into the average, and returns the new value.
-    ///
-    /// `None` — and no change at all — for a nonce this side is not waiting
-    /// on, and for a sample beyond [`RTT_MAX_PLAUSIBLE_MS`]. Both are silent:
-    /// a peer echoing something else is not an error worth a log line, and a
-    /// round trip that spans a suspended machine is not a measurement.
-    fn pong(&mut self, nonce: u64) -> Option<u32> {
-        let (expected, sent_at) = self.outstanding?;
-        if nonce != expected {
-            return None;
-        }
-        self.outstanding = None;
-        let sample = u32::try_from(sent_at.elapsed().as_millis()).unwrap_or(u32::MAX);
-        if sample > RTT_MAX_PLAUSIBLE_MS {
-            return None;
-        }
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a millisecond count under RTT_MAX_PLAUSIBLE_MS is exact in f32"
-        )]
-        let smoothed = ewma_rtt(self.smoothed_ms, sample as f32);
-        self.smoothed_ms = Some(smoothed);
-        self.smoothed()
-    }
-
-    /// The smoothed round trip, rounded to whole milliseconds.
-    fn smoothed(&self) -> Option<u32> {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the average of non-negative samples under RTT_MAX_PLAUSIBLE_MS \
-                      is non-negative and far inside u32"
-        )]
-        self.smoothed_ms.map(|ms| ms.round() as u32)
-    }
 }
 
 /// How a peer is actually being reached, as iroh reports it rather than as the
@@ -18129,7 +18063,7 @@ impl Actor {
         // that "again" would mean forty times (ADR 0100). The wait ends here
         // and the failure falls through to the reporting below, the same as
         // it would for a connect the user pressed.
-        if is_verdict(error) && self.reconnect_waits.contains_key(&peer) {
+        if error.is_verdict() && self.reconnect_waits.contains_key(&peer) {
             tracing::info!(peer = %tag, %error, "the host answered; the wait for it ends");
             self.stop_reconnect_wait(peer);
         }
@@ -18150,7 +18084,7 @@ impl Actor {
         }
         // A round of silence is not an outcome the user can act on, so the
         // connect keeps dialing instead of ending (ADR 0096). Only a verdict
-        // from the host ends a connect, and `is_verdict` is the one place that
+        // from the host ends a connect, and `NetError::is_verdict` is the one place that
         // list is written down (ADR 0100).
         //
         // Nor is a host that is not on this network: another round asks the
@@ -18799,8 +18733,7 @@ impl Actor {
             tracing::info!("a connect attempt is already in flight");
             return Err(ActorError::Net(NetError::AlreadyConnected));
         }
-        let proof = postcard::to_allocvec(&ticket)
-            .map_err(|_| ActorError::Net(NetError::MalformedTicket))?;
+        let proof = ticket.to_proof().map_err(ActorError::Net)?;
         // Which transports this dial will try, and in which order, is settled
         // here — on the actor's own thread, before the task that talks to the
         // network starts (gap-tasks/23 task 1; ADR 0083).
@@ -18911,7 +18844,7 @@ impl Actor {
     }
 
     /// Guest side: records whether a dial's host answered at all (ADR 0127). A
-    /// session or a [verdict](is_verdict) came from a host that is on; only
+    /// session or a [verdict](NetError::is_verdict) came from a host that is on; only
     /// silence did not.
     ///
     /// Gives the outcome back as this node's network mode leaves it
@@ -18923,7 +18856,7 @@ impl Actor {
         result: Result<Box<ControlConnection>, NetError>,
     ) -> Result<Box<ControlConnection>, NetError> {
         let result = self.dialed_in_this_mode(dialer, result);
-        let answered = result.as_ref().map_or_else(is_verdict, |_| true);
+        let answered = result.as_ref().map_or_else(NetError::is_verdict, |_| true);
         self.presence.insert(host_tag(peer), answered);
         result
     }
@@ -20408,42 +20341,6 @@ fn connect_retry_backoff_secs(rounds: u32) -> u64 {
         .min(CONNECT_RETRY_BACKOFF_CEILING_SECS)
 }
 
-/// Whether a failed attempt is a **verdict** — something the far side decided
-/// about this guest, which asking again can only collect a second time (ADR
-/// 0050, ADR 0100).
-///
-/// Four of them, and they are the whole list:
-///
-/// * the invite does not decode, or does not verify — a different code is the
-///   only thing that changes that;
-/// * this build and that host do not speak the same protocol major;
-/// * this node already holds a control connection to that host;
-/// * a resume was refused, which is §10's business and not a connect's;
-/// * the host said it has no way to admit this guest at all — nobody is at it
-///   and it has no device password to check (ADR 0085 §2), or something else
-///   on that machine holds the host role. It is the host speaking, and a
-///   second ask collects the same sentence.
-///
-/// Everything else is retried. That is the inversion ADR 0100 made: the list
-/// used to be the other way round — *only* `Dial` and `Io` were retried — so
-/// every failure nobody had classified landed in "give up", and a keystore
-/// that was busy, an endpoint that had not reached a relay yet, a datagram
-/// that failed its own authentication or a stream that ended mid-frame all
-/// reached the user as "the host refused the connection". None of those is a
-/// host refusing anything.
-const fn is_verdict(error: &NetError) -> bool {
-    matches!(
-        *error,
-        NetError::InvalidTicket
-            | NetError::MalformedTicket
-            | NetError::AlreadyConnected
-            | NetError::ReconnectRejected
-            | NetError::ConsentUnavailable
-            | NetError::FreeLimit
-            | NetError::Framing(lumepeer_core::CoreError::IncompatibleVersion { .. })
-    )
-}
-
 /// Whether a failed attempt is worth another one (ADR 0050, ADR 0100).
 ///
 /// Anything that is not a verdict. The retry within one transport, the
@@ -20451,7 +20348,7 @@ const fn is_verdict(error: &NetError) -> bool {
 /// all read this single rule, so they cannot drift apart into "retried here
 /// but not there".
 const fn is_retryable(error: &NetError) -> bool {
-    !is_verdict(error)
+    !error.is_verdict()
 }
 
 /// One outgoing control connection — dial and handshake — retried up to
@@ -21143,6 +21040,8 @@ mod tests {
     use crate::clipboard_os::testing::{SharedTestClipboard, test_clipboard};
     use crate::view::{DetachedViewWindows, VIEW_FLAG_INPUT};
 
+    mod guest_session;
+
     /// Anything slower than this on loopback means the test is stuck.
     pub(super) const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -21184,43 +21083,6 @@ mod tests {
                 AuditEvent::UnattendedLogin { accepted }
             );
         }
-    }
-
-    /// The whole of what `RTT_EWMA_ALPHA` means, checked without a clock.
-    #[test]
-    fn the_first_sample_is_the_average_and_later_ones_are_blended_into_it() {
-        assert!((ewma_rtt(None, 100.0) - 100.0).abs() < f32::EPSILON);
-        // One quarter of the way from 100 to 200 at an alpha of 0.25.
-        let blended = ewma_rtt(Some(100.0), 200.0);
-        assert!(
-            (blended - (100.0 + RTT_EWMA_ALPHA * 100.0)).abs() < 0.01,
-            "smoothing did not follow RTT_EWMA_ALPHA: {blended}"
-        );
-        // A steady link converges on its own value rather than drifting.
-        let mut average = 50.0;
-        for _ in 0..64 {
-            average = ewma_rtt(Some(average), 50.0);
-        }
-        assert!((average - 50.0).abs() < 0.01);
-    }
-
-    /// A round trip is only a round trip for the nonce this side is waiting
-    /// on. Anything else — a stale echo, a value the peer made up — is not a
-    /// measurement, and must neither be counted nor treated as an error.
-    #[test]
-    fn a_foreign_nonce_is_ignored_without_disturbing_the_average() {
-        let mut tracker = RttTracker::default();
-        tracker.sent(7);
-        assert_eq!(tracker.pong(9), None, "a foreign nonce must not measure");
-        assert_eq!(tracker.smoothed(), None, "and must not produce an average");
-        // The outstanding ping is still outstanding: the right answer still
-        // works after the wrong one.
-        assert!(tracker.pong(7).is_some());
-        let after_the_real_one = tracker.smoothed();
-        assert!(after_the_real_one.is_some());
-        // And a second echo of an already-answered nonce changes nothing.
-        assert_eq!(tracker.pong(7), None);
-        assert_eq!(tracker.smoothed(), after_the_real_one);
     }
 
     /// gap-tasks/23 task 1: the order is a decision, written in one place, and
@@ -21443,7 +21305,7 @@ mod tests {
                 remote: 9,
             }),
         ] {
-            assert!(is_verdict(&verdict), "{verdict} must end the connect");
+            assert!(verdict.is_verdict(), "{verdict} must end the connect");
             assert!(!is_retryable(&verdict));
         }
 
@@ -21460,7 +21322,7 @@ mod tests {
             NetError::TruncatedStream("hello"),
             NetError::Framing(CoreError::Malformed),
         ] {
-            assert!(!is_verdict(&transient), "{transient} is not an answer");
+            assert!(!transient.is_verdict(), "{transient} is not an answer");
             assert!(is_retryable(&transient), "{transient} is worth another try");
         }
     }
@@ -22029,14 +21891,6 @@ mod tests {
         // Already resolved entirely (restored, or the owner disconnected)
         // by the time this timeout fired.
         assert!(!should_auto_revert_display_mode(None, 1, false));
-    }
-
-    /// A `Pong` for a ping that was never sent is the same non-event.
-    #[test]
-    fn a_pong_nobody_asked_for_measures_nothing() {
-        let mut tracker = RttTracker::default();
-        assert_eq!(tracker.pong(1), None);
-        assert_eq!(tracker.smoothed(), None);
     }
 
     /// A relay URL identifies the *host's* network, and §15 keeps that off a

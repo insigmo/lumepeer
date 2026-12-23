@@ -330,7 +330,7 @@ impl Capture {
                             match encoder.encode(&frame) {
                                 Ok(bitstream) => {
                                     let payload =
-                                        lumepeer_runtime::view::encode_media_payload(&bitstream);
+                                        lumepeer_net::media::encode_media_payload(&bitstream);
                                     if payload.len() > AGENT_FRAME_CAPACITY_BYTES {
                                         // Refused rather than truncated: a
                                         // partial bitstream is a corrupt one,

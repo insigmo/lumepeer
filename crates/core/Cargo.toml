@@ -28,6 +28,13 @@ serde_json.workspace = true
 # HMAC-SHA256 that confirms both sides derived the same session key.
 spake2 = "0.4"
 sha2 = "0.11"
+# `std`'s clock, except in a browser, where `std`'s panics (ADR 0201). Already
+# in the tree through iroh.
+web-time = "1"
+
+# `rand` has no source of randomness in a browser until this feature is on.
+[target.'cfg(target_family = "wasm")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -6,12 +6,12 @@
 //! so that `session::Role` used by §8.3 resolves.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use rand::Rng as _;
 
 use crate::NodeId;
 use crate::audit::AuditEvent;
+use crate::clock::{Duration, Instant};
 pub use serde::{Deserialize, Serialize};
 
 use crate::constants::{MAX_TERMINAL_SESSIONS, MAX_TUNNEL_TARGETS_PER_SESSION};

@@ -62,16 +62,7 @@ impl Default for EncoderConfig {
     }
 }
 
-/// One encoded video frame.
-#[derive(Debug, Clone)]
-pub struct EncodedFrame {
-    /// Whether this frame can be decoded without previous frames.
-    pub keyframe: bool,
-    /// Monotonic timestamp in microseconds, copied from the capture frame.
-    pub timestamp_us: u64,
-    /// Bitstream bytes.
-    pub data: Vec<u8>,
-}
+pub use lumepeer_core::media::EncodedFrame;
 
 /// Video encoder.
 pub trait VideoEncoder: Send {

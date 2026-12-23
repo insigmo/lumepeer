@@ -1,6 +1,6 @@
 //! Takes the picture's reassembly out of `crates/net` as it stands, so the
-//! spike measures the product's own code and shows what stops that code from
-//! running in a browser: `std::time::Instant` and nothing else.
+//! spike measures the product's own code. The rest of that crate needed more
+//! than the spike gave it before it ran in a browser (ADR 0201).
 
 use std::path::Path;
 
@@ -20,10 +20,6 @@ fn main() {
             .filter(|line| !line.starts_with("//!"))
             .collect::<Vec<_>>()
             .join("\n")
-            .replace(
-                "use std::time::{Duration, Instant};",
-                "use web_time::{Duration, Instant};",
-            )
             .replace("use crate::fec;", "use super::fec;");
         std::fs::write(Path::new(&out).join(name), body).expect("OUT_DIR is writable");
     }

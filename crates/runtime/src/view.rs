@@ -37,6 +37,9 @@ use lumepeer_core::constants::{
     SECURE_DESKTOP_CAPTURE_INTERVAL_MS, SOFTWARE_AV1_MAX_FPS,
 };
 use lumepeer_core::protocol::{CursorShapeData, MediaUnavailableReason};
+use lumepeer_guest::picture::{Arrival, PictureCadence, PictureSource, spawn_frame_acks};
+pub use lumepeer_guest::reception::MediaReport;
+use lumepeer_guest::reception::ReceptionWindow;
 use lumepeer_media::abr::{
     AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkCause, LinkMove, LinkPressure,
     QualityTarget, ReceiverFeedback, ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
@@ -50,23 +53,19 @@ use lumepeer_media::encode::{
 use lumepeer_media::error::MediaError;
 use lumepeer_media::playout::AudioPlayer;
 use lumepeer_media::scale::{cursor_for_picture, fit_within, fit_within_budget, scale_to_percent};
+use lumepeer_net::media::{MEDIA_PAYLOAD_HEADER_BYTES, decode_media_payload};
 use lumepeer_net::{
     PeerConnection, STREAM_ACKS, STREAM_DATAGRAMS, STREAM_MIC, accept_media_stream,
-    decode_frame_ack, encode_frame_ack, open_media_stream,
+    decode_frame_ack, open_media_stream,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::datagram_video::{
-    Arrival, DatagramSender, DatagramVideo, PictureCadence, PictureSource,
-};
+use crate::datagram_video::{DatagramSender, DatagramVideo, STREAM_ONLY_ENV};
 use crate::media_stats::{ArrivalStats, EncodeReport, EncodeStats, MediaStatsSnapshot};
 
 /// Microseconds in a second, for turning a frame rate into a delay.
 const MICROS_PER_SEC: u64 = 1_000_000;
-
-/// Permille, for turning a share of frames into the integer the wire carries.
-const PERMILLE: u64 = 1_000;
 
 /// Bits in a byte, for turning received bytes into kilobits per second.
 const BITS_PER_BYTE: u64 = 8;
@@ -491,25 +490,6 @@ pub fn encode_cursor_response(cursor: Option<&CursorFeed>, since_seq: u32) -> Ve
     out
 }
 
-/// Guest side: what the media receiver has to tell the actor, because it can
-/// only be said on the *control* channel the actor alone owns (§11).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MediaReport {
-    /// What this receiver saw over the last `ABR_FEEDBACK_INTERVAL_MS`.
-    /// `rtt_ms` is not in here: the media task has no round trip of its own
-    /// to measure, and the actor already has the control channel's.
-    Feedback {
-        /// Share of frames the decoder could not turn into a picture, in
-        /// permille.
-        loss_permille: u16,
-        /// Media bytes that arrived in the window, as kilobits per second.
-        goodput_kbps: u32,
-    },
-    /// The decoder has nothing to decode against: it just started, or it
-    /// failed on a frame that referenced one it never saw.
-    KeyframeNeeded,
-}
-
 /// One [`CaptureController`] shared by the actor and every encode loop.
 ///
 /// Shared rather than owned by one loop because the controller *is* the
@@ -674,49 +654,6 @@ pub struct HostMedia {
 /// decision about whether that peer speaks the message at all. So the fault
 /// travels back to the actor rather than being written from here.
 pub type MediaFault = (NodeId, MediaUnavailableReason);
-
-/// Bytes of the per-frame header on the media wire: keyframe flag plus the
-/// capture timestamp the decoder copies back onto the picture.
-const MEDIA_PAYLOAD_HEADER_BYTES: usize = 9;
-
-/// Serializes one encoded frame for the media channel.
-///
-/// Deliberately not `postcard`: the bitstream is already the payload and
-/// copying it through a serializer once per picture would cost exactly what
-/// §15's latency budget does not have.
-///
-/// Public because a session agent writes exactly these bytes into the frame
-/// mapping (ADR 0085 §1). That is the whole point of it being one function:
-/// the agent produces the payload, the privileged host copies it onto the wire
-/// without opening it, and there is no second place where a keyframe flag and
-/// a timestamp are laid out. A host that parsed a bitstream would be a
-/// `LocalSystem` process decoding attacker-influenced bytes.
-#[must_use]
-pub fn encode_media_payload(frame: &EncodedFrame) -> Vec<u8> {
-    let mut out = Vec::with_capacity(MEDIA_PAYLOAD_HEADER_BYTES + frame.data.len());
-    out.push(u8::from(frame.keyframe));
-    out.extend_from_slice(&frame.timestamp_us.to_le_bytes());
-    out.extend_from_slice(&frame.data);
-    out
-}
-
-/// Parses a media payload, or `None` if the peer sent something malformed.
-///
-/// Returns rather than panics: this is untrusted input on a network path
-/// (§21).
-fn decode_media_payload(bytes: &[u8]) -> Option<EncodedFrame> {
-    if bytes.len() <= MEDIA_PAYLOAD_HEADER_BYTES {
-        return None;
-    }
-    let (header, data) = bytes.split_at(MEDIA_PAYLOAD_HEADER_BYTES);
-    let mut timestamp = [0u8; 8];
-    timestamp.copy_from_slice(header.get(1..9)?);
-    Some(EncodedFrame {
-        keyframe: header.first().copied()? != 0,
-        timestamp_us: u64::from_le_bytes(timestamp),
-        data: data.to_vec(),
-    })
-}
 
 /// Frames the guest's bitstream queue holds before it stops believing the
 /// window is draining it.
@@ -3419,7 +3356,12 @@ async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bo
     };
     // The picture's stream, or the datagrams the host moves it to once this
     // guest has offered (ADR 0189).
-    let mut source = PictureSource::new(connection.clone(), reader, target.tag.clone());
+    let mut source = PictureSource::new(
+        connection.clone(),
+        reader,
+        target.tag.clone(),
+        std::env::var_os(STREAM_ONLY_ENV).is_none(),
+    );
     let mut cadence = PictureCadence::new(Instant::now());
     target.bitstream.restart_stats();
     target.bitstream.note_path(connection.path_snapshot());
@@ -3587,38 +3529,6 @@ async fn stream_once(target: &MediaTarget, slot: &watch::Sender<ViewSlot>) -> bo
     }
 }
 
-/// Guest side: tells the host, as frames arrive, how many have (§11;
-/// ADR 0139), on a stream of its own on the media connection.
-///
-/// Opened without asking whether the host understands it: a host that does
-/// not skips the stream, and the first write that finds it gone ends this
-/// task without touching the picture.
-fn spawn_frame_acks(
-    connection: PeerConnection,
-    mut received: watch::Receiver<u64>,
-    tag: String,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut writer =
-            match lumepeer_net::open_tagged_media_stream(&connection, STREAM_ACKS).await {
-                Ok(writer) => writer,
-                Err(error) => {
-                    tracing::debug!(peer = %tag, %error, "cannot open the frame acknowledgements");
-                    return;
-                }
-            };
-        // Only the newest count matters: one write that covers several
-        // frames says the same as one per frame.
-        while received.changed().await.is_ok() {
-            let count = *received.borrow_and_update();
-            if let Err(error) = writer.write_frame(&encode_frame_ack(count)).await {
-                tracing::debug!(peer = %tag, %error, "the host takes no frame acknowledgements");
-                return;
-            }
-        }
-    })
-}
-
 /// Hands one encoded frame to the window that decodes for itself, and
 /// returns whether this pass has now delivered a picture (ADR 0058).
 ///
@@ -3667,81 +3577,6 @@ fn ask_for_a_keyframe(target: &MediaTarget, last: &mut Option<Instant>) {
     }
     *last = Some(Instant::now());
     send_report(target, MediaReport::KeyframeNeeded);
-}
-
-/// Guest side: what arrived over one [`ABR_FEEDBACK_INTERVAL_MS`] window.
-///
-/// Two numbers, and neither is guessed. `rd/media/1` is reliable and ordered,
-/// so bytes are never dropped in transit — what a receiver *can* lose is a
-/// frame it could not turn into a picture, and what it can *measure* is how
-/// much arrived per second. Everything the host wants to know about this link,
-/// it can only learn from these two (ADR 0037).
-#[derive(Debug)]
-struct ReceptionWindow {
-    started: Instant,
-    frames: u64,
-    lost: u64,
-    bytes: u64,
-}
-
-impl ReceptionWindow {
-    fn new() -> Self {
-        Self {
-            started: Instant::now(),
-            frames: 0,
-            lost: 0,
-            bytes: 0,
-        }
-    }
-
-    /// One media payload arrived.
-    fn received(&mut self, bytes: usize) {
-        self.frames = self.frames.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(bytes as u64);
-    }
-
-    /// One payload could not be turned into a picture.
-    fn lost(&mut self) {
-        self.lost = self.lost.saturating_add(1);
-    }
-
-    /// `count` frames sent as datagrams will not be shown: each was sent and
-    /// lost, as far as the picture goes (ADR 0189).
-    fn unshown(&mut self, count: u64) {
-        self.frames = self.frames.saturating_add(count);
-        self.lost = self.lost.saturating_add(count);
-    }
-
-    /// The report for this window, if it has run its course; starts the next
-    /// window in the same call.
-    fn due(&mut self) -> Option<MediaReport> {
-        let elapsed = self.started.elapsed();
-        if elapsed < Duration::from_millis(u64::from(ABR_FEEDBACK_INTERVAL_MS)) {
-            return None;
-        }
-        let report = self.snapshot(elapsed);
-        *self = Self::new();
-        Some(report)
-    }
-
-    fn snapshot(&self, elapsed: Duration) -> MediaReport {
-        // A window with no frames in it has no loss to report, which is
-        // what `checked_div` returning `None` already says.
-        let loss_permille = self
-            .lost
-            .saturating_mul(PERMILLE)
-            .checked_div(self.frames)
-            .map_or(0, |permille| u16::try_from(permille).unwrap_or(u16::MAX));
-        let millis = u64::try_from(elapsed.as_millis())
-            .unwrap_or(u64::MAX)
-            .max(1);
-        let goodput_kbps =
-            u32::try_from(self.bytes.saturating_mul(BITS_PER_BYTE) / millis).unwrap_or(u32::MAX);
-        MediaReport::Feedback {
-            loss_permille,
-            goodput_kbps,
-        }
-    }
 }
 
 /// Spawns the decoder worker off the async runtime.
@@ -4136,7 +3971,8 @@ async fn stream_audio_once(
 /// A stream reader must never outlive the connection it reads from: a leaked
 /// one keeps a dead pass's task alive and is started again by the next pass,
 /// so passes accumulate readers instead of replacing them.
-struct AbortOnDrop(JoinHandle<()>);
+#[derive(Debug)]
+pub(crate) struct AbortOnDrop(pub(crate) JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -5119,25 +4955,6 @@ mod tests {
 
         mic.abort();
         accepting.abort();
-    }
-
-    #[test]
-    fn a_media_payload_round_trips() {
-        let frame = EncodedFrame {
-            keyframe: true,
-            timestamp_us: 0x0102_0304_0506_0708,
-            data: vec![9, 8, 7],
-        };
-        let decoded = decode_media_payload(&encode_media_payload(&frame)).unwrap();
-        assert!(decoded.keyframe);
-        assert_eq!(decoded.timestamp_us, frame.timestamp_us);
-        assert_eq!(decoded.data, frame.data);
-    }
-
-    #[test]
-    fn a_truncated_media_payload_is_refused_rather_than_panicking() {
-        assert!(decode_media_payload(&[]).is_none());
-        assert!(decode_media_payload(&[0u8; MEDIA_PAYLOAD_HEADER_BYTES]).is_none());
     }
 
     #[test]
@@ -6770,7 +6587,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_guest_that_offers_gets_the_picture_as_datagrams() {
         let (guest_side, reader, _tasks, _endpoints) = datagram_session(true, 20_000).await;
-        let mut source = PictureSource::new(guest_side.clone(), reader, "test-peer".to_owned());
+        let mut source =
+            PictureSource::new(guest_side.clone(), reader, "test-peer".to_owned(), true);
         let (settled_tx, settled_rx) = watch::channel(0u64);
         let _acks = AbortOnDrop(spawn_frame_acks(
             guest_side,
@@ -6810,7 +6628,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_host_that_never_reads_the_offer_keeps_the_picture_on_its_stream() {
         let (guest_side, reader, _tasks, _endpoints) = datagram_session(false, 3_000).await;
-        let mut source = PictureSource::new(guest_side, reader, "test-peer".to_owned());
+        let mut source = PictureSource::new(guest_side, reader, "test-peer".to_owned(), true);
         for _ in 0..10 {
             let arrival = tokio::time::timeout(Duration::from_secs(10), source.next())
                 .await

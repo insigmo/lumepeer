@@ -299,11 +299,20 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] if encoding fails.
     pub fn to_code(&self) -> Result<String> {
-        let bytes = postcard::to_allocvec(self).map_err(|_| NetError::MalformedTicket)?;
+        let bytes = self.to_proof()?;
         Ok(format!(
             "{INVITE_CODE_PREFIX}{}",
             BASE32_NOPAD.encode(&bytes)
         ))
+    }
+
+    /// What a guest shows the host in its `Hello`: the ticket as it was
+    /// signed.
+    ///
+    /// # Errors
+    /// [`NetError::MalformedTicket`] if encoding fails.
+    pub fn to_proof(&self) -> Result<Vec<u8>> {
+        postcard::to_allocvec(self).map_err(|_| NetError::MalformedTicket)
     }
 
     /// Parses a ticket produced by [`Self::to_code`], given as the code itself

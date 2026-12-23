@@ -122,6 +122,45 @@ pub enum NetError {
     TruncatedStream(&'static str),
 }
 
+impl NetError {
+    /// Whether a failed attempt is a **verdict** — something the far side decided
+    /// about this guest, which asking again can only collect a second time (ADR
+    /// 0050, ADR 0100).
+    ///
+    /// Four of them, and they are the whole list:
+    ///
+    /// * the invite does not decode, or does not verify — a different code is the
+    ///   only thing that changes that;
+    /// * this build and that host do not speak the same protocol major;
+    /// * this node already holds a control connection to that host;
+    /// * a resume was refused, which is §10's business and not a connect's;
+    /// * the host said it has no way to admit this guest at all — nobody is at it
+    ///   and it has no device password to check (ADR 0085 §2), or something else
+    ///   on that machine holds the host role. It is the host speaking, and a
+    ///   second ask collects the same sentence.
+    ///
+    /// Everything else is retried. That is the inversion ADR 0100 made: the list
+    /// used to be the other way round — *only* `Dial` and `Io` were retried — so
+    /// every failure nobody had classified landed in "give up", and a keystore
+    /// that was busy, an endpoint that had not reached a relay yet, a datagram
+    /// that failed its own authentication or a stream that ended mid-frame all
+    /// reached the user as "the host refused the connection". None of those is a
+    /// host refusing anything.
+    #[must_use]
+    pub const fn is_verdict(&self) -> bool {
+        matches!(
+            *self,
+            Self::InvalidTicket
+                | Self::MalformedTicket
+                | Self::AlreadyConnected
+                | Self::ReconnectRejected
+                | Self::ConsentUnavailable
+                | Self::FreeLimit
+                | Self::Framing(CoreError::IncompatibleVersion { .. })
+        )
+    }
+}
+
 /// Convenience alias for net results.
 pub type Result<T> = core::result::Result<T, NetError>;
 

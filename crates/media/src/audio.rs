@@ -20,14 +20,7 @@ pub const SAMPLES_PER_FRAME: usize = AUDIO_SAMPLE_RATE_HZ as usize * AUDIO_FRAME
 /// Maximum bytes one Opus frame may occupy on the wire (§11).
 pub const MAX_OPUS_FRAME_BYTES: usize = 8 * 1024;
 
-/// One encoded audio chunk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AudioChunk {
-    /// Encoded Opus payload.
-    pub data: Vec<u8>,
-    /// Monotonic capture timestamp in microseconds.
-    pub timestamp_us: u64,
-}
+pub use lumepeer_core::media::AudioChunk;
 
 #[cfg(feature = "audio-opus")]
 mod backend {

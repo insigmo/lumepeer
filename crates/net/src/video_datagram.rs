@@ -17,8 +17,8 @@
 //! its own guest a picture and nothing else.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
 
+use lumepeer_core::clock::{Duration, Instant};
 use lumepeer_core::constants::MAX_MEDIA_FRAME_BYTES;
 
 use crate::fec;

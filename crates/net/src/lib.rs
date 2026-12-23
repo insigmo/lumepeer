@@ -2,11 +2,16 @@
 //! and reconnect (design doc §4). Part of the application TCB: it authenticates
 //! peers but never authorizes them; every authorization decision belongs to
 //! `lumepeer-core` (§2.3).
+//!
+//! In a browser (`wasm32-unknown-unknown`) only what a guest needs is here:
+//! the modules gated below talk to sockets, disks or the DHT, which a page has
+//! none of (ADR 0201).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod connection;
+#[cfg(not(target_family = "wasm"))]
 pub mod dns;
 pub mod endpoint;
 pub mod error;
@@ -15,21 +20,30 @@ pub mod file_transfer;
 pub mod framing;
 pub mod keystore;
 pub mod lan;
+#[cfg(not(target_family = "wasm"))]
 pub mod loss_tolerant;
 pub mod media;
+#[cfg(not(target_family = "wasm"))]
 pub mod nostr;
+#[cfg(not(target_family = "wasm"))]
 pub mod obfuscate;
+#[cfg(not(target_family = "wasm"))]
 pub mod obfuscated_endpoint;
 pub mod peer_connection;
 pub mod reconnect;
+#[cfg(not(target_family = "wasm"))]
 pub mod relay;
+#[cfg(not(target_family = "wasm"))]
 pub mod rendezvous;
+#[cfg(not(target_family = "wasm"))]
 pub mod run_as;
+#[cfg(not(target_family = "wasm"))]
 pub mod stun;
 pub mod terminal;
 pub mod ticket;
 pub mod tunnel;
 pub mod video_datagram;
+#[cfg(not(target_family = "wasm"))]
 pub mod wake;
 
 pub use connection::{

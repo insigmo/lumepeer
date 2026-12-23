@@ -17,12 +17,13 @@
 //! There is no anti-replay tuple here on purpose: a media stream carries no
 //! authorization, so replaying a picture cannot widen anything. QUIC already
 //! guarantees the bytes of one stream arrive in order and exactly once, and
-//! reordering across frames is [`lumepeer_media::jitter`]'s job upstream of
+//! reordering across frames is `lumepeer_media::jitter`'s job upstream of
 //! decode, not this layer's.
 
 use iroh::endpoint::{RecvStream, SendStream};
 use lumepeer_core::CoreError;
 use lumepeer_core::constants::MAX_MEDIA_FRAME_BYTES;
+use lumepeer_core::media::{AudioChunk, EncodedFrame};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{NetError, Result};
@@ -335,13 +336,57 @@ pub async fn accept_audio_media_stream(
     }
 }
 
+/// Bytes of the per-frame header on the media wire: keyframe flag plus the
+/// capture timestamp the decoder copies back onto the picture.
+pub const MEDIA_PAYLOAD_HEADER_BYTES: usize = 9;
+
+/// Serializes one encoded frame for the media channel.
+///
+/// Deliberately not `postcard`: the bitstream is already the payload and
+/// copying it through a serializer once per picture would cost exactly what
+/// §15's latency budget does not have.
+///
+/// Public because a session agent writes exactly these bytes into the frame
+/// mapping (ADR 0085 §1). That is the whole point of it being one function:
+/// the agent produces the payload, the privileged host copies it onto the wire
+/// without opening it, and there is no second place where a keyframe flag and
+/// a timestamp are laid out. A host that parsed a bitstream would be a
+/// `LocalSystem` process decoding attacker-influenced bytes.
+#[must_use]
+pub fn encode_media_payload(frame: &EncodedFrame) -> Vec<u8> {
+    let mut out = Vec::with_capacity(MEDIA_PAYLOAD_HEADER_BYTES + frame.data.len());
+    out.push(u8::from(frame.keyframe));
+    out.extend_from_slice(&frame.timestamp_us.to_le_bytes());
+    out.extend_from_slice(&frame.data);
+    out
+}
+
+/// Parses a media payload, or `None` if the peer sent something malformed.
+///
+/// Returns rather than panics: this is untrusted input on a network path
+/// (§21).
+#[must_use]
+pub fn decode_media_payload(bytes: &[u8]) -> Option<EncodedFrame> {
+    if bytes.len() <= MEDIA_PAYLOAD_HEADER_BYTES {
+        return None;
+    }
+    let (header, data) = bytes.split_at(MEDIA_PAYLOAD_HEADER_BYTES);
+    let mut timestamp = [0u8; 8];
+    timestamp.copy_from_slice(header.get(1..9)?);
+    Some(EncodedFrame {
+        keyframe: header.first().copied()? != 0,
+        timestamp_us: u64::from_le_bytes(timestamp),
+        data: data.to_vec(),
+    })
+}
+
 /// Serializes one Opus packet for an audio stream frame: capture timestamp
 /// followed by the codec bytes (§11).
 ///
 /// Deliberately the same shape minus the keyframe byte as the video payload:
 /// audio has no keyframes, and the codec re-syncs from any packet.
 #[must_use]
-pub fn encode_audio_payload(chunk: &lumepeer_media::audio::AudioChunk) -> Vec<u8> {
+pub fn encode_audio_payload(chunk: &AudioChunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + chunk.data.len());
     out.extend_from_slice(&chunk.timestamp_us.to_le_bytes());
     out.extend_from_slice(&chunk.data);
@@ -351,14 +396,14 @@ pub fn encode_audio_payload(chunk: &lumepeer_media::audio::AudioChunk) -> Vec<u8
 /// Parses one audio stream frame, or `None` if the peer sent something
 /// malformed. Untrusted input on a network path: returns rather than panics.
 #[must_use]
-pub fn decode_audio_payload(bytes: &[u8]) -> Option<lumepeer_media::audio::AudioChunk> {
+pub fn decode_audio_payload(bytes: &[u8]) -> Option<AudioChunk> {
     use lumepeer_core::constants::AUDIO_MAX_FRAME_BYTES;
     if bytes.len() < 8 || bytes.len() > 8 + AUDIO_MAX_FRAME_BYTES {
         return None;
     }
     let mut timestamp = [0u8; 8];
     timestamp.copy_from_slice(&bytes[..8]);
-    Some(lumepeer_media::audio::AudioChunk {
+    Some(AudioChunk {
         timestamp_us: u64::from_le_bytes(timestamp),
         data: bytes[8..].to_vec(),
     })
@@ -369,6 +414,25 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn a_media_payload_round_trips() {
+        let frame = EncodedFrame {
+            keyframe: true,
+            timestamp_us: 0x0102_0304_0506_0708,
+            data: vec![9, 8, 7],
+        };
+        let decoded = decode_media_payload(&encode_media_payload(&frame)).unwrap();
+        assert!(decoded.keyframe);
+        assert_eq!(decoded.timestamp_us, frame.timestamp_us);
+        assert_eq!(decoded.data, frame.data);
+    }
+
+    #[test]
+    fn a_truncated_media_payload_is_refused_rather_than_panicking() {
+        assert!(decode_media_payload(&[]).is_none());
+        assert!(decode_media_payload(&[0u8; MEDIA_PAYLOAD_HEADER_BYTES]).is_none());
+    }
 
     #[test]
     fn zero_and_oversized_lengths_are_rejected() {
@@ -438,8 +502,6 @@ mod tests {
     /// parser refuses shapes it must never hand to the decoder.
     #[test]
     fn audio_payload_round_trips_and_rejects_malformed_input() {
-        use lumepeer_media::audio::AudioChunk;
-
         let chunk = AudioChunk {
             data: vec![1, 2, 3],
             timestamp_us: 0x0102_0304_0506_0708,
@@ -469,7 +531,7 @@ mod tests {
             let mut writer = MediaFrameWriter::new(&mut audio_wire);
             writer.write_frame(&[STREAM_AUDIO]).await.unwrap();
             writer
-                .write_frame(&encode_audio_payload(&lumepeer_media::audio::AudioChunk {
+                .write_frame(&encode_audio_payload(&AudioChunk {
                     data: vec![9, 9],
                     timestamp_us: 5,
                 }))

@@ -12,6 +12,28 @@ workspace = true
 
 [dependencies]
 lumepeer-core.workspace = true
+# The buffer type QUIC datagrams are sent and received as (ADR 0189). Already
+# in the dependency tree via `noq`; the same major version it resolves to.
+bytes = "1"
+serde.workspace = true
+serde-big-array.workspace = true
+postcard.workspace = true
+ed25519-dalek.workspace = true
+blake3.workspace = true
+rand.workspace = true
+data-encoding.workspace = true
+chacha20poly1305.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# The stream combinators iroh's own address-lookup API hands back (ADR 0099).
+# Already in the dependency tree transitively via `iroh`; pinned here to the
+# exact version it resolves to, for the same reason `noq` is — the `Stream`
+# these yield and the `StreamExt` used to poll it have to be one crate.
+n0-future = "=0.3.2"
+
+# Everything that opens a socket, a file or the DHT, and the two crates whose
+# default features do (ADR 0201).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 iroh.workspace = true
 # The QUIC engine iroh is built on. Already in the dependency tree
 # transitively via `iroh`; pinned here to the exact version it resolves to
@@ -23,42 +45,20 @@ noq = "=1.3.0"
 # names that `noq` does not re-export (`RttEstimator`): the loss-tolerant
 # controller of ADR 0144 implements that trait. Same version `noq` resolves.
 noq-proto = "=1.3.0"
-# The buffer type QUIC datagrams are sent and received as (ADR 0189). Already
-# in the dependency tree via `noq`; the same major version it resolves to.
-bytes = "1"
 tokio.workspace = true
-serde.workspace = true
-serde-big-array.workspace = true
 # The relay measurement kept between runs (ADR 0098) — one small JSON file,
 # read at bind and rewritten on every re-measure.
 serde_json.workspace = true
-postcard.workspace = true
-ed25519-dalek.workspace = true
-blake3.workspace = true
-rand.workspace = true
-data-encoding.workspace = true
-chacha20poly1305.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
 # Self-signed cert generation for the obfuscated transport's host endpoint
 # (task 17 increment 2, ADR 0053) — promoted from dev-only (where increment 1
 # used it only inside its own test) since `obfuscated_endpoint::bind_host` now
 # generates one for real. Same version noq's own tests pin, so the
 # `rustls-pki-types` types each side produces resolve to one crate.
 rcgen = "0.14"
-# Audio stream payload types (§11). The net crate never links a codec: this is
-# the plain `AudioChunk` struct and the constants, which build without any
-# feature.
-lumepeer-media.workspace = true
 iroh-mainline-address-lookup = "=0.6.0"
 # Finding a host on the same network without any server, for the LAN/VPN-only
 # mode (ADR 0195): iroh's own multicast DNS lookup.
 iroh-mdns-address-lookup = "=0.6.1"
-# The stream combinators iroh's own address-lookup API hands back (ADR 0099).
-# Already in the dependency tree transitively via `iroh`; pinned here to the
-# exact version it resolves to, for the same reason `noq` is — the `Stream`
-# these yield and the `StreamExt` used to poll it have to be one crate.
-n0-future = "=0.3.2"
 # The DHT the obfuscated transport's rendezvous records live in (ADR 0113).
 # Already in the dependency tree via `iroh-mainline-address-lookup`; pinned to
 # the exact version it resolves to, so the process runs one DHT implementation.
@@ -82,6 +82,13 @@ sha2 = "0.11"
 # (ADR 0193). Already in the tree via iroh's `netwatch`; the same version, so
 # there is one copy of the platform calls this crate may not make itself.
 netdev = "0.46"
+
+# A guest in a browser: the relay path of the same iroh, and tokio's channels
+# and I/O traits without its runtime (ADR 0200, ADR 0201).
+[target.'cfg(target_family = "wasm")'.dependencies]
+iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring"] }
+noq = { version = "=1.3.0", default-features = false }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "sync"] }
 
 [dev-dependencies]
 proptest.workspace = true

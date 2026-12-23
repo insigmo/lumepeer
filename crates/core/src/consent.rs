@@ -4,11 +4,11 @@
 //! and neither the UI nor the guest is a source of authorization (§2.1, §2.3).
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::NodeId;
+use crate::clock::{Duration, Instant};
 use crate::constants::{CONSENT_RATE_PER_MINUTE, MAX_PENDING_CONSENTS};
 use crate::error::{CoreError, Result};
 
@@ -447,7 +447,7 @@ pub struct ConsentTicket {
     /// What the peer came for, so the dialog can say so (ADR 0131).
     pub kind: SessionKind,
     /// Monotonic instant, not wall-clock (§12.3).
-    pub requested_at: std::time::Instant,
+    pub requested_at: Instant,
     /// 0-based position, bounded by `MAX_PENDING_CONSENTS`.
     pub queue_position: u8,
 }
@@ -509,7 +509,7 @@ impl ConsentQueue {
             peer,
             requested_role,
             kind,
-            requested_at: std::time::Instant::now(),
+            requested_at: Instant::now(),
             queue_position: u8::try_from(self.pending.len()).unwrap_or(u8::MAX),
         };
         self.pending.push(ticket.clone());
