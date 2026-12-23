@@ -35,7 +35,7 @@ done
 # the `debian` VM has no hardware encoder, and an unoptimised encoder and
 # scaler measure the debug build rather than the product (ADR 0157).
 cargo build -p lumepeer-desktop \
-  --features pilot,tauri/custom-protocol,capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom \
+  --features pilot,tauri/custom-protocol,capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom,h265 \
   --config 'profile.dev.package."*".opt-level = 3' \
   --config 'profile.dev.package.lumepeer-media.opt-level = 3' \
   --config 'profile.dev.package.lumepeer-runtime.opt-level = 3'

@@ -85,9 +85,8 @@ def machines(request):
         pytest.fail("system process crashed on a host during the run:\n  " + "\n  ".join(crashed))
 
 
-@pytest.fixture(scope="module", params=PAIRS, ids=[f"{g}_to_{h}" for g, h in PAIRS])
-def session(request, machines):
-    guest, host = request.param
+def both_up(guest, host, machines):
+    """Skips unless both machines are there, and restarts an app that died."""
     for name in (guest, host):
         if name not in machines:
             pytest.skip(f"{name} not selected")
@@ -100,6 +99,22 @@ def session(request, machines):
         except (HostError, Refused, OSError) as error:
             machines[name].down = short(error)
             pytest.skip(f"{name} is down after a restart")
+
+
+@pytest.fixture(scope="module", params=PAIRS, ids=[f"{g}_to_{h}" for g, h in PAIRS])
+def pair(request, machines):
+    """The two machines of a pair with no session between them, for the
+    scenarios that restart an app or connect in a way of their own."""
+    guest, host = request.param
+    both_up(guest, host, machines)
+    return machines[guest], machines[host]
+
+
+@pytest.fixture(scope="module", params=PAIRS, ids=[f"{g}_to_{h}" for g, h in PAIRS])
+def session(request, machines):
+    guest, host = request.param
+    both_up(guest, host, machines)
+    matrix = CONFIG["matrix"]
     timeout = matrix["wayland_picture_timeout"] if machines[host].wayland else matrix["picture_timeout"]
     log(f"{guest} -> {host}: connecting")
     s = connect(machines[guest], machines[host], timeout)

@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · **Deutsch** · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · [Türkçe](README.tr.md) · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> Übersetzung der [englischen Fassung](../../README.md) vom 22. Dezember 2026. Bei Abweichungen gilt die englische.
+> Übersetzung der [englischen Fassung](../../README.md) vom 23. Dezember 2026. Bei Abweichungen gilt die englische.
 
 **Ihr anderer Computer, direkt vor Ihnen. Kostenlos, direkt und schwer zu blockieren.**
 
 * **Völlig kostenlos.** Keine Bezahlversion, keine Zeitlimits, kein Konto.
 * **Direkt von Computer zu Computer.** Bildschirm, Ton, Dateien und Chat sind Ende-zu-Ende-verschlüsselt, kein Server kann sie lesen. Öffentliche Server helfen den beiden Computern nur, einander zu finden, oder reichen die verschlüsselten Daten weiter, wenn es keinen direkten Weg gibt.
 * **Schwer zu blockieren.** Es gibt keinen zentralen Server, den man abschalten könnte. Direkter Datenverkehr ist getarnt, und wenn ein Weg versperrt ist, versucht Lumepeer einen anderen.
-* **Moderne Codecs.** AV1 und Hardware-H.264 für ein flüssiges, scharfes Bild, Opus für klaren Ton.
+* **Moderne Codecs.** AV1 sowie H.265 und H.264 in Hardware für ein flüssiges, scharfes Bild, Opus für klaren Ton.
 
 ![Lumepeer im Einsatz: Verbindungsaufbau, Öffnen eines Dokuments, einer Webseite und einer Animation mit 60 FPS auf dem entfernten Desktop, danach Dateien, Terminal und Chat](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Damit können Sie:
 * mit mehreren Bildschirmen und im Vollbild arbeiten
 * die Qualität automatisch anpassen lassen, damit die Verbindung reaktionsschnell bleibt
 * sich mit vertrauenswürdigen Geräten verbinden, ohne dass jemand am entfernten Computer sitzt
+* sich mit einem Link oder QR-Code statt mit einem langen Code verbinden
+* einen gespeicherten Computer im Ruhezustand über einen anderen in seinem Netzwerk aufwecken
+* im eigenen Netzwerk oder VPN bleiben und keinen fremden Server ansprechen
+* einem Computer ohne Monitor einen virtuellen Bildschirm in der Größe Ihres eigenen geben, wo sein System das zulässt
 
 Wer am entfernten Computer sitzt, bestimmt immer, worauf die andere Seite zugreifen darf. Berechtigungen lassen sich während einer Sitzung ändern oder entziehen.
 

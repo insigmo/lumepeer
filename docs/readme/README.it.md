@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · [Türkçe](README.tr.md) · **Italiano** · [العربية](README.ar.md)
 
-> Traduzione della [versione inglese](../../README.md) del 22 dicembre 2026. In caso di differenze vale quella inglese.
+> Traduzione della [versione inglese](../../README.md) del 23 dicembre 2026. In caso di differenze vale quella inglese.
 
 **L'altro tuo computer, proprio davanti a te. Gratuito, diretto e difficile da bloccare.**
 
 * **Completamente gratuito.** Nessuna versione a pagamento, nessun limite di tempo, nessun account.
 * **Direttamente da un computer all'altro.** Schermo, audio, file e chat sono cifrati da un capo all'altro e nessun server può leggerli. I server pubblici aiutano solo i due computer a trovarsi, o inoltrano i dati cifrati quando non esiste un percorso diretto.
 * **Difficile da bloccare.** Non c'è un server centrale da spegnere. Il traffico diretto è camuffato e, se una strada è chiusa, Lumepeer ne prova un'altra.
-* **Codec moderni.** AV1 e H.264 hardware per un'immagine fluida e nitida, Opus per un audio chiaro.
+* **Codec moderni.** AV1, più H.265 e H.264 hardware, per un'immagine fluida e nitida, Opus per un audio chiaro.
 
 ![Lumepeer in azione: connessione, apertura di un documento, di una pagina e di un'animazione a 60 FPS sul desktop remoto, poi file, terminale e chat](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Permette di:
 * lavorare con più schermi e a schermo intero
 * adattare automaticamente la qualità perché la connessione resti reattiva
 * connettersi a dispositivi attendibili senza che ci sia qualcuno al computer remoto
+* connettersi con un link o un codice QR invece di un codice lungo
+* riattivare un computer salvato in sospensione, tramite un altro della sua rete
+* restare nella propria rete o VPN senza contattare alcun server esterno
+* dare a un computer senza monitor uno schermo virtuale delle dimensioni del vostro, dove il suo sistema lo consente
 
 Chi è al computer remoto decide sempre a che cosa può accedere l'altra parte. Le autorizzazioni si possono cambiare o revocare durante la sessione.
 

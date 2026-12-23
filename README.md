@@ -7,7 +7,7 @@
 * **Completely free.** No paid version, no time limits, no account.
 * **Straight from computer to computer.** Screen, sound, files and chat are encrypted end to end, and no server can read them. Public servers only help the two computers find each other, or pass the encrypted data along when no direct path exists.
 * **Hard to block.** There is no central server to switch off. Direct traffic is disguised, and if one route is closed, Lumepeer tries another.
-* **Modern codecs.** AV1 and hardware H.264 for a smooth, sharp picture, Opus for clear sound.
+* **Modern codecs.** AV1, plus H.265 and H.264 in hardware, for a smooth, sharp picture, Opus for clear sound.
 
 ![Lumepeer in action: connecting, opening a document, a page and a 60 FPS animation from the remote desktop, then files, terminal and chat](docs/media/lumepeer-demo.webp)
 
@@ -23,6 +23,10 @@ It lets you:
 * Work with multiple monitors and fullscreen mode
 * Adjust quality automatically to keep the connection responsive
 * Connect to trusted devices without someone being at the remote computer
+* Connect with a link or a QR code instead of a long code
+* Wake a saved computer that is asleep, through another one on its network
+* Stay inside your own network or VPN and contact no outside server
+* Give a computer without a monitor a virtual screen that fits yours, where its system allows it
 
 The person on the remote computer always controls what the other side can access, and permissions can be changed or revoked during a session.
 

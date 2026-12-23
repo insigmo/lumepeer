@@ -1,0 +1,25 @@
+# Two nodes inside WSL Debian (wsl-node.sh), for a run that needs no other
+# machine and nobody's screen:
+#
+#     LUMEPEER_E2E_HOSTS=e2e/matrix/hosts-wsl.toml python -m pytest e2e/matrix/test_parity.py
+#
+# Build the app first: wsl -d Debian -u root -- bash e2e/matrix/build-linux.sh
+
+[matrix]
+pairs = [["wsl-guest", "wsl-host"]]
+rust_log = "info"
+picture_timeout = 60
+wayland_picture_timeout = 60
+
+[hosts.wsl-host]
+os = "linux"
+shell = ["wsl", "-d", "Debian", "-u", "root", "--", "bash", "e2e/matrix/wsl-node.sh", "host", "71"]
+app = "~/app/lumepeer-desktop"
+lan = "wsl"
+virtual_display = true
+
+[hosts.wsl-guest]
+os = "linux"
+shell = ["wsl", "-d", "Debian", "-u", "root", "--", "bash", "e2e/matrix/wsl-node.sh", "guest", "72"]
+app = "~/app/lumepeer-desktop"
+lan = "wsl"

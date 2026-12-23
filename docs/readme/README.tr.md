@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · **Türkçe** · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> [İngilizce sürümün](../../README.md) 22 Aralık 2026 tarihli çevirisidir. Farklılık olursa İngilizce sürüm geçerlidir.
+> [İngilizce sürümün](../../README.md) 23 Aralık 2026 tarihli çevirisidir. Farklılık olursa İngilizce sürüm geçerlidir.
 
 **Diğer bilgisayarınız, tam karşınızda. Ücretsiz, doğrudan ve engellenmesi zor.**
 
 * **Tamamen ücretsiz.** Ücretli sürüm yok, süre sınırı yok, hesap yok.
 * **Bilgisayardan bilgisayara doğrudan.** Ekran, ses, dosyalar ve sohbet uçtan uca şifrelenir ve hiçbir sunucu bunları okuyamaz. Genel sunucular yalnızca iki bilgisayarın birbirini bulmasına yardım eder ya da doğrudan yol yoksa şifreli verileri aktarır.
 * **Engellenmesi zor.** Kapatılabilecek merkezi bir sunucu yok. Doğrudan trafik gizlenir ve bir yol kapalıysa Lumepeer başka birini dener.
-* **Modern kodekler.** Akıcı ve net görüntü için AV1 ve donanımsal H.264, temiz ses için Opus.
+* **Modern kodekler.** Akıcı ve net görüntü için AV1 ile donanımsal H.265 ve H.264, temiz ses için Opus.
 
 ![Lumepeer iş başında: bağlanma, uzak masaüstünde bir belge, bir sayfa ve 60 FPS animasyon açma, ardından dosyalar, terminal ve sohbet](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Lumepeer basit bir uzak masaüstü uygulamasıdır: başka bir bilgisayara bağl
 * birden çok ekranla ve tam ekranda çalışmak
 * bağlantının hızlı tepki vermesi için kaliteyi otomatik ayarlamak
 * uzak bilgisayarın başında kimse yokken güvenilir cihazlara bağlanmak
+* uzun bir kod yerine bir bağlantı veya QR kodu ile bağlanmak
+* uyuyan kayıtlı bir bilgisayarı, ağındaki başka bir bilgisayar üzerinden uyandırmak
+* kendi ağınızda veya VPN'inizde kalıp hiçbir dış sunucuya bağlanmamak
+* monitörü olmayan bir bilgisayara, sistemi izin veriyorsa, ekranınızın boyutunda sanal bir ekran vermek
 
 Karşı tarafın neye erişebileceğine her zaman uzak bilgisayarın başındaki kişi karar verir. İzinler oturum sırasında değiştirilebilir veya geri alınabilir.
 

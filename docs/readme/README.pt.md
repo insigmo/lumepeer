@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · **Português** · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · [Türkçe](README.tr.md) · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> Tradução da [versão em inglês](../../README.md) de 22 de dezembro de 2026. Em caso de divergência, vale a versão em inglês.
+> Tradução da [versão em inglês](../../README.md) de 23 de dezembro de 2026. Em caso de divergência, vale a versão em inglês.
 
 **Seu outro computador, bem na sua frente. Gratuito, direto e difícil de bloquear.**
 
 * **Totalmente gratuito.** Sem versão paga, sem limite de tempo, sem conta.
 * **Direto de um computador para o outro.** Tela, som, arquivos e chat têm criptografia de ponta a ponta, e nenhum servidor consegue lê-los. Servidores públicos só ajudam os dois computadores a se encontrar, ou repassam os dados criptografados quando não há caminho direto.
 * **Difícil de bloquear.** Não há servidor central para desligar. O tráfego direto é disfarçado e, se uma rota estiver fechada, o Lumepeer tenta outra.
-* **Codecs modernos.** AV1 e H.264 por hardware para uma imagem fluida e nítida, Opus para um som limpo.
+* **Codecs modernos.** AV1, além de H.265 e H.264 por hardware, para uma imagem fluida e nítida, Opus para um som limpo.
 
 ![Lumepeer em ação: conexão, abertura de um documento, de uma página e de uma animação a 60 FPS na área de trabalho remota, depois arquivos, terminal e chat](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Com ele você pode:
 * trabalhar com várias telas e em tela cheia
 * ajustar a qualidade automaticamente para manter a conexão ágil
 * conectar-se a dispositivos confiáveis sem ninguém no computador remoto
+* conectar-se com um link ou um código QR em vez de um código longo
+* acordar um computador salvo que está em suspensão, por meio de outro na rede dele
+* ficar dentro da própria rede ou VPN sem contatar nenhum servidor externo
+* dar a um computador sem monitor uma tela virtual do tamanho da sua, onde o sistema dele permitir
 
 A pessoa no computador remoto sempre decide o que o outro lado pode acessar. As permissões podem ser alteradas ou retiradas durante a sessão.
 

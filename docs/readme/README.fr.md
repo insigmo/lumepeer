@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · **Français** · [Español](README.es.md) · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · [Türkçe](README.tr.md) · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> Traduction de la [version anglaise](../../README.md) du 22 décembre 2026. En cas de divergence, la version anglaise fait foi.
+> Traduction de la [version anglaise](../../README.md) du 23 décembre 2026. En cas de divergence, la version anglaise fait foi.
 
 **Votre autre ordinateur, juste devant vous. Gratuit, direct et difficile à bloquer.**
 
 * **Entièrement gratuit.** Pas de version payante, pas de limite de temps, pas de compte.
 * **Directement d'un ordinateur à l'autre.** L'écran, le son, les fichiers et la discussion sont chiffrés de bout en bout, et aucun serveur ne peut les lire. Des serveurs publics aident seulement les deux ordinateurs à se trouver, ou relaient les données chiffrées quand il n'existe pas de chemin direct.
 * **Difficile à bloquer.** Il n'y a pas de serveur central à éteindre. Le trafic direct est déguisé, et si une route est fermée, Lumepeer en essaie une autre.
-* **Codecs modernes.** AV1 et H.264 matériel pour une image fluide et nette, Opus pour un son clair.
+* **Codecs modernes.** AV1, ainsi que H.265 et H.264 matériels, pour une image fluide et nette, Opus pour un son clair.
 
 ![Lumepeer en action : connexion, ouverture d'un document, d'une page et d'une animation à 60 FPS sur le bureau distant, puis fichiers, terminal et discussion](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Elle permet de :
 * travailler avec plusieurs écrans et en plein écran
 * ajuster automatiquement la qualité pour que la connexion reste réactive
 * se connecter à des appareils fiables sans que personne soit devant l'ordinateur distant
+* se connecter avec un lien ou un code QR au lieu d'un long code
+* réveiller un ordinateur enregistré en veille, par un autre ordinateur de son réseau
+* rester dans son propre réseau ou VPN sans contacter aucun serveur extérieur
+* donner à un ordinateur sans moniteur un écran virtuel à la taille du vôtre, là où son système le permet
 
 La personne devant l'ordinateur distant décide toujours de ce à quoi l'autre a accès. Les autorisations peuvent être modifiées ou retirées pendant la session.
 

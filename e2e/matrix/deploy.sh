@@ -19,8 +19,8 @@ cd "$(dirname "$0")/../.."
 BETA=${E2E_BETA_SSH:-bberb@beta}
 MAC=${E2E_MAC_SSH:-betal@betals-mac}
 LINUX=${E2E_LINUX_SSH:-beta@debian}
-WIN_FEATURES=pilot,capture-windows,encode-mf,encode-mf-zero-copy,encode-aom
-MAC_FEATURES=pilot,capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio
+WIN_FEATURES=pilot,capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
+MAC_FEATURES=pilot,capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
 SIDECARS="lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli"
 PY=$(command -v python3 || command -v python)
 mkdir -p target/e2e

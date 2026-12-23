@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · **Polski** · [Türkçe](README.tr.md) · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> Tłumaczenie [wersji angielskiej](../../README.md) z 22 grudnia 2026 r. W razie rozbieżności rozstrzyga wersja angielska.
+> Tłumaczenie [wersji angielskiej](../../README.md) z 23 grudnia 2026 r. W razie rozbieżności rozstrzyga wersja angielska.
 
 **Twój drugi komputer, tuż przed Tobą. Za darmo, bezpośrednio i trudno go zablokować.**
 
 * **Całkowicie za darmo.** Bez wersji płatnej, bez limitów czasu, bez konta.
 * **Prosto z komputera na komputer.** Ekran, dźwięk, pliki i czat są szyfrowane od końca do końca i żaden serwer nie może ich odczytać. Serwery publiczne tylko pomagają dwóm komputerom się odnaleźć albo przekazują zaszyfrowane dane, gdy nie ma bezpośredniej drogi.
 * **Trudno zablokować.** Nie ma centralnego serwera, który można wyłączyć. Ruch bezpośredni jest zamaskowany, a jeśli jedna droga jest zamknięta, Lumepeer próbuje innej.
-* **Nowoczesne kodeki.** AV1 i sprzętowy H.264 dla płynnego, ostrego obrazu, Opus dla czystego dźwięku.
+* **Nowoczesne kodeki.** AV1 oraz sprzętowe H.265 i H.264 dla płynnego, ostrego obrazu, Opus dla czystego dźwięku.
 
 ![Lumepeer w działaniu: połączenie, otwarcie dokumentu, strony i animacji 60 FPS na zdalnym pulpicie, a potem pliki, terminal i czat](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Pozwala:
 * pracować na wielu ekranach i na pełnym ekranie
 * automatycznie dopasowywać jakość, aby połączenie reagowało szybko
 * łączyć się z zaufanymi urządzeniami, gdy przy zdalnym komputerze nikogo nie ma
+* łączyć się za pomocą linku lub kodu QR zamiast długiego kodu
+* wybudzić zapisany, uśpiony komputer przez inny komputer w jego sieci
+* pozostać we własnej sieci lub VPN i nie łączyć się z żadnym zewnętrznym serwerem
+* dać komputerowi bez monitora wirtualny ekran w rozmiarze Twojego, o ile pozwala na to jego system
 
 Osoba przy zdalnym komputerze zawsze decyduje, do czego druga strona ma dostęp. Uprawnienia można zmienić lub cofnąć w trakcie sesji.
 

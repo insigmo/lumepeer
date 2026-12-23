@@ -2,14 +2,14 @@
 
 [English](../../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · **Español** · [Português](README.pt.md) · [日本語](README.ja.md) · [简体中文](README.zh.md) · [Українська](README.uk.md) · [Polski](README.pl.md) · [Türkçe](README.tr.md) · [Italiano](README.it.md) · [العربية](README.ar.md)
 
-> Traducción de la [versión inglesa](../../README.md) del 22 de diciembre de 2026. Si hay diferencias, prevalece la inglesa.
+> Traducción de la [versión inglesa](../../README.md) del 23 de diciembre de 2026. Si hay diferencias, prevalece la inglesa.
 
 **Tu otro equipo, justo delante de ti. Gratis, directo y difícil de bloquear.**
 
 * **Totalmente gratis.** Sin versión de pago, sin límites de tiempo, sin cuenta.
 * **Directamente de un equipo a otro.** La pantalla, el sonido, los archivos y el chat van cifrados de extremo a extremo y ningún servidor puede leerlos. Los servidores públicos solo ayudan a los dos equipos a encontrarse, o pasan los datos cifrados cuando no hay un camino directo.
 * **Difícil de bloquear.** No hay un servidor central que apagar. El tráfico directo va disimulado y, si una ruta está cerrada, Lumepeer prueba otra.
-* **Códecs modernos.** AV1 y H.264 por hardware para una imagen fluida y nítida, Opus para un sonido claro.
+* **Códecs modernos.** AV1, además de H.265 y H.264 por hardware, para una imagen fluida y nítida, Opus para un sonido claro.
 
 ![Lumepeer en acción: conexión, apertura de un documento, una página y una animación a 60 FPS en el escritorio remoto, y después archivos, terminal y chat](../media/lumepeer-demo.webp)
 
@@ -25,6 +25,10 @@ Permite:
 * trabajar con varias pantallas y a pantalla completa
 * ajustar la calidad automáticamente para que la conexión siga respondiendo bien
 * conectarse a dispositivos de confianza sin que haya nadie en el equipo remoto
+* conectarse con un enlace o un código QR en lugar de un código largo
+* despertar un equipo guardado que está en suspensión, a través de otro de su red
+* quedarse dentro de la propia red o VPN sin contactar con ningún servidor externo
+* dar a un equipo sin monitor una pantalla virtual del tamaño de la suya, donde su sistema lo permita
 
 La persona que está en el equipo remoto decide siempre a qué puede acceder la otra parte. Los permisos se pueden cambiar o retirar durante la sesión.
 
