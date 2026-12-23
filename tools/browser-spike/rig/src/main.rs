@@ -240,6 +240,9 @@ fn stores() -> ActorStores {
         remembered_password_keystore: Box::new(MemoryKeystore::new()),
         audit: None,
         h265: Arc::default(),
+        wake_path: None,
+        network_mode: Arc::default(),
+        endpoint_plan: Default::default(),
     }
 }
 
