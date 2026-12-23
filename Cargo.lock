@@ -3693,7 +3693,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-aom-sys"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "cc",
  "cmake",
@@ -3701,7 +3701,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-cli"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "lumepeer-service",
  "qrcode",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "argon2",
  "blake3",
@@ -3735,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-decoder-worker"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "anyhow",
  "libc",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-desktop"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "clipboard-win",
  "data-encoding",
@@ -3792,7 +3792,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guest"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guestkeys"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "lumepeer-core",
  "tracing",
@@ -3819,7 +3819,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-host"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "ed25519-dalek",
  "lumepeer-core",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-integration-tests"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "ed25519-dalek",
  "iroh",
@@ -3849,7 +3849,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "ashpd",
  "blake3",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "blake3",
  "bytes",
@@ -3925,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-runtime"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-service"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "rand",
  "rustix",
@@ -3969,7 +3969,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "nix",
  "portable-pty",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal-worker"
-version = "0.0.195"
+version = "0.0.196"
 dependencies = [
  "lumepeer-terminal",
  "windows 0.62.2",
