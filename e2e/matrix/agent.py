@@ -16,10 +16,12 @@ import glob
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 IDENTIFIER = "io.insigmo.lumepeer"
@@ -51,6 +53,7 @@ class State:
     exe = None
     socket = None
     work = None
+    wake_heard = []
 
 
 def work_dir():
@@ -200,11 +203,11 @@ def alive(pid):
     return True
 
 
-def spawn_windows(exe, env, stdout):
+def spawn_windows(exe, env, stdout, args=()):
     # A debug build is a console program: detached, it gets no console window
     # and its log still reaches `stdout`.
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen([exe], env=env, stdout=open(stdout, "w"), stderr=subprocess.STDOUT,
+    subprocess.Popen([exe, *args], env=env, stdout=open(stdout, "w"), stderr=subprocess.STDOUT,
                      stdin=subprocess.DEVNULL, creationflags=flags, cwd=os.path.dirname(exe))
 
 
@@ -234,6 +237,10 @@ def op_start(req):
     exe = os.path.abspath(os.path.expanduser(req["exe"]))
     if not os.path.exists(exe):
         raise RuntimeError("no app at %s: run e2e/matrix/deploy.sh first" % exe)
+    args = req.get("args") or []
+    if args and MACOS:
+        # A Mac hands a link over as an event, not as an argument.
+        raise RuntimeError("the app takes no command line arguments on macOS")
     kill(processes_of(exe))
     work = State.work = work_dir()
     logs = os.path.join(work, "logs")
@@ -261,13 +268,13 @@ def op_start(req):
         # shipped client (ADR 0057), and that starts the app.
         spec = os.path.join(work, "launch.json")
         with open(spec, "w") as f:
-            json.dump({"exe": exe, "env": env, "stdout": stdout}, f)
+            json.dump({"exe": exe, "env": env, "stdout": stdout, "args": args}, f)
         in_session(["--launch", spec], "LumepeerE2E")
     elif WINDOWS:
         # Beside the installed client, which runs elevated and cannot be
         # stopped from an unelevated shell: no UAC prompt nobody is there to
         # accept. A host injecting into its own window needs no elevation.
-        spawn_windows(exe, dict(os.environ, __COMPAT_LAYER="RunAsInvoker", **env), stdout)
+        spawn_windows(exe, dict(os.environ, __COMPAT_LAYER="RunAsInvoker", **env), stdout, args)
     elif MACOS and exe.endswith(".app"):
         # Through LaunchServices, so the app is its own "responsible process"
         # and the Screen Recording / Accessibility grants given to it apply.
@@ -291,7 +298,7 @@ def op_start(req):
                 os.makedirs(full[var], exist_ok=True)
             full.update(extra)
             full = {k: v for k, v in full.items() if v != ""}
-        subprocess.Popen([exe], env=full, stdout=open(stdout, "w"), stderr=subprocess.STDOUT,
+        subprocess.Popen([exe, *args], env=full, stdout=open(stdout, "w"), stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, start_new_session=True, cwd=os.path.dirname(exe))
         env = full
 
@@ -930,11 +937,55 @@ def op_crashes(req):
     return {"now": now, "crashes": found}
 
 
+# ── waking (ADR 0193) ───────────────────────────────────────────────────────
+
+WAKE_PORT = 9
+
+
+def own_macs():
+    """The hardware addresses of this machine's network cards."""
+    if WINDOWS:
+        out = run(["getmac", "/FO", "CSV", "/NH"])
+    elif MACOS:
+        out = "\n".join(line for line in run(["ifconfig"]).splitlines() if "ether " in line)
+    else:
+        out = ""
+        for path in glob.glob("/sys/class/net/*/address"):
+            with open(path) as f:
+                out += f.read()
+    found = re.findall(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", out)
+    return sorted({m.lower().replace("-", ":") for m in found} - {"00:00:00:00:00:00"})
+
+
+def op_wake_listen(_):
+    """Notes every magic packet that reaches this machine from now on, in the
+    background and without the app, which is stopped meanwhile. A port below
+    1024 is root's on Linux."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("", WAKE_PORT))
+    heard = State.wake_heard = []
+
+    def listen():
+        while True:
+            packet = sock.recv(2048)
+            mac = packet[6:12]
+            if packet[:6] == b"\xff" * 6 and packet[6:102] == mac * 16:
+                heard.append(":".join("%02x" % b for b in mac))
+
+    threading.Thread(target=listen, daemon=True).start()
+    return {"port": WAKE_PORT}
+
+
+def op_wake_heard(_):
+    return {"heard": list(State.wake_heard), "own": own_macs()}
+
+
 OPS = {"hello": op_hello, "crashes": op_crashes, "start": op_start, "stop": op_stop, "alive": op_alive,
        "foreground": op_foreground, "hotkeys": op_hotkeys, "focus_window": op_focus_window,
        "press_keys": op_press_keys, "raise_exe": op_raise_exe, "keyboard_layout": op_keyboard_layout,
        "play_tone": op_play_tone, "set_resolution": op_set_resolution, "pilot": op_pilot, "log": op_log,
-       "motion": op_motion}
+       "motion": op_motion, "wake_listen": op_wake_listen, "wake_heard": op_wake_heard}
 
 
 def main():
@@ -955,7 +1006,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--launch"]:
         with open(sys.argv[2]) as f:
             spec = json.load(f)
-        spawn_windows(spec["exe"], dict(os.environ, **spec["env"]), spec["stdout"])
+        spawn_windows(spec["exe"], dict(os.environ, **spec["env"]), spec["stdout"], spec.get("args") or [])
     elif sys.argv[1:2] == ["--motion"]:
         run_motion(float(sys.argv[2]))
     elif sys.argv[1:2] == ["--query"]:

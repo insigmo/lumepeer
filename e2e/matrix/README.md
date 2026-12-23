@@ -18,6 +18,22 @@ pytest drives four machines through tauri-pilot. Every `[guest, host]` pair in
 | `mic` | `test_audio.py`: the guest turns its microphone on as the view's mic button does; at least a second of it has to reach the host, be played by the host's speakers and not be digital silence (a muted microphone, or one the OS keeps from the app, delivers exact zeros). The guest's real microphone is used: a guest machine without one, or a build without microphone capture (macOS), fails with that reason |
 | `vmware_typing` | win→beta only (`test_vmware.py`): with the `debian` VM in front in VMware on beta, a line of letters, capitals, digits, Ctrl/Alt chords and letters typed with Ctrl held reaches the VM byte for byte, read back from a raw-mode xterm inside it (`vm_recorder.sh`); once with the guest's grab off and once on, on a US and a Russian guest layout (ADR 0119). Injector changes need beta's LumepeerHelper on the e2e build: `helper-path.ps1 -To e2e`, and `-To installed` after |
 
+`test_parity.py` covers what the TailRemote parity plan added
+(`docs/tailremote-parity`). Its scenarios connect by themselves, because most of
+them restart an app:
+
+| test      | passes when                                                                                  |
+|-----------|----------------------------------------------------------------------------------------------|
+| `link` | the guest's app, started by a `lumepeer://` link, has the link's code in its connect form and dials nobody until Connect is pressed; then the host is asked (ADR 0192). Skipped for a Mac guest: it gets a link as an event, which the agent cannot send |
+| `wake` | the host's app is stopped, which is all a guest can see of a sleeping machine; the guest's check says so, its Wake sends the magic packet, and once the app is back the guest sees it (ADR 0193). The packet has to be heard by the host's machine when both have the same `lan` in the hosts file; otherwise its arrival is only reported. Such a pair does it with "LAN and VPN only" on when both apps have settings of their own: the port is the same after a restart there, where in the ordinary mode finding a restarted host takes a relay or the DHT |
+| `lan_only` | with "LAN and VPN only" switched on, an invite connects over a local path and no relay (ADR 0195). On Windows and macOS the e2e app shares its settings with the installed client, so those stay in the ordinary mode, and a pair with no Linux machine is skipped |
+| `codec` | the session is in H.265 when the guest decodes it and the host has `h265_encoder = true`, and in another codec once the guest says it cannot (ADR 0190, ADR 0199). A pair that cannot do H.265 has to name the codec it uses instead |
+| `virtual_display` | the guest asks for a display of 1368x912, sees it, makes it 1600x720 and gives it back (ADR 0197, ADR 0198). Only on a host with `virtual_display = true`: making one can install a driver or ask the person at the screen. Any other host has to say that it cannot, or the test is skipped |
+
+Not covered: a link handed to an app that is already running; waking through a
+third machine (unit tested in `crates/runtime`); a guest in a browser or on a
+phone, which do not exist yet.
+
 `guest->host` means the guest controls the host. The pairs are win↔mac, win↔linux,
 mac↔linux and win↔beta, in both directions.
 
@@ -31,7 +47,21 @@ python -m pytest e2e/matrix                   # the whole matrix
 python -m pytest e2e/matrix --only win,beta   # only pairs made of these machines
 python -m pytest e2e/matrix -k keys           # one scenario
 python -m pytest e2e/matrix/test_audio.py    # sound both ways, on a session of its own
+python -m pytest e2e/matrix/test_parity.py   # links, waking, LAN only, H.265, virtual display
 ```
+
+With no other machine at hand, two nodes inside WSL Debian run the parity
+scenarios, each with an X server, a home directory and an identity of its own
+(`wsl-node.sh`):
+
+```bash
+wsl -d Debian -u root -- bash e2e/matrix/build-linux.sh
+LUMEPEER_E2E_HOSTS=e2e/matrix/hosts-wsl.toml python -m pytest e2e/matrix/test_parity.py
+```
+
+It needs `xserver-xorg-core`, `xserver-xorg-video-dummy` and `dbus` there. Both
+nodes have one address and one network card, so this stand proves what the
+application does and not what a network does between two machines.
 
 Run `deploy.sh` again after every change to the app: each machine runs the build
 it was last given.

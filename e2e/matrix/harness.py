@@ -579,6 +579,14 @@ class Host:
     def wayland(self):
         return self.info.get("session") == "wayland"
 
+    @property
+    def own_settings(self):
+        """Whether the e2e app keeps its settings apart from an installed
+        client's. On Linux agent.py gives it data directories of its own. On
+        Windows and macOS the system names the folder, so a switch thrown
+        there is thrown for the installed client as well."""
+        return self.os == "linux"
+
     def describe(self):
         if self.down:
             return f"{self.name}=DOWN({self.down})"
@@ -599,7 +607,7 @@ class Host:
 
     # -- lifecycle --
 
-    def start(self, rust_log):
+    def start(self, rust_log, args=()):
         cfg = self.cfg
         self.agent = Agent(self.name, cfg.get("ssh"), cfg.get("python", "python" if self.os == "windows" else "python3"),
                            cfg.get("shell"))
@@ -607,7 +615,8 @@ class Host:
         if self.info.get("error"):
             raise HostError(self.info["error"])
         app = cfg["app"] if cfg.get("ssh") or cfg.get("shell") else str(REPO / cfg["app"])
-        self.agent.call("start", timeout=60, exe=app, rust_log=rust_log, env=cfg.get("env", {}))
+        self.agent.call("start", timeout=60, exe=app, rust_log=rust_log, env=cfg.get("env", {}),
+                        args=list(args))
         deadline = time.monotonic() + 45
         while True:
             answer = self.agent.call("pilot", method="ping")
@@ -652,6 +661,11 @@ class Host:
         self.agent.close()
         self.start(rust_log)
 
+    def restart(self, rust_log, args=()):
+        """The app stopped and started again, with `args` on its command line."""
+        self.stop()
+        self.start(rust_log, args)
+
     def stop(self):
         if self.agent:
             try:
@@ -674,6 +688,16 @@ class Host:
 
     def ipc(self, command, args=None):
         answer = self.js(IPC_JS % (json.dumps(command), json.dumps(args or {})))
+        if "err" in answer:
+            raise Refused(command, answer["err"], answer.get("detail", ""))
+        return answer["ok"]
+
+    def slow_ipc(self, command, args=None, timeout=60):
+        """`ipc` for a command that may take longer than the ten seconds the
+        pilot gives a script: started in the page, then asked for."""
+        self.js("(() => { window.__e2eSlow = null; %s.then((v) => { window.__e2eSlow = v; }); return true; })()"
+                % (IPC_JS % (json.dumps(command), json.dumps(args or {}))))
+        answer = self.wait(lambda: self.js("window.__e2eSlow"), timeout, f"'{command}' did not answer")
         if "err" in answer:
             raise Refused(command, answer["err"], answer.get("detail", ""))
         return answer["ok"]
@@ -947,7 +971,9 @@ def connect(guest, host, picture_timeout, remembered=None):
                     reset(guest)
                     time.sleep(1)
         else:
-            code = host.ipc("invite_create", {"args": {"role": "full_control"}})["code"]
+            # The first invite of a new endpoint waits for its public address,
+            # and where no relay answers that is longer than an eval may take.
+            code = host.slow_ipc("invite_create", {"args": {"role": "full_control"}})["code"]
             guest.ipc("invite_connect", {"args": {"ticket": code}})
 
         def pending():

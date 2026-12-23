@@ -739,6 +739,17 @@ impl ViewFeed {
     fn audio_heard(&self) -> bool {
         self.audio_in.snapshot().streams > 0
     }
+
+    /// Asks the host for an intra frame on this window's behalf.
+    fn ask_for_a_keyframe(&self, label: &str) {
+        if self
+            .reports
+            .try_send((self.peer, MediaReport::KeyframeNeeded))
+            .is_err()
+        {
+            tracing::debug!(peer = %label, "dropping a keyframe request: the actor is backed up");
+        }
+    }
 }
 
 /// Live view feeds by window label, shared between the actor and the IPC layer.
@@ -2503,6 +2514,12 @@ impl ActorHandle {
         // response, while the borrow is held — exactly as long as the clone
         // it replaces held it.
         let current = feed.slot.borrow();
+        if feed
+            .bitstream
+            .owes_worker_a_keyframe(&current, std::time::Instant::now())
+        {
+            feed.ask_for_a_keyframe(label);
+        }
         Ok(encode_view_response(
             slot_for_poll(&current, since_us),
             input,
@@ -2534,13 +2551,8 @@ impl ActorHandle {
     ) -> Result<Vec<u8>, ActorError> {
         let feed = self.view_feed(label)?;
         feed.bitstream.choose(DecodePath::Native);
-        if need_keyframe
-            && feed
-                .reports
-                .try_send((feed.peer, MediaReport::KeyframeNeeded))
-                .is_err()
-        {
-            tracing::debug!(peer = %label, "dropping a keyframe request: the actor is backed up");
+        if need_keyframe {
+            feed.ask_for_a_keyframe(label);
         }
         let (frames, desync) = feed
             .bitstream
@@ -7000,7 +7012,7 @@ impl Actor {
     /// merely vanished would be waited for by its guests until their idle
     /// timeout. The invites handed out so far still claim; what they carry is
     /// brought up to date by the next look at the invite
-    /// ([`Self::invite_is_outdated`]).
+    /// ([`invite_is_outdated`]).
     fn on_endpoint_rebound(
         &mut self,
         lan_only: bool,
@@ -15043,7 +15055,7 @@ impl Actor {
             && ticket.allowed_request == role
             && !ticket.is_expired_at(now)
         {
-            if !self.invite_is_outdated(&ticket) {
+            if !invite_is_outdated(&ticket, &self.endpoint.addr(), self.endpoint.is_lan_only()) {
                 let _ = reply.send(Ok(live));
                 return;
             }
@@ -15144,24 +15156,6 @@ impl Actor {
                 })
                 .await;
         });
-    }
-
-    /// Whether the live invite no longer says where this machine is
-    /// (ADR 0195).
-    ///
-    /// In the LAN/VPN-only mode that is any address it lacks, since nothing
-    /// but the invite tells a guest on a VPN where to look, and any mention of
-    /// a public server. In the public mode it is an invite of the other mode,
-    /// or one issued before a relay was reached.
-    fn invite_is_outdated(&self, ticket: &InviteTicket) -> bool {
-        let now = self.endpoint.addr();
-        if !self.endpoint.is_lan_only() {
-            return ticket.is_lan_only() && now.relay_urls().next().is_some();
-        }
-        !ticket.is_lan_only()
-            || ticket
-                .endpoint_addr()
-                .is_ok_and(|said| now.addrs.iter().any(|addr| !said.addrs.contains(addr)))
     }
 
     /// Host side: signs, registers and stores the invite for `invite_id`.
@@ -20502,6 +20496,28 @@ pub fn address_book_path() -> Option<std::path::PathBuf> {
         return None;
     };
     Some(dir.join("address_book.json"))
+}
+
+/// Whether `ticket`, the live invite, no longer says where this machine is,
+/// which is at `now` (ADR 0195).
+///
+/// An invite that names no relay is outdated by any address it lacks, a
+/// relay's included: a relay is what would lead a guest to a machine that
+/// moved. That holds in the public mode too, for an invite of the other mode
+/// and for one issued where no relay answers, whether or not it also carries
+/// the obfuscated transport's address. Waiting for a relay there left the
+/// port of an endpoint that was gone in the invite for good. An invite that
+/// does name a relay stays as it is in the public mode, whatever port this
+/// run got (ADR 0062); in the LAN/VPN-only one any public server in it is one
+/// too many.
+fn invite_is_outdated(ticket: &InviteTicket, now: &iroh::EndpointAddr, lan_only: bool) -> bool {
+    if lan_only && !ticket.is_lan_only() {
+        return true;
+    }
+    ticket.endpoint_addr().is_ok_and(|said| {
+        said.relay_urls().next().is_none()
+            && now.addrs.iter().any(|addr| !said.addrs.contains(addr))
+    })
 }
 
 /// Where the live invite of the host signing with `host` is remembered across
@@ -28081,6 +28097,55 @@ mod tests {
         .await;
     }
 
+    /// ADR 0195, ADR 0062: which invites the host shows as they are and which
+    /// it brings up to date first.
+    #[test]
+    fn an_invite_is_outdated_by_what_it_cannot_make_up_for() {
+        let secret = iroh::SecretKey::generate();
+        let identity = SigningKey::from_bytes(&secret.to_bytes());
+        let at =
+            |ip: &str| iroh::EndpointAddr::new(secret.public()).with_ip_addr(ip.parse().unwrap());
+        let relay: iroh::RelayUrl = "https://relay.example".parse().unwrap();
+        let issue = |addr: &iroh::EndpointAddr, obfuscated: Option<std::net::SocketAddr>| {
+            InviteTicket::issue_with_id(
+                &identity,
+                addr,
+                Role::ViewOnly,
+                unix_now(),
+                [7; lumepeer_net::ticket::INVITE_ID_BYTES],
+                obfuscated,
+                obfuscated.map(|_| [9; 32]),
+            )
+            .unwrap()
+        };
+        let invite = |addr: &iroh::EndpointAddr| issue(addr, None);
+        let old = at("192.168.1.5:47811");
+        let new = at("192.168.1.5:53277");
+        let (lan, public) = (true, false);
+
+        // Local addresses only: the port of an endpoint that is gone.
+        assert!(invite_is_outdated(&invite(&old), &new, public));
+        assert!(invite_is_outdated(&invite(&old), &new, lan));
+        assert!(!invite_is_outdated(&invite(&old), &old, public));
+        assert!(!invite_is_outdated(&invite(&old), &old, lan));
+        // What a host issues where no relay answers but its public address is
+        // known: the obfuscated transport does not make up for the port.
+        let punched = Some("203.0.113.9:40000".parse().unwrap());
+        assert!(invite_is_outdated(&issue(&old, punched), &new, public));
+        assert!(!invite_is_outdated(&issue(&old, punched), &old, public));
+        assert!(invite_is_outdated(&issue(&old, punched), &old, lan));
+        // An address that went away leaves the others good.
+        let two = old.clone().with_ip_addr("10.0.0.2:47811".parse().unwrap());
+        assert!(!invite_is_outdated(&invite(&two), &old, public));
+        // A relay was reached since.
+        let relayed = old.clone().with_relay_url(relay.clone());
+        assert!(invite_is_outdated(&invite(&old), &relayed, public));
+        // With a relay in it, the code a guest saved does not change.
+        let moved = new.with_relay_url(relay);
+        assert!(!invite_is_outdated(&invite(&relayed), &moved, public));
+        assert!(invite_is_outdated(&invite(&relayed), &old, lan));
+    }
+
     /// An actor in the LAN/VPN-only mode, bound the way the application binds
     /// it, with the obfuscated transport offered as it is there.
     async fn lan_only_actor(hosting: bool) -> ActorHandle {
@@ -29999,6 +30064,50 @@ mod tests {
             .unwrap();
         announced_encoders(&guest, &label, EncoderChoice::Av1Software).await;
         assert!(first_frame_in(&guest, &label, MediaCodec::Av1).await.0);
+    }
+
+    /// ADR 0162: a window that moves its picture to the decoder worker after
+    /// the opening keyframe has gone to its own decoder asks for another one.
+    /// On a screen that does not change nothing else would ever arrive, and
+    /// the window stayed empty until something on the host moved.
+    #[cfg(feature = "encode-aom")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn moving_to_the_worker_on_a_still_screen_brings_another_keyframe() {
+        if !software_av1_runs_here() {
+            return;
+        }
+        let (_host, guest, label, _endpoints) = software_av1_pair(
+            Box::new(StillCapturer::new((640, 360), true, true)),
+            vec![MediaCodec::H264.to_wire()],
+        )
+        .await;
+        first_frame_in(&guest, &label, MediaCodec::Av1).await;
+        let arrived = || guest.view_media_stats(&label).unwrap().frames;
+        // The screen is still, so the stream goes quiet.
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        let mut settled = arrived();
+        let mut since = tokio::time::Instant::now();
+        while since.elapsed() < Duration::from_secs(1) {
+            guest.view_chunk(&label, false).await.unwrap();
+            if arrived() != settled {
+                settled = arrived();
+                since = tokio::time::Instant::now();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a still screen kept sending frames"
+            );
+        }
+
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        while arrived() == settled {
+            guest.view_frame(&label, 0).unwrap();
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no frame came for the worker to start from"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// The codec the host's own diagnostics name for its one guest.

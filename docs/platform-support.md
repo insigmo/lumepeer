@@ -1,4 +1,65 @@
-# Platform support: Raspberry Pi (arm64) and ChromeOS (Crostini)
+# Platform support
+
+What Lumepeer does on each system, as of 2026-12-23 (master `544709b`), and
+after the tables the notes from particular hardware: Raspberry Pi, ChromeOS and
+FreeBSD.
+
+How to read the tables:
+
+- **yes** — in the released build, and it has worked on a real machine or a
+  virtual one;
+- **unproven** — in the released build, with tests, but nobody has seen it work
+  on such a machine;
+- **no** — not there, or the system does not allow it. The application says so
+  instead of failing silently.
+
+A number in brackets is the ADR with the reasons and the details.
+
+## Clients
+
+| Client | Hosts (is controlled) | Guests (controls) | State |
+|---|---|---|---|
+| Windows 10 and 11, x64 | yes | yes | released |
+| Windows on Arm | unproven | unproven | released, never run on such a computer |
+| macOS on Intel | yes | yes | released; tried on a virtual machine without Metal |
+| macOS on Apple silicon | unproven | unproven | released; CI builds and tests it, no session has been held on one |
+| Linux x86-64 (deb, rpm, AppImage) | yes | yes | released |
+| Linux Arm64, Raspberry Pi included | see [Raspberry Pi](#raspberry-pi-45-arm64-raspberry-pi-os-64-bit) | unproven | released |
+| Web browser | never | not yet | parity batch 13, on the decision of ADR 0200 |
+| Android | never | not yet | parity batch 12 |
+| iPhone and iPad | never | not yet | parity batch 14, needs an Apple Developer Program account |
+| FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
+
+Phones, tablets and browsers are planned as guests only.
+
+## What a host can do
+
+| | Windows | macOS with Metal | macOS without Metal (a VM) | Linux, X11 | Linux, Wayland |
+|---|---|---|---|---|---|
+| Picture of the screen | yes | unproven | yes (0185) | yes | yes, where the desktop's portal can share the screen; otherwise it says so (0166) |
+| Asks at the screen first | no | once, Screen Recording and Accessibility | the same | no | once, then the portal remembers (0160) |
+| Mouse and keyboard | yes | unproven | yes | yes | yes |
+| Sound of the computer | yes (0137, 0147) | unproven (0156) | no (0185) | yes | yes |
+| Hardware H.264 | yes, Media Foundation | unproven, VideoToolbox (0066) | no | VA-API (0040) | VA-API, zero-copy where the portal gives DMA-BUF (0088, 0161) |
+| Hardware H.265 | yes (0190) | unproven, Apple silicon (0199) | no | no (0199) | no (0199) |
+| AV1 | yes, in software where there is no hardware encoder (0141) | in software | in software | in software | in software |
+| Virtual display (0197, 0198) | x64 only; proven on Windows Server, not on Windows 10 or 11 | unproven, a private interface of macOS | no | only with an unused `VIRTUAL*` or `DUMMY*` output; proven on Xorg with `dummy` | unproven on GNOME and KDE Plasma 6; no on Sway, Hyprland, Cinnamon |
+| Sign-in screen, before anybody logs in | yes (0126, 0169) | unproven (0151) | unproven (0151) | unproven (0151) | unproven (0151) |
+| UAC prompt and lock screen in the picture | yes (0056, 0133) | — | — | — | — |
+| Terminal, files, tunnels, chat | yes | unproven | yes | yes | yes |
+
+## What every desktop client has
+
+| | Note |
+|---|---|
+| Invite as a code, a link and a QR code (0192) | The https form of the link opens a page that is published only once GitHub Pages is switched on for the repository; the `lumepeer://` form needs no page |
+| Waking a saved computer, by itself or through another one on its network (0193) | The packet has been seen to arrive. No sleeping computer has been woken with it yet |
+| "LAN and VPN only" (0195) | CI checks that no outside address and no DNS name is contacted |
+| `lumepeer-cli` and [SKILL.md](../SKILL.md) (0194) | Not tried on macOS |
+| Touch gestures and the data-saver preset (0196) | Tried with emulated touches, not on a touch screen |
+| Interface in 13 languages | One of them right to left |
+
+## Raspberry Pi and ChromeOS: the notes
 
 Written for gap-tasks/05 (`docs/gap-tasks/05-packaging-arm-chromeos-freebsd.md`,
 backlog item 10). FreeBSD is covered separately in
@@ -240,11 +301,10 @@ Encoder config used: the workspace defaults (`EncoderConfig::default()`) —
 30 fps target, 8000 kbps target bitrate, H.264, exactly what a fresh session
 starts at before ABR adjusts it.
 
-```
-PLACEHOLDER_PI_BENCH_RESULT
-```
-
-**Recommended profile for Pi-class hardware:** PLACEHOLDER_PROFILE_RECOMMENDATION
+**The numbers were never written down**, so there is no recommended profile for
+a Pi. A new measurement has to start over: `openh264` has since left the
+product, and libaom is its one software encoder
+([ADR 0162](adr/0162-libaom-is-the-one-software-codec-and-a-host-follows-its-guests-screen.md)).
 
 ### What is explicitly refused
 
