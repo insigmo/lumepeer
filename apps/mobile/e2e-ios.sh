@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Starts a simulated iPhone with the simulator build of the application in it
+# and goes through it with e2e.mjs, against a host with a synthetic screen on
+# this Mac. Leaves screenshots and logs in e2e-out. For mobile.yml.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export E2E_BUNDLE=io.insigmo.lumepeer
+rig=tools/browser-spike/rig/target/release/browser-spike-rig
+out=e2e-out
+mkdir -p "${out}"
+app="$(find apps/mobile/src-tauri/gen/apple/build -name '*.app' -maxdepth 3 | head -1)"
+[ -n "${app}" ] || { echo "no application was built"; exit 1; }
+
+E2E_UDID="$(xcrun simctl list devices available --json \
+  | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')"
+export E2E_UDID
+xcrun simctl boot "${E2E_UDID}"
+
+export LUMEPEER_RELAY_URL="http://127.0.0.1:3340"
+printf 'enable_relay = true\nhttp_bind_addr = "127.0.0.1:3340"\nenable_metrics = false\n' > "${out}/relay.toml"
+iroh-relay --dev --config-path "${out}/relay.toml" > "${out}/relay.log" 2>&1 &
+appium > "${out}/appium.log" 2>&1 &
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+sleep 1
+"${rig}" host --film --talk 900 > "${out}/code.txt" 2> "${out}/host.log" &
+for _ in $(seq 60); do grep -q lumepeer1 "${out}/code.txt" && break; sleep 0.5; done
+code="$(head -1 "${out}/code.txt")"
+[ -n "${code}" ] || { echo "no host"; cat "${out}/host.log"; exit 1; }
+
+xcrun simctl bootstatus "${E2E_UDID}"
+xcrun simctl install "${E2E_UDID}" "${app}"
+xcrun simctl spawn "${E2E_UDID}" log stream --level debug \
+  --predicate 'process == "Lumepeer"' > "${out}/device.log" 2>&1 &
+status=0
+node apps/mobile/e2e.mjs http://127.0.0.1:4723 "${code}" "${out}" --linked || status=$?
+echo '--- the host'
+tail -20 "${out}/host.log"
+[ "${status}" -eq 0 ] || exit "${status}"
+
+# What the application says it did, from outside of it.
+data="$(xcrun simctl get_app_container "${E2E_UDID}" "${E2E_BUNDLE}" data)"
+ls -l "${data}/Documents" | tee "${out}/documents.txt"
+grep -q from-the-host "${out}/documents.txt"

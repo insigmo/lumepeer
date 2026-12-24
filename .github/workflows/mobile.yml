@@ -6,7 +6,7 @@ name: mobile
 # not start says nothing about the release.
 on:
   push:
-    branches: ["master", "parity/12-android"]
+    branches: ["master", "parity/14-ios"]
     paths: &paths
       - "apps/mobile/**"
       - "apps/desktop/src/mobile/**"
@@ -77,5 +77,47 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-screens
+          path: e2e-out
+          if-no-files-found: ignore
+
+  # The same application on a simulated iPhone (ADR 0204). There is no Apple
+  # account, so nothing here is signed or published.
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tools/browser-spike/rig -> target
+      - name: The host and a relay
+        run: |
+          cargo build --release --manifest-path tools/browser-spike/rig/Cargo.toml
+          command -v iroh-relay || cargo install iroh-relay --version 1.3.0 --locked --features server
+      # The Xcode project is generated and not kept: nothing in it is ours. The
+      # page goes without its policy, which would forbid what Appium runs.
+      - name: The application
+        run: |
+          npm install --prefix apps/desktop
+          cd apps/mobile
+          npm install
+          npx tauri ios init --ci
+          npx tauri ios build --debug --target aarch64-sim --ci \
+            --config '{"app":{"security":{"csp":null}}}'
+      - name: Appium
+        run: |
+          npm install --global appium@3
+          appium driver install xcuitest
+      - run: bash apps/mobile/e2e-ios.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-screens
           path: e2e-out
           if-no-files-found: ignore

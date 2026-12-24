@@ -1,0 +1,169 @@
+// How e2e.mjs reaches into the application's page: over the devtools protocol
+// of a Chromium WebView (Android, Windows), or through Appium, the one way into
+// a WebView on an iPhone. Both give the same handful of functions.
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const TRIES = 60;
+
+/** Asks once a second until there is an answer. */
+async function patiently(what, ask) {
+  for (let left = TRIES; left > 0; left -= 1) {
+    const got = await ask().catch(() => undefined);
+    if (got) {
+      return got;
+    }
+    await wait(1000);
+  }
+  throw new Error(`no ${what}`);
+}
+
+/** The devtools protocol at `address`. */
+export async function devtools(address) {
+  const page = await patiently('page to attach to', async () => {
+    const pages = await (await fetch(`${address}/json`)).json();
+    return pages.find(({ type, url }) => type === 'page' && url.includes('tauri'));
+  });
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  const pending = new Map();
+  let id = 0;
+  const heard = {
+    'Runtime.exceptionThrown': ({ exceptionDetails }) => exceptionDetails.exception?.description,
+    'Runtime.consoleAPICalled': ({ args }) =>
+      args.map((arg) => arg.value ?? arg.description).join(' '),
+    'Log.entryAdded': ({ entry }) => entry.text,
+  };
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    pending.get(message.id)?.(message);
+    pending.delete(message.id);
+    if (message.method in heard) {
+      console.log('  page:', heard[message.method](message.params));
+    }
+  };
+  const call = (method, params = {}) =>
+    new Promise((resolve) => {
+      id += 1;
+      pending.set(id, resolve);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  for (const domain of ['Runtime', 'Log', 'Page']) {
+    await call(`${domain}.enable`);
+  }
+
+  async function evaluate(expression) {
+    const { result } = await call('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (result?.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description ?? 'the page threw');
+    }
+    return result?.result?.value;
+  }
+  const middle = (selector) =>
+    evaluate(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+
+  return {
+    evaluate,
+    /** A real click, which is what a WebView wants before sound. */
+    async click(selector) {
+      const at = await middle(selector);
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+      }
+    },
+    async touch(selector) {
+      const at = await middle(selector);
+      await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+      await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    },
+    write: (_selector, text) => call('Input.insertText', { text }),
+    async screenshot() {
+      const { result } = await call('Page.captureScreenshot');
+      return result.data;
+    },
+    close: async () => socket.close(),
+  };
+}
+
+/**
+ * Appium at `address`, driving the application `bundle` in the simulator
+ * `udid`, opened by `link`. The page has to be built without its content
+ * security policy, which forbids what Appium runs scripts with.
+ */
+export async function appium(address, { bundle, udid, link }) {
+  const ask = async (method, path, body) => {
+    const answer = await fetch(`${address}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    const { value } = await answer.json();
+    if (!answer.ok) {
+      throw new Error(`${path}: ${value.message}`);
+    }
+    return value;
+  };
+  await patiently('Appium', () => ask('GET', '/status'));
+  const { sessionId } = await ask('POST', '/session', {
+    capabilities: {
+      alwaysMatch: {
+        platformName: 'iOS',
+        'appium:automationName': 'XCUITest',
+        'appium:udid': udid,
+        'appium:bundleId': bundle,
+        // A tap by the system and not an event made by a script.
+        'appium:nativeWebTap': true,
+        'appium:noReset': true,
+        'appium:wdaLaunchTimeout': 300_000,
+        'appium:newCommandTimeout': 300,
+      },
+    },
+  });
+  const at = `/session/${sessionId}`;
+  await ask('POST', `${at}/execute/sync`, {
+    script: 'mobile: deepLink',
+    args: [{ url: link, bundleId: bundle }],
+  });
+  const name = await patiently('page to attach to', async () =>
+    (await ask('GET', `${at}/contexts`)).find((context) => context.startsWith('WEBVIEW')),
+  );
+  await ask('POST', `${at}/context`, { name });
+  await ask('POST', `${at}/timeouts`, { script: 60_000 });
+
+  const element = async (selector) =>
+    Object.values(await ask('POST', `${at}/element`, { using: 'css selector', value: selector }))[0];
+  const click = async (selector) =>
+    ask('POST', `${at}/element/${await element(selector)}/click`, {});
+
+  return {
+    async evaluate(expression) {
+      const body = expression.startsWith('{') ? expression : `{ return (${expression}); }`;
+      const { value, error } = await ask('POST', `${at}/execute/async`, {
+        script: `const done = arguments[arguments.length - 1];
+          (async () => ${body})().then(
+            (value) => done({ value: value === undefined ? null : value }),
+            (error) => done({ error: String(error) }));`,
+        args: [],
+      });
+      if (error) {
+        throw new Error(error);
+      }
+      return value ?? undefined;
+    },
+    click,
+    touch: click,
+    write: async (selector, text) =>
+      ask('POST', `${at}/element/${await element(selector)}/value`, { text }),
+    screenshot: () => ask('GET', `${at}/screenshot`),
+    close: () => ask('DELETE', at),
+  };
+}

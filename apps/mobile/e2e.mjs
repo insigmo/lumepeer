@@ -9,72 +9,25 @@
 //
 // On a phone or an emulator the address is what `adb forward tcp:9222
 // localabstract:webview_devtools_remote_<pid>` leads to. In a window on Windows
-// it is the port of WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
+// it is the port of WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. With E2E_UDID, a
+// simulator, and E2E_BUNDLE, the application in it, the address is Appium's.
 //
 // What the host received is on the rig's stderr.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
+import { appium, devtools } from './e2e-drivers.mjs';
 
 const [address, code, shots, linked] = process.argv.slice(2);
 const MEASURE_MS = 10_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = 0;
 
-async function attach() {
-  for (let left = 60; ; left -= 1) {
-    try {
-      const pages = await (await fetch(`${address}/json`)).json();
-      const page = pages.find(({ type, url }) => type === 'page' && url.includes('tauri'));
-      if (page) {
-        return page.webSocketDebuggerUrl;
-      }
-    } catch {
-      // The WebView is not up yet.
-    }
-    if (left === 0) {
-      throw new Error('no page to attach to');
-    }
-    await wait(1000);
-  }
-}
-
-const socket = new WebSocket(await attach());
-await new Promise((resolve, reject) => {
-  socket.onopen = resolve;
-  socket.onerror = reject;
-});
-const pending = new Map();
-let id = 0;
-socket.onmessage = ({ data }) => {
-  const message = JSON.parse(data);
-  pending.get(message.id)?.(message);
-  pending.delete(message.id);
-  if (message.method === 'Runtime.exceptionThrown') {
-    console.log('  page:', message.params.exceptionDetails.exception?.description);
-  } else if (message.method === 'Runtime.consoleAPICalled') {
-    console.log('  page:', ...message.params.args.map((arg) => arg.value ?? arg.description));
-  } else if (message.method === 'Log.entryAdded') {
-    console.log('  page:', message.params.entry.text);
-  }
-};
-const call = (method, params = {}) =>
-  new Promise((resolve) => {
-    id += 1;
-    pending.set(id, resolve);
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-
-async function evaluate(expression) {
-  const { result } = await call('Runtime.evaluate', {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (result?.exceptionDetails) {
-    throw new Error(result.exceptionDetails.exception?.description ?? 'the page threw');
-  }
-  return result?.result?.value;
-}
+const { E2E_UDID: udid, E2E_BUNDLE: bundle } = process.env;
+const page = udid
+  ? await appium(address, { udid, bundle, link: `lumepeer://c#${code}` })
+  : await devtools(address);
+const { evaluate } = page;
 
 async function until(what, expression, ms = 30_000) {
   const started = Date.now();
@@ -93,30 +46,25 @@ async function until(what, expression, ms = 30_000) {
 
 async function shoot(name) {
   if (shots) {
-    const { result } = await call('Page.captureScreenshot');
-    await writeFile(join(shots, `${name}.png`), Buffer.from(result.data, 'base64'));
+    await writeFile(join(shots, `${name}.png`), Buffer.from(await page.screenshot(), 'base64'));
   }
 }
 
-/** A real click, which is what a WebView wants before sound. */
 async function click(selector) {
-  const at = await until(
+  const there = await until(
     `${selector} to click`,
-    `(() => {
-      const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
-      return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
-    })()`,
+    `document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().width > 0`,
   );
-  if (at) {
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
-    }
+  if (there) {
+    await page.click(selector);
   }
 }
 
-await call('Runtime.enable');
-await call('Log.enable');
-await call('Page.enable');
+async function finish(status) {
+  await page.close();
+  process.exit(status);
+}
+
 await evaluate(`{
   window.pictures = [];
   const { decode } = VideoDecoder.prototype;
@@ -141,7 +89,7 @@ await click('[data-testid=mobile-connect]');
 await until('the picture', `!document.querySelector('#view').hidden && window.pictures.length > 5`, 60_000);
 if (failed > 0) {
   await shoot('failed');
-  process.exit(1);
+  await finish(1);
 }
 await wait(3000);
 await shoot('2-picture');
@@ -182,25 +130,24 @@ const measured = await evaluate(`(async () => {
 console.log(JSON.stringify(measured));
 
 // A finger, which `view-touch.ts` turns into a click, and a key.
-const middle = await evaluate(`(() => {
-  const box = document.querySelector('#screen').getBoundingClientRect();
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-})()`);
-await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [middle] });
-await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+await page.touch('#screen');
 await wait(500);
-const paste = { key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 2 };
 const clipboard = (command, args = '') =>
   `window.__TAURI_INTERNALS__.invoke('plugin:clipboard-manager|${command}', {${args}})`;
 await until('the host clipboard is here', `${clipboard('read_text')}.then((text) => text === 'copied on the host')`);
 await evaluate(clipboard('write_text', `text: 'copied on the phone'`));
-await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...paste });
-await call('Input.dispatchKeyEvent', { type: 'keyUp', ...paste });
+await evaluate(`{
+  for (const type of ['keydown', 'keyup']) {
+    document.dispatchEvent(
+      new KeyboardEvent(type, { bubbles: true, key: 'v', code: 'KeyV', ctrlKey: true }),
+    );
+  }
+}`);
 
 await click('[data-testid=toolbar-chat]');
 await until('the host wrote', `document.querySelector('#chat-panel').textContent.includes('Hello from the host')`);
 await click('.chat-input');
-await call('Input.insertText', { text: 'Hello from the phone' });
+await page.write('.chat-input', 'Hello from the phone');
 await click('.chat-send');
 await until('the phone wrote', `document.querySelector('.chat-out')?.textContent.includes('Hello from the phone')`);
 
@@ -232,4 +179,4 @@ await click('[data-testid=mobile-connect]');
 await until('a second session', `document.querySelector('#view') && !document.querySelector('#view').hidden`, 60_000);
 await shoot('5-again');
 console.log(failed === 0 ? 'all of it works' : `${failed} did not work`);
-process.exit(failed === 0 ? 0 : 1);
+await finish(failed === 0 ? 0 : 1);
