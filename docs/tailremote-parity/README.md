@@ -142,8 +142,8 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 | Только LAN и VPN | сделано, [ADR 0195](../adr/0195-a-machine-can-keep-to-its-lan-and-vpn.md) | `ci/check-lan-only-contacts.py` под `strace`, e2e `lan_only` | сеанс через Tailscale с замером кадров |
 | README на языках | сделано, 12 переводов | `ci/check-readmes.mjs` | — |
 | Тач, модификаторы, экономия трафика | сделано, [ADR 0196](../adr/0196-touch-input-and-a-data-saver-preset.md) | тесты, эмуляция касаний в браузере | настоящий сенсорный экран |
-| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg | GNOME, KDE, настоящий Mac, Windows 10 и 11 |
-| Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` пока прошёл только с AV1 | сеанс с хоста на Mac |
+| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg, живой сеанс с beta (Windows 11) | GNOME, KDE, настоящий Mac, Windows 10 |
+| Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | нет, пачка 13; путь выбран в [ADR 0200](../adr/0200-the-browser-guest-is-iroh-in-wasm.md) | прототип между двумя машинами | — |
 | Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
 
@@ -167,8 +167,12 @@ HEVC на Linux закрывает пачка 17, HDR10 на Windows — пач�
 - `virtual_display`: экраны 1368x912 и 1600x720 созданы, показаны гостю и
   убраны на Linux с X11. Windows, GNOME и KDE сценарий не проходили.
 
-Не запускались: пара этого компьютера с beta, виртуальные машины Debian и
-macOS, Raspberry Pi (последние три в тот день не отвечали).
+В тот же день на паре «этот компьютер → beta» (Windows 11) прошли `link`,
+`wake`, `codec` (H.265 и H.264) и `virtual_display`; `lan_only` на Windows
+пропускается. Этот прогон нашёл ошибку с размером картинки в H.265 (ADR 0190).
+
+Не запускались: виртуальные машины Debian и macOS, Raspberry Pi (в тот день не
+отвечали).
 
 Прогон нашёл две ошибки приложения, обе исправлены:
 
@@ -221,7 +225,6 @@ macOS, Raspberry Pi (последние три в тот день не отве�
 |---|---|---|
 | Включить GitHub Pages для `insigmo/lumepeer` (ветка `gh-pages` или `/docs`) | 01, 13 | до слияния 01 |
 | Решить судьбу ветки `h265` (её push = релиз) | 09 | до старта 09 |
-| Согласие поставить драйвер виртуального дисплея на beta для проверки вживую | 08 | когда угодно |
 | Ключ подписи Android (создаётся один раз, хранится как ключи macOS, ADR 0128) | 12 | до первого релиза APK |
 | Аккаунт Google Play — по желанию, APK в релизах работает и без него | 12 | когда угодно |
 | Apple Developer Program | 14 | до старта 14 |

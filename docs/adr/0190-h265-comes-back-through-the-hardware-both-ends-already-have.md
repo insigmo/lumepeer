@@ -101,6 +101,11 @@ WebView2 158 answered a 1920x1080 picture cropped to 1280x720; it reads the
 size of H.264 for itself. `hevcPictureSize` reads it from the stream's
 sequence parameter set.
 
+The decoder keeps to the size it was told. Until 2026-12-24 it was told once,
+so when the host's screen changed its resolution, or the guest went to another
+monitor, the window stayed with a picture of the old size. A key frame of
+another size now gets a decoder of its own.
+
 **It is behind the `h265` feature, and the Windows x86-64 release is built
 with it** (`release.yml`, `Taskfile.yml`). The other five release targets —
 Linux x86-64 and Arm, macOS Intel and Apple silicon, Windows Arm — are built

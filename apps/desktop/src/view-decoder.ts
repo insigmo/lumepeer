@@ -594,6 +594,8 @@ export class NativeDecoder {
    * so the very first keyframe of a session is never mistaken for a change.
    */
   #codec: WireCodec | null = null;
+  /** The size the current decoder was told, which only H.265 needs. */
+  #size: ReturnType<typeof hevcPictureSize> = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -662,6 +664,9 @@ export class NativeDecoder {
     let needKeyframe = false;
     let failed = false;
     for (const frame of frames) {
+      if (this.#decoder && !this.#broken && frame.keyframe && this.#outgrown(frame)) {
+        this.reset();
+      }
       if (!this.#decoder) {
         if (!frame.keyframe) {
           // Nothing to decode this against.
@@ -685,6 +690,22 @@ export class NativeDecoder {
     return { painted: this.#painted, needKeyframe, failed };
   }
 
+  /**
+   * Whether this keyframe is of another size than the decoder was told. It
+   * keeps painting in the size it was told, whatever the stream says later:
+   * the host's new resolution, or another monitor, never reached the window.
+   */
+  #outgrown(keyframe: ChunkFrame): boolean {
+    if (this.#codec !== WireCodec.H265) {
+      return false;
+    }
+    const size = hevcPictureSize(keyframe.data);
+    return (
+      size !== null &&
+      (size.codedWidth !== this.#size?.codedWidth || size.codedHeight !== this.#size.codedHeight)
+    );
+  }
+
   /** Builds a decoder for the stream this keyframe describes. */
   #configure(keyframe: ChunkFrame): boolean {
     const codec = configStringFor(this.#codec ?? WireCodec.H264, keyframe);
@@ -693,8 +714,8 @@ export class NativeDecoder {
       // this expects; the next one will carry it.
       return false;
     }
-    const size = this.#codec === WireCodec.H265 ? hevcPictureSize(keyframe.data) : {};
-    if (!size) {
+    this.#size = this.#codec === WireCodec.H265 ? hevcPictureSize(keyframe.data) : null;
+    if (this.#codec === WireCodec.H265 && !this.#size) {
       return false;
     }
     try {
@@ -706,7 +727,7 @@ export class NativeDecoder {
       });
       decoder.configure({
         codec,
-        ...size,
+        ...this.#size,
         // The whole point: no reordering window, emit each picture as soon as
         // it is decoded rather than waiting to see whether a later one comes
         // first. There are no B-frames in this stream (the host disables

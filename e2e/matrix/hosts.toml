@@ -44,6 +44,8 @@ python = "python"
 app = "AppData/Local/lumepeer-e2e/app/lumepeer-desktop.exe"
 # Measured in ADR 0190.
 h265_encoder = true
+# Allowed by its owner; the driver is on it since 2026-12-24 (ADR 0198).
+virtual_display = true
 
 [hosts.mac]
 os = "macos"
