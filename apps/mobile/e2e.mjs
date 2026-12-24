@@ -50,10 +50,19 @@ async function shoot(name) {
   }
 }
 
+/** Clicks what has come to rest: a phone's keyboard moves the page as it goes. */
 async function click(selector) {
   const there = await until(
     `${selector} to click`,
-    `document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().width > 0`,
+    `(async () => {
+      const place = () => {
+        const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+        return box?.width > 0 ? [box.x, box.y, innerHeight].join() : null;
+      };
+      const before = place();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return before !== null && before === place();
+    })()`,
   );
   if (there) {
     await page.click(selector);
