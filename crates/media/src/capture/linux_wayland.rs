@@ -78,6 +78,11 @@ pub struct WaylandPortalCapturer {
     /// portal's dialog.
     #[cfg(feature = "capture-portal")]
     negotiating: Option<std::sync::mpsc::Receiver<Result<portal::PortalHandle>>>,
+    /// Whether the last handshake brought no picture. It answers once, and
+    /// nobody runs another one while a guest is still counted as watching, so
+    /// everybody who asks until then has to hear the same answer.
+    #[cfg(feature = "capture-portal")]
+    refused: bool,
     /// Where the portal's grant is kept between handshakes (ADR 0160).
     #[cfg(feature = "capture-portal")]
     grant: portal::RememberedGrant,
@@ -200,6 +205,22 @@ impl WaylandPortalCapturer {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
     }
 
+    /// What a handshake that brought no picture means for the guest.
+    ///
+    /// A desktop with no portal to capture through says so itself (ADR 0166).
+    /// Everything else, from a dismissed dialog to a portal that answered
+    /// "didn't succeed", is this screen not being handed over for as long as
+    /// this guest watches. The reason stays here, in the log.
+    #[cfg(feature = "capture-portal")]
+    fn refuse(&mut self, error: MediaError) -> MediaError {
+        if matches!(error, MediaError::CaptureUnsupported(_)) {
+            return error;
+        }
+        tracing::warn!(%error, "the portal gave no picture of this screen");
+        self.refused = true;
+        MediaError::PermissionDenied
+    }
+
     /// The virtual display's handshake as far as it has got: its session
     /// takes over the moment it is granted.
     #[cfg(feature = "capture-portal")]
@@ -246,6 +267,7 @@ impl ScreenCapturer for WaylandPortalCapturer {
                 return self.start_stream();
             }
             // `next_frame` picks up the answer.
+            self.refused = false;
             if self.negotiating.is_none() {
                 self.negotiating = Some(negotiate_apart(
                     self.grant.clone(),
@@ -279,13 +301,22 @@ impl ScreenCapturer for WaylandPortalCapturer {
             };
             if let Some(answer) = answer {
                 self.negotiating = None;
-                let handle = answer.map_err(|_| {
-                    MediaError::CaptureUnavailable(
-                        "the portal handshake ended without an answer".to_owned(),
-                    )
-                })??;
-                self.adopt(handle);
-                self.start_stream()?;
+                let started = answer
+                    .unwrap_or_else(|_| {
+                        Err(MediaError::CaptureUnavailable(
+                            "the portal handshake ended without an answer".to_owned(),
+                        ))
+                    })
+                    .and_then(|handle| {
+                        self.adopt(handle);
+                        self.start_stream()
+                    });
+                if let Err(error) = started {
+                    return Err(self.refuse(error));
+                }
+            }
+            if self.refused {
+                return Err(MediaError::PermissionDenied);
             }
             let stream = self
                 .stream
@@ -304,6 +335,7 @@ impl ScreenCapturer for WaylandPortalCapturer {
         {
             self.stream = None;
             self.negotiating = None;
+            self.refused = false;
             self.virtual_spec = None;
             self.negotiating_virtual = None;
             self.virtual_granted = false;
@@ -1637,6 +1669,63 @@ mod tests {
             );
         }
         drop((frame, stream, handle));
+    }
+
+    /// A capturer whose handshake has just answered `error`.
+    #[cfg(feature = "capture-portal")]
+    fn answered_with(error: MediaError) -> WaylandPortalCapturer {
+        let (answer, negotiating) = std::sync::mpsc::channel();
+        answer.send(Err(error)).unwrap();
+        let mut capturer = WaylandPortalCapturer::new();
+        capturer.negotiating = Some(negotiating);
+        capturer
+    }
+
+    /// A portal that failed a handshake was reported once, as a passing
+    /// failure, and as "not started" ever after: neither told the guest, which
+    /// redialed its media stream about once a second for as long as its window
+    /// stayed open. Seen with KWin 6.3 without a GPU.
+    #[cfg(feature = "capture-portal")]
+    #[test]
+    fn a_handshake_that_failed_is_a_refusal_until_the_next_one() {
+        let mut capturer = answered_with(MediaError::CaptureUnavailable(
+            "Portal request didn't succeed: Other".to_owned(),
+        ));
+        for asked in 1..=3 {
+            assert!(
+                matches!(capturer.next_frame(), Err(MediaError::PermissionDenied)),
+                "asked {asked} times"
+            );
+        }
+        capturer.stop();
+        assert!(
+            matches!(
+                capturer.next_frame(),
+                Err(MediaError::CaptureUnavailable(_))
+            ),
+            "the refusal outlived the guest it was given to"
+        );
+
+        // A handshake whose thread died answers nothing at all.
+        let (answer, negotiating) = std::sync::mpsc::channel();
+        drop(answer);
+        capturer.negotiating = Some(negotiating);
+        assert!(matches!(
+            capturer.next_frame(),
+            Err(MediaError::PermissionDenied)
+        ));
+    }
+
+    /// ADR 0166: that a desktop has no portal to capture through is not
+    /// something anybody at it can allow, so it keeps its own answer.
+    #[cfg(feature = "capture-portal")]
+    #[test]
+    fn a_desktop_without_a_portal_is_not_called_a_refusal() {
+        let mut capturer = answered_with(MediaError::CaptureUnsupported("no portal".to_owned()));
+        assert!(matches!(
+            capturer.next_frame(),
+            Err(MediaError::CaptureUnsupported(_))
+        ));
     }
 
     #[cfg(feature = "capture-portal")]

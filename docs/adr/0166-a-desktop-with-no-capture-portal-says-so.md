@@ -82,4 +82,5 @@ Measured on the host (v0.0.160):
 - The host's own warning (`status.noCapture`) says input still works. On a
   desktop with no `RemoteDesktop` portal it does not.
 - A capture error that is not `CaptureUnsupported` still leaves the capturer
-  dead after its one answer, and its guest redialing.
+  dead after its one answer, and its guest redialing. Closed for the portal's
+  handshake by [ADR 0207](0207-a-portal-that-gave-no-picture-says-so.md).
