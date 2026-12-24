@@ -6,7 +6,7 @@ name: mobile
 # not start says nothing about the release.
 on:
   push:
-    branches: ["master", "parity/14-ios"]
+    branches: ["master"]
     paths: &paths
       - "apps/mobile/**"
       - "apps/desktop/src/mobile/**"
@@ -45,7 +45,7 @@ jobs:
           workspaces: |
             . -> target
             tools/browser-spike/rig -> target
-          cache-bin: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: System libraries of the host
         run: |
           sudo apt-get update
@@ -96,6 +96,7 @@ jobs:
           workspaces: |
             . -> target
             tools/browser-spike/rig -> target
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: The host and a relay
         run: |
           cargo build --release --manifest-path tools/browser-spike/rig/Cargo.toml

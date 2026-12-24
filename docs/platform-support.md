@@ -25,9 +25,9 @@ A number in brackets is the ADR with the reasons and the details.
 | macOS on Apple silicon | unproven | unproven | released; CI builds and tests it, no session has been held on one |
 | Linux x86-64 (deb, rpm, AppImage) | yes | yes | released |
 | Linux Arm64, Raspberry Pi included | see [Raspberry Pi](#raspberry-pi-45-arm64-raspberry-pi-os-64-bit) | unproven | released |
-| Web browser | never | not yet | parity batch 13, on the decision of ADR 0200 |
+| Web browser | never | unproven | published (0203); tried in Chrome and Firefox against a test host, not against a real one |
 | Android 10 and later, arm64 | never | unproven | an APK in every release (0202); tried on an emulator, not on a phone |
-| iPhone and iPad | never | not yet | parity batch 14, needs an Apple Developer Program account |
+| iPhone and iPad | never | through Safari (0203), unproven | the application builds and is tried in a simulator (0204); installing it needs an Apple Developer Program account |
 | FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
 
 Phones, tablets and browsers are planned as guests only.

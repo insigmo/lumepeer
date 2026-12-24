@@ -62,7 +62,7 @@
 | 3 | [11 Переносимое ядро гостя](11-portable-guest-core.md) | 10 | 0201 | — |
 | 3 | [12 Android](12-android-app.md) | 01, 06, 11 | 0202 | — (ключ создан 2026-12-24); Play — по желанию |
 | 3 | [13 Просмотр из браузера](13-browser-viewer.md) | 01, 06, 10, 11 | 0203 | — (GitHub Pages включены 2026-12-24) |
-| 4 | [14 iPhone и iPad](14-ios-ipados-app.md) | 12 | 0204 | Apple Developer Program |
+| 4 | [14 iPhone и iPad](14-ios-ipados-app.md) | 12 | 0204 | Apple Developer Program: владелец решил 2026-12-24 пока без него |
 | 4 | [15 Закрытие паритета](15-parity-closeout.md) | 01–14 | — | — |
 | 5 | [16 HDR10 с хоста на Windows](16-hdr10-windows.md) | 09 | 0205 | согласие включить HDR на экране |
 | 5 | [17 H.265 с хоста на Linux](17-h265-linux-host.md) | 09 | 0206 | машина с Linux и VA-API |
@@ -156,7 +156,7 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | сделано, опубликовано 2026-12-24, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | Edge, Safari, телефон, настоящий хост |
 | Android | сделано 2026-12-24, [ADR 0202](../adr/0202-the-phone-application-is-the-viewers-page-over-the-native-guest.md) | стенд: окно на Windows и эмулятор (`mobile.yml`) | настоящий телефон, камера, звук, обновление поверх прошлой версии |
-| iPhone, iPad | нет, пачка 14 | — | — |
+| iPhone, iPad | частично, [ADR 0204](../adr/0204-the-iphone-application-is-built-but-not-published.md): приложение собирается, установить его нельзя без аккаунта Apple | ещё не прошёл: `mobile.yml` | настоящие iPhone и iPad |
 
 HEVC на Linux закрывает пачка 17, она не начата. HDR10 на Windows закрывает
 пачка 16: разведка пройдена с ответом «да», блёклая картинка с хоста в HDR
@@ -259,6 +259,6 @@ HEVC на Linux закрывает пачка 17, она не начата. HDR1
 | Телефон с Android 10 или новее: QR → сеанс с beta, звук, файлы | 12 | после релиза с APK |
 | Согласие положить `assetlinks.json` в репозиторий `insigmo/insigmo.github.io`, чтобы ссылки открывали приложение сразу | 12 | когда угодно |
 | Аккаунт Google Play — по желанию, APK в релизах работает и без него | 12 | когда угодно |
-| Apple Developer Program | 14 | до старта 14 |
+| Apple Developer Program — владелец решил 2026-12-24 пока без него; без него нет ни TestFlight, ни установки на телефон | 14 | когда угодно |
 | ~~Согласие включить HDR на экране этого ПК~~ — дано 2026-12-24; есть ли HDR у экрана beta | 16 | для сеанса между двумя машинами |
 | Машина с Linux и графикой Intel или AMD: beta или этот ПК с флешки либо другая | 17 | до старта 17 |
