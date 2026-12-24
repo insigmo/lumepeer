@@ -633,6 +633,11 @@ function resetView(): void {
 async function setFullscreen(on: boolean): Promise<void> {
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   await getCurrentWindow().setFullscreen(on);
+  fullscreenIs(on);
+}
+
+/** Lays the window out for full screen, or for being out of it. */
+function fullscreenIs(on: boolean): void {
   fullscreen = on;
   // The toolbar is the only way back out with a pointer, so in full screen it
   // hides itself and comes back on hover or focus rather than disappearing.
@@ -640,6 +645,14 @@ async function setFullscreen(on: boolean): Promise<void> {
   applyLayout();
   toolbar?.redraw();
 }
+
+// A browser leaves full screen by itself, at Escape or a swipe (ADR 0203).
+document.addEventListener('fullscreenchange', () => {
+  const on = document.fullscreenElement !== null;
+  if (on !== fullscreen) {
+    fullscreenIs(on);
+  }
+});
 
 const input = canvas ? new ViewInput(canvas, sink, document, pictureOnScreen) : undefined;
 

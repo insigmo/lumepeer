@@ -73,9 +73,14 @@ macOS и установка по `SKILL.md` с чистой машины (03, п
 Microsoft и закрытым кодом (`usbmmidd_v2`).
 
 Волна 3 начата 2026-12-23: сделана 11, ядро гостя в `crates/guest` (ADR 0201).
-Можно начинать 12 и 13. Живая сессия этот ПК ↔ beta после 11 не проводилась;
+Живая сессия этот ПК ↔ beta после 11 не проводилась;
 два процесса на одной машине через relay и напрямую дают те же fps, битрейт и
 задержку ввода, что и до 11 (стенд `tools/browser-spike/rig`).
+13, просмотр из браузера, написана 2026-12-24
+([ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md)):
+проверена в Chrome и Firefox на стенде. Страница появится, когда включат GitHub
+Pages; Edge, Safari, телефон и настоящий хост не проверены. 12 не начата, ждёт
+ключ подписи APK.
 
 Почему так:
 
@@ -136,7 +141,7 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 | Тач, модификаторы, экономия трафика | сделано, [ADR 0196](../adr/0196-touch-input-and-a-data-saver-preset.md) | тесты, эмуляция касаний в браузере | настоящий сенсорный экран |
 | Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg | GNOME, KDE, настоящий Mac, Windows 10 и 11 |
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` пока прошёл только с AV1 | сеанс с хоста на Mac |
-| Просмотр из браузера | нет, пачка 13; путь выбран в [ADR 0200](../adr/0200-the-browser-guest-is-iroh-in-wasm.md) | прототип между двумя машинами | — |
+| Просмотр из браузера | сделано, не опубликовано, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | GitHub Pages; Edge, Safari, телефон, настоящий хост |
 | Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
 
 HEVC на Linux и виртуальный дисплей на Sway и Hyprland пачками не покрыты.
@@ -168,7 +173,7 @@ macOS, Raspberry Pi (последние три в тот день не отве�
 - гость, чей WebView не декодирует AV1, оставался с пустым окном, пока на
   экране хоста ничего не двигалось (ADR 0162).
 
-Осталось для пачки 15: браузерный гость (после 13), пара с телефоном (после 12
+Осталось для пачки 15: сценарий браузерного гостя, пара с телефоном (после 12
 и 14), ссылки на мобильные сборки и просмотр в README, повторная сверка этой
 таблицы.
 

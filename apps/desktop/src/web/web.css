@@ -1,0 +1,213 @@
+/* What only the browser page has (ADR 0203): the form before the picture, the
+   files panel and a notice. The rest is `view.html`'s own sheet. */
+
+[hidden] {
+  display: none !important;
+}
+
+#gate {
+  box-sizing: border-box;
+  max-width: 26rem;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  line-height: 1.5;
+}
+
+#gate h1,
+#gate h2,
+#gate p {
+  margin: 0;
+}
+
+#gate h1 {
+  font-size: 1.5rem;
+}
+
+#gate h2 {
+  font-size: 1.125rem;
+}
+
+#gate p {
+  color: var(--text-2);
+}
+
+#gate .problem {
+  color: var(--red);
+}
+
+#gate form,
+#gate label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#gate form {
+  gap: 16px;
+}
+
+#gate .remember {
+  flex-direction: row;
+  align-items: center;
+}
+
+#gate input:not([type='checkbox']) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  /* Smaller, and a phone zooms the page to the field. */
+  font: 16px var(--font-ui);
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+#gate input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+#gate button,
+#files-panel button,
+#files-panel .pick {
+  min-height: 44px;
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-key);
+  cursor: pointer;
+}
+
+#gate button:hover,
+#files-panel button:hover,
+#files-panel .pick:hover {
+  background: var(--surface-2);
+}
+
+#gate button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#gate button.primary:hover {
+  background: var(--accent-hover);
+}
+
+#gate button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+#gate .quiet {
+  color: var(--text-2);
+}
+
+#gate :focus-visible,
+#files-panel :focus-visible,
+#files-panel .pick:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#files-panel {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline-start: 16px;
+  z-index: 30;
+  box-sizing: border-box;
+  width: min(22rem, calc(100% - 32px));
+  max-height: 60%;
+  overflow: auto;
+  padding: 16px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+#files-panel h3 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+/* How the desktop sends files, by copying them, is not how a page does. */
+#files-panel .file-panel-hint {
+  display: none;
+}
+
+#files-panel ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+#files-panel li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--border);
+}
+
+#files-panel .file-name {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+
+#files-panel :is(.file-size, .file-direction, .file-state) {
+  color: var(--text-3);
+}
+
+#files-panel progress {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+#files-panel .pick {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+#files-panel .pick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#notice {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline: 16px;
+  z-index: 31;
+  width: fit-content;
+  max-width: 32rem;
+  margin-inline: auto;
+  padding: 12px 16px;
+  color: var(--readout-text);
+  background: var(--readout-bg);
+  border-radius: var(--radius);
+}
+
+/* The host's terminal and this machine's microphone stay with the
+   application: a page offers neither. */
+[data-testid='toolbar-terminal'],
+[data-testid='toolbar-mic'] {
+  display: none !important;
+}

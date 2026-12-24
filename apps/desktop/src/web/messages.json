@@ -1,0 +1,37 @@
+{
+  "sent": [
+    { "InputEvent": { "logical": 0, "scancode": 0, "modifiers": 1, "detail": { "PointerMove": { "x": 10, "y": 20 } } } },
+    { "InputEvent": { "logical": 97, "scancode": 30, "modifiers": 0, "detail": "Press" } },
+    { "InputEvent": { "logical": 97, "scancode": 30, "modifiers": 0, "detail": "Release" } },
+    { "InputEvent": { "logical": 0, "scancode": 0, "modifiers": 0, "detail": { "Wheel": { "dx": 0, "dy": -120 } } } },
+    "KeyframeRequest",
+    { "StreamScaleRequest": { "scale_percent": 50 } },
+    { "BitrateCeiling": { "max_kbps": 0 } },
+    { "BitrateCeiling": { "max_kbps": 1500 } },
+    { "QualityAdjust": { "target_fps": 60, "target_bitrate_kbps": 8000 } },
+    { "QualityAdjust": { "target_fps": 30, "target_bitrate_kbps": 0 } },
+    { "StreamSizeRequest": { "width": 1280, "height": 720 } },
+    { "EncoderSelect": { "choice": "H264Hardware" } },
+    { "MonitorSelect": { "monitor_id": 1 } },
+    { "DisplaySetMode": { "mode_id": 2 } },
+    { "VirtualDisplayRequest": { "width": 1280, "height": 720, "scale_percent": 100, "refresh_hz": 60 } },
+    "VirtualDisplayRemove",
+    "SasRequest",
+    "RecordRequest",
+    { "RebootRequest": { "mode": "reboot" } },
+    { "DeviceInfo": { "name": "Chrome", "os": "windows" } }
+  ],
+  "received": [
+    { "MediaCodec": { "codec": 1 } },
+    { "MediaUnavailable": "SecureDesktopActive" },
+    { "MonitorsList": { "monitors": [{ "id": 0, "width": 1920, "height": 1080, "primary": true }] } },
+    { "DisplayModesList": { "modes": [{ "id": 0, "width": 1920, "height": 1080, "refresh_hz": 60 }], "reason": null } },
+    { "DisplayModesList": { "modes": [], "reason": "PlatformUnsupported" } },
+    { "EncoderOptions": { "available": ["Auto", "H264Hardware", "Av1Software"], "chosen": "Auto" } },
+    { "VirtualDisplayStatus": "Offered" },
+    { "VirtualDisplayStatus": { "Ready": { "monitor_id": 3, "width": 1280, "height": 720 } } },
+    { "VirtualDisplayStatus": { "Unavailable": "NotGranted" } },
+    { "DeviceInfo": { "name": "", "os": "linux" } },
+    { "RecordAck": true }
+  ]
+}

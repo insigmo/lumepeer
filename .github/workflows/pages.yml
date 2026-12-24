@@ -1,7 +1,8 @@
 name: pages
 
-# Publishes deploy/pages — the page an invite link opens (ADR 0192) — and
-# SKILL.md beside it to GitHub Pages. Nothing here builds or releases the app.
+# Publishes deploy/pages — the page an invite link opens (ADR 0192) — with
+# SKILL.md and the browser viewer (ADR 0203) beside it to GitHub Pages. Nothing
+# here builds or releases the app.
 on:
   push:
     branches: ["master"]
@@ -9,6 +10,16 @@ on:
       - "deploy/pages/**"
       - "SKILL.md"
       - ".github/workflows/pages.yml"
+      # The browser viewer: the view window and the guest core under it.
+      - "apps/desktop/src/**"
+      - "apps/desktop/view.html"
+      - "apps/desktop/vite.web.config.ts"
+      - "apps/desktop/package*.json"
+      - "crates/core/**"
+      - "crates/guest/**"
+      - "crates/net/**"
+      - "crates/webguest/**"
+      - "ci/build-web.sh"
   workflow_dispatch:
 
 permissions:
@@ -41,9 +52,21 @@ jobs:
             echo "yes=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.enabled.outputs.yes == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      # `ring` compiles C for the browser too.
+      - if: steps.enabled.outputs.yes == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+          rustup target add wasm32-unknown-unknown
+          bash ci/build-web.sh
+      - if: steps.enabled.outputs.yes == 'true'
         run: |
           mkdir -p site
           cp -r deploy/pages/. site/
+          cp -r apps/desktop/dist-web site/c/web
           if [ -f SKILL.md ]; then cp SKILL.md site/; fi
       - if: steps.enabled.outputs.yes == 'true'
         uses: actions/upload-pages-artifact@v5

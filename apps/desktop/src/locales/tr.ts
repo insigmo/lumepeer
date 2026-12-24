@@ -576,4 +576,13 @@ export const tr: Dictionary = {
   'system.lanOnly': 'Yalnızca yerel ağ ve VPN',
   'system.lanOnlyNote': 'Lumepeer herkese açık sunuculara bağlanmaz ve güncellemeleri kendiliğinden denetlemez. Yalnızca aynı ağdaki veya VPN’deki cihazlar bağlanabilir. Geçiş, süren oturumları sonlandırır.',
   'system.lanOnlyFailed': 'Bu cihazda ağ modu tamamen değiştirilemedi. Yeniden deneyin.',
+  'web.lead': 'Biri sizi bilgisayarına bağlanmaya davet ediyor. Siz bir şey görmeden önce ona sorulur.',
+  'web.remember': 'Bu cihazı hatırla',
+  'web.openApp': 'Uygulamada aç',
+  'web.ended.left': 'Oturumu sonlandırdınız.',
+  'web.ended.revoked': 'Diğer kişi oturumu sonlandırdı.',
+  'web.noRelay': 'Bu davet yalnızca diğer bilgisayarın kendi ağında çalışır ve tarayıcı oraya erişemez. Uygulamada açın.',
+  'web.noDecoder': 'Bu tarayıcı diğer bilgisayarın görüntüsünü gösteremiyor. Güncel bir Chrome, Edge veya Safari deneyin ya da daveti uygulamada açın.',
+  'web.noSound': 'Bu tarayıcı diğer bilgisayarın sesini çalamıyor.',
+  'web.files.choose': 'Gönderilecek dosyaları seç',
 };

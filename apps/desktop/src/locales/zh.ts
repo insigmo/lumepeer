@@ -558,4 +558,13 @@ export const zh: Dictionary = {
   'system.lanOnly': '仅限局域网和 VPN',
   'system.lanOnlyNote': 'Lumepeer 不会连接任何公共服务器，也不会自动检查更新。只有同一网络或 VPN 中的设备才能连接。切换会结束当前会话。',
   'system.lanOnlyFailed': '未能在本设备上完全切换网络模式。请重试。',
+  'web.lead': '有人邀请您连接到其电脑。在您看到任何内容之前，会先征求对方同意。',
+  'web.remember': '记住此设备',
+  'web.openApp': '在应用中打开',
+  'web.ended.left': '您已结束会话。',
+  'web.ended.revoked': '对方已结束会话。',
+  'web.noRelay': '此邀请仅在对方电脑所在的网络内有效，浏览器无法访问。请在应用中打开。',
+  'web.noDecoder': '此浏览器无法显示对方电脑的画面。请尝试最新版 Chrome、Edge 或 Safari，或在应用中打开邀请。',
+  'web.noSound': '此浏览器无法播放对方电脑的声音。',
+  'web.files.choose': '选择要发送的文件',
 };

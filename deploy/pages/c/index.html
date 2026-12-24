@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- The invite code is in the fragment, which a browser never sends. The
          policy below keeps it that way: this page can load its own two files
-         and nothing else, and it can send nothing anywhere (ADR 0192). -->
+         and nothing else, and it can send nothing anywhere (ADR 0192). The
+         page behind the first button is another one, `web/` (ADR 0203). -->
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="no-referrer">
@@ -19,14 +20,15 @@
       <h1 data-text="title">Connect with Lumepeer</h1>
       <p id="lead" data-text="lead">Someone invites you to connect to their computer.</p>
       <p id="missing" data-text="missing" hidden>This link has no invite code in it. Ask for a new one.</p>
-      <a id="open" class="button" data-text="open" hidden>Open in Lumepeer</a>
+      <a id="browser" class="button" data-text="browser" hidden>Open in the browser</a>
+      <a id="open" class="button second" data-text="open" hidden>Open in the app</a>
       <p id="note" data-text="note" hidden>The other person is asked before you see anything.</p>
-      <h2 data-text="noApp">No Lumepeer yet?</h2>
+      <h2 data-text="noApp">No app yet?</h2>
       <p>
         <a data-text="download" rel="noreferrer"
            href="https://github.com/insigmo/lumepeer/releases/latest">Download it</a>
       </p>
-      <p class="quiet" data-text="again">After installing, come back to this page and press the button.</p>
+      <p class="quiet" data-text="again">After installing, come back to this page and open the invite in the app.</p>
       <noscript><p>This page needs JavaScript to read the invite code from the link.</p></noscript>
     </main>
   </body>

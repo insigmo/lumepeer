@@ -644,7 +644,16 @@ export type TranslationKey =
   | 'invite.lanUnreachable'
   | 'system.lanOnly'
   | 'system.lanOnlyNote'
-  | 'system.lanOnlyFailed';
+  | 'system.lanOnlyFailed'
+  | 'web.lead'
+  | 'web.remember'
+  | 'web.openApp'
+  | 'web.ended.left'
+  | 'web.ended.revoked'
+  | 'web.noRelay'
+  | 'web.noDecoder'
+  | 'web.noSound'
+  | 'web.files.choose';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

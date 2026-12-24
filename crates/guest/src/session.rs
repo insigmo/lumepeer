@@ -24,9 +24,9 @@ use lumepeer_core::constants::{
 };
 use lumepeer_core::media::{AudioChunk, EncodedFrame};
 use lumepeer_core::protocol::{
-    Direction, FEATURE_FILE_TRANSFER, FEATURE_MEDIA_UNAVAILABLE, FEATURE_RECEIVER_REPORT,
-    FEATURE_SESSION_GRANTS, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF, InputEventPayload,
-    MessageKind, ProofKdf, UnattendedRejection,
+    Direction, FEATURE_CLIPBOARD_FILES, FEATURE_FILE_TRANSFER, FEATURE_MEDIA_UNAVAILABLE,
+    FEATURE_RECEIVER_REPORT, FEATURE_SESSION_GRANTS, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF,
+    InputEventPayload, MessageKind, ProofKdf, UnattendedRejection,
 };
 use lumepeer_core::unattended::answer_proof;
 use lumepeer_core::{NodeId, chat, clipboard};
@@ -355,6 +355,8 @@ impl Session {
                 | MessageKind::UnattendedProof { .. }
                 | MessageKind::FileOffer { .. }
                 | MessageKind::FileAccept(_)
+                | MessageKind::ClipboardFileOffer { .. }
+                | MessageKind::ClipboardFileAccept(_)
                 | MessageKind::FileTransferStart { .. }
                 | MessageKind::FileChunkAck { .. }
                 | MessageKind::FileAbort { .. }
@@ -394,6 +396,7 @@ pub fn join(join: Join) -> Result<(Session, mpsc::Receiver<Event>, Media), NetEr
     let mut features: Vec<String> = [
         FEATURE_MEDIA_UNAVAILABLE,
         FEATURE_FILE_TRANSFER,
+        FEATURE_CLIPBOARD_FILES,
         FEATURE_UNATTENDED,
         FEATURE_UNATTENDED_PROOF,
         FEATURE_RECEIVER_REPORT,
@@ -812,6 +815,7 @@ impl Live {
             | MessageKind::ClipboardSync { .. }
             | MessageKind::FileOffer { .. }
             | MessageKind::FileAccept(_)
+            | MessageKind::ClipboardFileOffer { .. }
             | MessageKind::FileTransferStart { .. }
             | MessageKind::FileChunkAck { .. }
             | MessageKind::FileAbort { .. }
@@ -838,6 +842,7 @@ impl Live {
             },
             MessageKind::FileOffer { .. }
             | MessageKind::FileAccept(_)
+            | MessageKind::ClipboardFileOffer { .. }
             | MessageKind::FileTransferStart { .. }
             | MessageKind::FileChunkAck { .. }
             | MessageKind::FileAbort { .. } => {
@@ -902,7 +907,7 @@ impl Live {
                 self.settle(link, outcome).await;
             }
             Command::AnswerFile(sink) => {
-                if let Some(answer) = self.files.answer(sink) {
+                for answer in self.files.answer(sink) {
                     self.say(answer);
                 }
             }
@@ -966,7 +971,7 @@ impl Live {
         for kind in outcome.send {
             self.say(kind);
         }
-        if let Some((name, size)) = outcome.offered {
+        for (name, size) in outcome.offered {
             link.tell(Event::FileOffered { name, size }).await;
         }
         if let Some((transfer, moved)) = outcome.progress {

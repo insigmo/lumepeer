@@ -10,6 +10,10 @@ the product, the workspace or any release.
 - `rig/` — the product's session runtime as a host with a synthetic screen, and
   as a native guest to compare with.
 - `run.mjs` — opens the page in a headless Chrome and prints the result.
+- `page.mjs` — the same for the real page of
+  [ADR 0203](../../docs/adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md):
+  the way in, the picture, input, chat, the clipboard and a file each way.
+- `chrome.mjs` — the browser both are run in.
 
 **The rig's host lets every guest in without asking.** Its screen and pointer are
 synthetic, so there is nothing to see or move, but `--screen` shows the real
@@ -49,6 +53,13 @@ browser-spike-rig guest "$CODE" 30       # the desktop guest, same relay
 
 For a host on another machine, forward the relay to it instead of opening a port:
 `ssh -R 3340:127.0.0.1:3340 host browser-spike-rig host --film 120`.
+
+The real page, after `ci/build-web.sh` in the repository's root:
+
+```sh
+browser-spike-rig host --talk 60         # also writes, copies and takes files
+node page.mjs ../../apps/desktop/dist-web "$CODE" 10
+```
 
 The fourth argument of `run.mjs` goes to the page: `av1=0&h265=0` leaves H.264,
 `stream=1` keeps the picture off datagrams.

@@ -17,7 +17,7 @@ use lumepeer_core::constants::{
     FILE_RESUME_ATTEMPTS, FILE_TRANSFER_START_TIMEOUT_SECS, MAX_CONCURRENT_FILE_TRANSFERS,
     MAX_PENDING_FILE_OFFERS,
 };
-use lumepeer_core::protocol::MessageKind;
+use lumepeer_core::protocol::{ClipboardFileEntry, MessageKind};
 use lumepeer_net::connection::CLOSE_NORMAL;
 use lumepeer_net::error::close_code;
 use lumepeer_net::file_transfer::{
@@ -104,8 +104,8 @@ pub(crate) enum Moved {
 pub(crate) struct Outcome {
     /// Answers for the host.
     pub(crate) send: Vec<MessageKind>,
-    /// The host offered this file and waits for an answer.
-    pub(crate) offered: Option<(String, u64)>,
+    /// The host offered these files and waits for an answer to each.
+    pub(crate) offered: Vec<(String, u64)>,
     /// This much of an outgoing file is with the host.
     pub(crate) progress: Option<(Transfer, u64)>,
     /// A file is over, whole or not.
@@ -139,8 +139,20 @@ impl Offer {
     }
 }
 
+/// A file the host would send.
+struct Offered {
+    name: String,
+    size: u64,
+    /// `None` for one that was copied there: the host reads such a file only
+    /// once it is wanted (ADR 0047).
+    hash: Option<[u8; 32]>,
+    /// Files offered right behind this one and not shown to anybody. The host
+    /// takes its answers in order, so their no waits for this one's answer.
+    unshown: usize,
+}
+
 struct Accepted {
-    offer: Offer,
+    offer: Offered,
     sink: Box<dyn FileSink>,
 }
 
@@ -177,7 +189,7 @@ pub(crate) struct Files {
     link: Link,
     host_minor: u16,
     offers_out: VecDeque<Outgoing>,
-    offers_in: VecDeque<Offer>,
+    offers_in: VecDeque<Offered>,
     accepted: VecDeque<Accepted>,
     sending: BTreeMap<TransferId, Sending>,
     waiting: VecDeque<Outgoing>,
@@ -245,13 +257,19 @@ impl Files {
     }
 
     /// Answers the host's oldest offer: with where it goes, or with no.
-    pub(crate) fn answer(&mut self, sink: Option<Box<dyn FileSink>>) -> Option<MessageKind> {
-        let offer = self.offers_in.pop_front()?;
-        let accepted = sink.is_some();
+    pub(crate) fn answer(&mut self, sink: Option<Box<dyn FileSink>>) -> Vec<MessageKind> {
+        let Some(offer) = self.offers_in.pop_front() else {
+            return Vec::new();
+        };
+        let mut answers = vec![match offer.hash {
+            Some(_) => MessageKind::FileAccept(sink.is_some()),
+            None => MessageKind::ClipboardFileAccept(sink.is_some()),
+        }];
+        answers.extend((0..offer.unshown).map(|_| MessageKind::ClipboardFileAccept(false)));
         if let Some(sink) = sink {
             self.accepted.push_back(Accepted { offer, sink });
         }
-        Some(MessageKind::FileAccept(accepted))
+        answers
     }
 
     /// Stops a file, on this side and on the host's.
@@ -298,6 +316,7 @@ impl Files {
     pub(crate) async fn on_message(&mut self, kind: MessageKind) -> Outcome {
         match kind {
             MessageKind::FileOffer { name, size, hash } => self.on_offer(&name, size, hash),
+            MessageKind::ClipboardFileOffer { files } => self.on_copied(files),
             MessageKind::FileAccept(accepted) => self.on_accept(accepted),
             MessageKind::FileTransferStart {
                 transfer_id,
@@ -337,15 +356,40 @@ impl Files {
         if size > FILE_OFFER_MAX_BYTES || self.offers_in.len() >= MAX_PENDING_FILE_OFFERS {
             return Outcome::answer(MessageKind::FileAccept(false));
         }
-        self.offers_in.push_back(Offer {
+        self.offers_in.push_back(Offered {
             name: name.clone(),
             size,
-            hash,
+            hash: Some(hash),
+            unshown: 0,
         });
         Outcome {
-            offered: Some((name, size)),
+            offered: vec![(name, size)],
             ..Outcome::default()
         }
+    }
+
+    /// Files were copied on the host, which is how a person there offers them
+    /// (ADR 0047).
+    fn on_copied(&mut self, files: Vec<ClipboardFileEntry>) -> Outcome {
+        let mut outcome = Outcome::default();
+        for ClipboardFileEntry { name, size } in files {
+            let room =
+                self.offers_in.len() < MAX_PENDING_FILE_OFFERS && size <= FILE_OFFER_MAX_BYTES;
+            if let Some(name) = safe_file_name(&name).filter(|_| room) {
+                outcome.offered.push((name.clone(), size));
+                self.offers_in.push_back(Offered {
+                    name,
+                    size,
+                    hash: None,
+                    unshown: 0,
+                });
+            } else if let Some(last) = self.offers_in.back_mut() {
+                last.unshown += 1;
+            } else {
+                outcome.send.push(MessageKind::ClipboardFileAccept(false));
+            }
+        }
+        outcome
     }
 
     fn on_accept(&mut self, accepted: bool) -> Outcome {
@@ -404,16 +448,18 @@ impl Files {
 
     async fn on_start(&mut self, id: TransferId, name: &str, size: u64, hash: [u8; 32]) -> Outcome {
         let refusal = MessageKind::FileAbort { transfer_id: id };
-        let Some(Accepted { offer, sink }) = self.accepted.pop_front() else {
+        // The start restates the offer so that the answer given for one file
+        // cannot be spent on another (ADR 0032). Copied files start in the
+        // order the host finishes reading them, not in the order of the answers.
+        let agreed = self.accepted.iter().position(|Accepted { offer, .. }| {
+            offer.name == name
+                && offer.size == size
+                && offer.hash.is_none_or(|expected| expected == hash)
+        });
+        let Some(Accepted { sink, .. }) = agreed.and_then(|at| self.accepted.remove(at)) else {
             tracing::warn!("a transfer start with no accepted offer behind it");
             return Outcome::answer(refusal);
         };
-        // The start restates the offer so that the answer given for one file
-        // cannot be spent on another (ADR 0032).
-        if offer.name != name || offer.size != size || offer.hash != hash {
-            tracing::warn!("a transfer start that does not describe the accepted offer");
-            return Outcome::answer(refusal);
-        }
         let mut inbox = self.link.inbox.lock().await;
         if let Err(error) = inbox.tracker.begin_with(id, size) {
             tracing::warn!(%error, "refusing a transfer");

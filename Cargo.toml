@@ -6,6 +6,7 @@ members = [
     "crates/media",
     "crates/aom-sys",
     "crates/guest",
+    "crates/webguest",
     "crates/runtime",
     "crates/host",
     "crates/decoder-worker",
@@ -174,6 +175,15 @@ lto = "thin"
 codegen-units = 16
 panic = "abort"
 strip = "debuginfo"
+
+# The browser guest (ADR 0203): downloaded on a first visit, so small before
+# fast, and optimised whole, since nothing else is linked with it.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
 
 # cros-libva 0.0.13, the latest release, initialises
 # `VAEncPictureParameterBufferVP9` field by field, so it stops compiling

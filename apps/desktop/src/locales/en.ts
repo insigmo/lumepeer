@@ -603,4 +603,13 @@ export const en: Dictionary = {
   'system.lanOnly': 'LAN and VPN only',
   'system.lanOnlyNote': 'Lumepeer contacts no public servers and does not check for updates by itself. Only devices on the same network or VPN can connect. Switching ends the current sessions.',
   'system.lanOnlyFailed': 'Could not switch the network mode everywhere on this device. Try again.',
+  'web.lead': 'Someone invites you to connect to their computer. They are asked before you see anything.',
+  'web.remember': 'Remember this device',
+  'web.openApp': 'Open in the app',
+  'web.ended.left': 'You ended the session.',
+  'web.ended.revoked': 'The other person ended the session.',
+  'web.noRelay': 'This invite works only inside the other computer’s own network, which a browser cannot reach. Open it in the app.',
+  'web.noDecoder': 'This browser cannot show the picture from the other computer. Try an up-to-date Chrome, Edge or Safari, or open the invite in the app.',
+  'web.noSound': 'This browser cannot play the sound from the other computer.',
+  'web.files.choose': 'Choose files to send',
 };

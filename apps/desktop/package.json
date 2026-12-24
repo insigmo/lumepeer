@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "node ../../ci/render-legal.mjs --no-notices && vite",
+    "build:web": "vite build --config vite.web.config.ts",
     "build": "node ../../ci/render-legal.mjs && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

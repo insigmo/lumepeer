@@ -1,5 +1,6 @@
-// Reads the invite code out of the fragment and offers it to the installed
-// app. The code goes nowhere else: no request carries it, nothing is stored.
+// Reads the invite code out of the fragment and offers it to the page that
+// opens a session right here, or to the installed app. The code goes nowhere
+// else: no request carries it, nothing is stored.
 'use strict';
 
 // The same shape `crates/net/src/ticket.rs` accepts: the prefix and base32.
@@ -10,11 +11,12 @@ const TEXT = {
     title: 'Подключение через Lumepeer',
     lead: 'Вас приглашают подключиться к компьютеру.',
     missing: 'В этой ссылке нет кода приглашения. Попросите новую.',
-    open: 'Открыть в Lumepeer',
+    browser: 'Открыть в браузере',
+    open: 'Открыть в приложении',
     note: 'Прежде чем вы что-то увидите, второго человека спросят.',
-    noApp: 'Ещё нет Lumepeer?',
+    noApp: 'Ещё нет приложения?',
     download: 'Скачать',
-    again: 'После установки вернитесь на эту страницу и нажмите кнопку.',
+    again: 'После установки вернитесь на эту страницу и откройте приглашение в приложении.',
   },
 };
 
@@ -34,15 +36,20 @@ function show() {
     // A mangled fragment is a link without a code.
   }
   const good = CODE.test(code);
-  const open = document.getElementById('open');
-  // Only a code of the known shape reaches the link, so the page cannot be
+  // Only a code of the known shape reaches the links, so the page cannot be
   // made to open anything but Lumepeer's own form.
-  if (good) {
-    open.href = `lumepeer://c#${code}`;
-  } else {
-    open.removeAttribute('href');
+  for (const [id, to] of [
+    ['browser', './web/'],
+    ['open', 'lumepeer://c'],
+  ]) {
+    const link = document.getElementById(id);
+    if (good) {
+      link.href = `${to}#${code}`;
+    } else {
+      link.removeAttribute('href');
+    }
+    link.hidden = !good;
   }
-  open.hidden = !good;
   document.getElementById('note').hidden = !good;
   document.getElementById('lead').hidden = !good;
   document.getElementById('missing').hidden = good;

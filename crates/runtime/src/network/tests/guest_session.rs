@@ -358,6 +358,50 @@ async fn a_front_ends_guest_moves_files_both_ways() {
     }
 }
 
+/// ADR 0047: copying is how a person at the host offers a file. More than a
+/// guest keeps waiting are not shown, and every answer still means the file it
+/// was given for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_front_ends_guest_takes_files_copied_on_the_host() {
+    let scratch = Scratch::new("guest-copied");
+    let (host, host_clipboard) = actor_with_clipboard(Arc::new(DetachedViewWindows)).await;
+    let (mut guest, _label) = let_in(&host, Role::FullControl, &[]).await;
+    let write = |name: &str| {
+        let path = scratch.join(name);
+        std::fs::write(&path, format!("what {name} holds")).unwrap();
+        path
+    };
+    let offered = |event| match event {
+        Event::FileOffered { name, .. } => Some(name),
+        _ => None,
+    };
+
+    copy_files(&host_clipboard, &["a", "b"].map(write)).await;
+    copy_files(&host_clipboard, &["c", "unshown"].map(write)).await;
+    for name in ["a", "b", "c"] {
+        assert_eq!(guest.until("the host's offer", offered).await, name);
+    }
+    guest.session.answer_file(None).await.unwrap();
+    copy_files(&host_clipboard, &[write("d")]).await;
+    assert_eq!(guest.until("the last offer", offered).await, "d");
+
+    for name in ["b", "c", "d"] {
+        let done = Arc::default();
+        guest
+            .session
+            .answer_file(Some(Box::new(Whole {
+                bytes: Vec::new(),
+                done: Arc::clone(&done),
+            })))
+            .await
+            .unwrap();
+        let (transfer, completed) = guest.until_file().await;
+        assert!(transfer.incoming && completed, "{name} did not arrive");
+        let expected = format!("what {name} holds");
+        assert_eq!(done.lock().unwrap().take(), Some(expected.into_bytes()));
+    }
+}
+
 /// ADR 0141, ADR 0189: a real picture off the host's own encode loop, over
 /// whichever path the two agreed on, starting with an intra frame.
 #[cfg(feature = "encode-aom")]

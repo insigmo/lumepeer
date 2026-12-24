@@ -575,4 +575,13 @@ export const es: Dictionary = {
   'system.lanOnly': 'Solo red local y VPN',
   'system.lanOnlyNote': 'Lumepeer no contacta con servidores públicos ni busca actualizaciones por su cuenta. Solo pueden conectarse dispositivos de la misma red o VPN. El cambio termina las sesiones en curso.',
   'system.lanOnlyFailed': 'No se ha podido cambiar por completo el modo de red en este dispositivo. Inténtelo de nuevo.',
+  'web.lead': 'Alguien le invita a conectarse a su equipo. Se le pregunta antes de que usted vea nada.',
+  'web.remember': 'Recordar este dispositivo',
+  'web.openApp': 'Abrir en la aplicación',
+  'web.ended.left': 'Usted ha terminado la sesión.',
+  'web.ended.revoked': 'La otra persona ha terminado la sesión.',
+  'web.noRelay': 'Esta invitación solo funciona dentro de la red del otro equipo, a la que un navegador no llega. Ábrala en la aplicación.',
+  'web.noDecoder': 'Este navegador no puede mostrar la imagen del otro equipo. Pruebe con una versión reciente de Chrome, Edge o Safari, o abra la invitación en la aplicación.',
+  'web.noSound': 'Este navegador no puede reproducir el sonido del otro equipo.',
+  'web.files.choose': 'Elegir archivos para enviar',
 };

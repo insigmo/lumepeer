@@ -26,6 +26,9 @@ config/local.toml
 # Frontend
 node_modules/
 apps/desktop/dist/
+# The browser build and the wasm module it is made with (ADR 0203).
+apps/desktop/dist-web/
+apps/desktop/web-guest/
 apps/desktop/src-tauri/gen/
 
 # Decoder-worker sidecar staged for Tauri's externalBin bundling (Taskfile.yml

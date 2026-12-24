@@ -78,8 +78,9 @@ a software-encoded picture.
 - The obfuscated transport, STUN, the DHT, mDNS, the Nostr rendezvous and the
   relay measurement.
 - Waking a machine, and running a helper as another user.
-- Terminals, tunnels, directories, clipboard files, and the disk staging of
-  received files.
+- Terminals, tunnels, directories, and the disk staging of received files.
+  Clipboard files were on this list; since [ADR 0203](0203-the-browser-viewer-is-the-view-window-on-a-page.md)
+  the guest core takes files copied on the host.
 - The decoder worker, sound output and the jitter buffer in `crates/media`. A
   browser decodes with WebCodecs; a phone's player is decided in batch 12.
 

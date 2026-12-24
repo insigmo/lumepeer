@@ -1,13 +1,15 @@
 //! The other end of the browser spike (plan batch 10, ADR 0200).
 //!
-//! `host [--busy | --film | --screen] [secs]` is the product's session runtime with an
+//! `host [--busy | --film | --screen] [--talk] [secs]` is the product's session runtime with an
 //! identity of its own and nothing on disk. Its screen is synthetic: moving
 //! bars at 60 pictures a second, 1280x720, or with `--busy` a scrolling
 //! 1920x1080 texture that costs an encoder all the bits it is given, or with
 //! `--film` one about as hard as a film. Its
 //! pointer is synthetic too, so nobody's desktop is touched. It lets every
 //! guest in: run it only for a measurement. `--screen` shows the real screen
-//! instead, to view only.
+//! instead, to view only. With `--talk` it also writes to its guest, copies
+//! text and a file, takes every file it is offered, and says on stderr what
+//! came: the other half of a check of the whole page (ADR 0203).
 //!
 //! `guest <code> [secs] [--saver]` is the same runtime as the guest, for the
 //! numbers the browser is compared with; `--saver` asks for the data saver
@@ -165,15 +167,23 @@ impl ScreenCapturer for Scroll {
     }
 }
 
-/// Remembers where the pointer would be, and moves nothing.
+/// Remembers where the pointer would be, and moves nothing. A guest that
+/// counts its moves says the count; those of one that does not are counted here.
 #[derive(Debug)]
-struct Remember(Arc<AtomicU16>);
+struct Remember {
+    moves: Arc<AtomicU16>,
+    talk: bool,
+}
 
 impl InputInjector for Remember {
     fn inject(&mut self, event: &InputEventPayload) -> lumepeer_media::Result<()> {
         if let InputDetail::PointerMove { .. } = event.detail {
-            let count = u16::try_from(event.scancode).unwrap_or(0);
-            self.0.store(count, Ordering::Relaxed);
+            match u16::try_from(event.scancode).unwrap_or(0) {
+                0 => self.moves.fetch_add(1, Ordering::Relaxed),
+                count => self.moves.swap(count, Ordering::Relaxed),
+            };
+        } else if self.talk {
+            eprintln!("talk: input {event:?}");
         }
         Ok(())
     }
@@ -231,6 +241,88 @@ impl OsClipboard for NoClipboard {
     }
 }
 
+/// What `--talk` copied and what its guest did.
+#[derive(Debug, Default)]
+struct Copied {
+    text: Option<String>,
+    files: Option<Vec<PathBuf>>,
+}
+
+/// A clipboard of the rig's own.
+struct RigClipboard(Arc<Mutex<Copied>>);
+
+impl OsClipboard for RigClipboard {
+    fn read_text(&mut self) -> Option<String> {
+        self.0.lock().ok()?.text.clone()
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        eprintln!("talk: clipboard {text:?}");
+        if let Ok(mut copied) = self.0.lock() {
+            copied.text = Some(text.to_owned());
+        }
+        Ok(())
+    }
+    fn read_file_paths(&mut self) -> Option<Vec<PathBuf>> {
+        self.0.lock().ok()?.files.clone()
+    }
+    fn write_file_paths(&mut self, _: &[PathBuf]) -> Result<(), ClipboardError> {
+        Err(ClipboardError::Unavailable)
+    }
+}
+
+/// `--talk`: the person at the host, who writes, copies and takes files.
+struct Talk {
+    copied: Arc<Mutex<Copied>>,
+    dir: PathBuf,
+    heard: usize,
+    turns: u32,
+}
+
+impl Talk {
+    fn new() -> Outcome<Self> {
+        let dir = std::env::temp_dir().join(format!("browser-spike-talk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("from-the-host.bin"), vec![7u8; 3 * 1024 * 1024])?;
+        eprintln!("talk: files go to {}", dir.display());
+        Ok(Self {
+            copied: Arc::default(),
+            dir,
+            heard: 0,
+            turns: 0,
+        })
+    }
+
+    async fn turn(&mut self, host: &ActorHandle, label: &str) -> Outcome<()> {
+        // Ten turns a second. What is on the clipboard at the start of a
+        // session is not news, and a copied file hides the text beside it.
+        self.turns += 1;
+        if self.turns == 20 {
+            host.chat_send(label.to_owned(), "Hello from the host".to_owned())
+                .await?;
+        }
+        if let Ok(mut copied) = self.copied.lock() {
+            match self.turns {
+                20 => copied.text = Some("copied on the host".to_owned()),
+                50 => copied.files = Some(vec![self.dir.join("from-the-host.bin")]),
+                80 => copied.files = None,
+                _ => {}
+            }
+        }
+        let said = host.chat_transcript(label.to_owned()).await?;
+        for entry in said.iter().skip(self.heard).filter(|e| !e.outgoing) {
+            eprintln!("talk: chat {:?}", entry.text);
+        }
+        self.heard = said.len();
+        let files = host.file_transfers().await?;
+        for offer in files.offers {
+            eprintln!("talk: offered {:?}, {} bytes", offer.name, offer.size);
+            host.file_accept(label.to_owned(), true, Some(self.dir.display().to_string()))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
 fn stores() -> ActorStores {
     ActorStores {
         history_path: None,
@@ -250,6 +342,7 @@ async fn actor(
     windows: Arc<dyn ViewWindows>,
     media: HostMedia,
     policy: ActorPolicy,
+    copied: Option<Arc<Mutex<Copied>>>,
 ) -> Outcome<ActorHandle> {
     let secret = iroh::SecretKey::generate();
     let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
@@ -260,7 +353,10 @@ async fn actor(
         identity,
         windows,
         media,
-        Box::new(|| Box::new(NoClipboard)),
+        Box::new(move || match copied {
+            Some(copied) => Box::new(RigClipboard(copied)),
+            None => Box::new(NoClipboard),
+        }),
         stores(),
         policy,
     ))
@@ -278,7 +374,8 @@ fn nothing_to_show() -> HostMedia {
     }
 }
 
-async fn host(screen: bool, busy: Option<Texture>, secs: u64) -> Outcome<()> {
+async fn host(screen: bool, busy: Option<Texture>, talk: bool, secs: u64) -> Outcome<()> {
+    let mut talk = talk.then(Talk::new).transpose()?;
     let (media, role) = if screen {
         (default_capture(None), Role::ViewOnly)
     } else {
@@ -291,13 +388,22 @@ async fn host(screen: bool, busy: Option<Texture>, secs: u64) -> Outcome<()> {
                     CaptureTarget::PrimaryDisplay,
                 ))),
                 health: Arc::new(MediaHealth::healthy()),
-                injector: Some(Box::new(Remember(seen))),
+                injector: Some(Box::new(Remember {
+                    moves: seen,
+                    talk: talk.is_some(),
+                })),
                 hardware_h264: real.hardware_h264,
             },
             Role::FullControl,
         )
     };
-    let host = actor(Arc::new(Rig::default()), media, ActorPolicy::hosting(false)).await?;
+    let host = actor(
+        Arc::new(Rig::default()),
+        media,
+        ActorPolicy::hosting(false),
+        talk.as_ref().map(|talk| Arc::clone(&talk.copied)),
+    )
+    .await?;
     println!("{}", host.invite_create(role, true).await?.code);
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
@@ -305,6 +411,8 @@ async fn host(screen: bool, busy: Option<Texture>, secs: u64) -> Outcome<()> {
             if session.state == SessionStateDto::Pending {
                 eprintln!("letting {} in as {role:?}", session.label);
                 host.grant(session.label, role).await?;
+            } else if let Some(talk) = &mut talk {
+                talk.turn(&host, &session.label).await?;
             }
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -326,6 +434,7 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
         Arc::clone(&windows) as Arc<dyn ViewWindows>,
         nothing_to_show(),
         ActorPolicy::not_hosting(false),
+        None,
     )
     .await?;
     let started = Instant::now();
@@ -468,7 +577,7 @@ async fn run() -> Outcome<()> {
             } else {
                 has("--film").then_some(Texture::Film)
             };
-            host(has("--screen"), busy, secs).await
+            host(has("--screen"), busy, has("--talk"), secs).await
         }
         Some("guest") => {
             let code = args.next().ok_or("which invite code?")?;
@@ -476,6 +585,9 @@ async fn run() -> Outcome<()> {
             let secs = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
             guest(code, secs, rest.iter().any(|a| a == "--saver")).await
         }
-        _ => Err("host [--busy | --film | --screen] [secs] | guest <code> [secs] [--saver]".into()),
+        _ => Err(
+            "host [--busy | --film | --screen] [--talk] [secs] | guest <code> [secs] [--saver]"
+                .into(),
+        ),
     }
 }

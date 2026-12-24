@@ -577,4 +577,13 @@ export const fr: Dictionary = {
   'system.lanOnly': 'Réseau local et VPN uniquement',
   'system.lanOnlyNote': 'Lumepeer ne contacte aucun serveur public et ne cherche pas de mises à jour de lui-même. Seuls les appareils du même réseau ou VPN peuvent se connecter. Le changement met fin aux sessions en cours.',
   'system.lanOnlyFailed': 'Impossible de changer complètement le mode réseau sur cet appareil. Réessayez.',
+  'web.lead': 'Quelqu’un vous invite à vous connecter à son ordinateur. Son accord est demandé avant que vous ne voyiez quoi que ce soit.',
+  'web.remember': 'Mémoriser cet appareil',
+  'web.openApp': 'Ouvrir dans l’application',
+  'web.ended.left': 'Vous avez mis fin à la session.',
+  'web.ended.revoked': 'L’autre personne a mis fin à la session.',
+  'web.noRelay': 'Cette invitation ne fonctionne que dans le réseau de l’autre ordinateur, hors de portée d’un navigateur. Ouvrez-la dans l’application.',
+  'web.noDecoder': 'Ce navigateur ne peut pas afficher l’image de l’autre ordinateur. Essayez une version récente de Chrome, Edge ou Safari, ou ouvrez l’invitation dans l’application.',
+  'web.noSound': 'Ce navigateur ne peut pas lire le son de l’autre ordinateur.',
+  'web.files.choose': 'Choisir des fichiers à envoyer',
 };

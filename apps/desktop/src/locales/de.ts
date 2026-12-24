@@ -576,4 +576,13 @@ export const de: Dictionary = {
   'system.lanOnly': 'Nur lokales Netzwerk und VPN',
   'system.lanOnlyNote': 'Lumepeer kontaktiert keine öffentlichen Server und sucht nicht selbst nach Updates. Nur Geräte im selben Netzwerk oder VPN können sich verbinden. Das Umschalten beendet laufende Sitzungen.',
   'system.lanOnlyFailed': 'Der Netzwerkmodus konnte auf diesem Gerät nicht vollständig umgeschaltet werden. Versuchen Sie es erneut.',
+  'web.lead': 'Jemand lädt Sie ein, sich mit seinem Computer zu verbinden. Bevor Sie etwas sehen, wird die Person gefragt.',
+  'web.remember': 'Dieses Gerät merken',
+  'web.openApp': 'In der App öffnen',
+  'web.ended.left': 'Sie haben die Sitzung beendet.',
+  'web.ended.revoked': 'Die andere Person hat die Sitzung beendet.',
+  'web.noRelay': 'Diese Einladung gilt nur im Netzwerk des anderen Computers, das ein Browser nicht erreicht. Öffnen Sie sie in der App.',
+  'web.noDecoder': 'Dieser Browser kann das Bild des anderen Computers nicht anzeigen. Versuchen Sie es mit einem aktuellen Chrome, Edge oder Safari oder öffnen Sie die Einladung in der App.',
+  'web.noSound': 'Dieser Browser kann den Ton des anderen Computers nicht wiedergeben.',
+  'web.files.choose': 'Dateien zum Senden auswählen',
 };

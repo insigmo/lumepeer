@@ -245,6 +245,14 @@ jobs:
             echo "AR_aarch64_linux_android=${BIN}/llvm-ar"
           } >> "$GITHUB_ENV"
       - run: cargo check -p lumepeer-core -p lumepeer-net -p lumepeer-guest --target ${{ matrix.target }}
+      # The page of ADR 0203 whole, as `pages.yml` publishes it: that workflow
+      # runs only after a push to master.
+      - if: matrix.target == 'wasm32-unknown-unknown'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - if: matrix.target == 'wasm32-unknown-unknown'
+        run: bash ci/build-web.sh
 
   ui:
     name: ui (i18n + accessibility)
