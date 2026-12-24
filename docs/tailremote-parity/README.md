@@ -60,7 +60,7 @@
 | 2 | [09 HEVC везде](09-hevc-everywhere.md) | ветка `h265` в master | 0199 | решение по `h265` |
 | 2 | [10 Разведка: iroh в браузере](10-spike-iroh-in-browser.md) | — | 0200 | — |
 | 3 | [11 Переносимое ядро гостя](11-portable-guest-core.md) | 10 | 0201 | — |
-| 3 | [12 Android](12-android-app.md) | 01, 06, 11 | 0202 | ключ подписи APK; Play — по желанию |
+| 3 | [12 Android](12-android-app.md) | 01, 06, 11 | 0202 | — (ключ создан 2026-12-24); Play — по желанию |
 | 3 | [13 Просмотр из браузера](13-browser-viewer.md) | 01, 06, 10, 11 | 0203 | — (GitHub Pages включены 2026-12-24) |
 | 4 | [14 iPhone и iPad](14-ios-ipados-app.md) | 12 | 0204 | Apple Developer Program |
 | 4 | [15 Закрытие паритета](15-parity-closeout.md) | 01–14 | — | — |
@@ -85,8 +85,11 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 ([ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md)):
 проверена в Chrome и Firefox на стенде. С 2026-12-24 страница опубликована:
 <https://insigmo.github.io/lumepeer/c/web/>. Edge, Safari, телефон и настоящий
-хост не проверены. 12 не начата, ждёт
-ключ подписи APK.
+хост не проверены.
+12, приложение для Android, написана 2026-12-24
+([ADR 0202](../adr/0202-the-phone-application-is-the-viewers-page-over-the-native-guest.md)):
+проверена в окне на этом ПК и на эмуляторе в CI, подписанный APK едет в каждом
+релизе. На настоящем телефоне не проверена.
 
 Почему так:
 
@@ -152,7 +155,8 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 | Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg и на GNOME 48, живой сеанс с beta (Windows 11) | KDE, настоящий Mac, Windows 10 |
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | сделано, опубликовано 2026-12-24, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | Edge, Safari, телефон, настоящий хост |
-| Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
+| Android | сделано 2026-12-24, [ADR 0202](../adr/0202-the-phone-application-is-the-viewers-page-over-the-native-guest.md) | стенд: окно на Windows и эмулятор (`mobile.yml`) | настоящий телефон, камера, звук, обновление поверх прошлой версии |
+| iPhone, iPad | нет, пачка 14 | — | — |
 
 HEVC на Linux закрывает пачка 17, она не начата. HDR10 на Windows закрывает
 пачка 16: разведка пройдена с ответом «да», блёклая картинка с хоста в HDR
@@ -251,7 +255,9 @@ HEVC на Linux закрывает пачка 17, она не начата. HDR1
 |---|---|---|
 | ~~Включить GitHub Pages для `insigmo/lumepeer`~~ — включены 2026-12-24, источник GitHub Actions | 01, 13 | сделано |
 | Решить судьбу ветки `h265` (её push = релиз) | 09 | до старта 09 |
-| Ключ подписи Android (создаётся один раз, хранится как ключи macOS, ADR 0128) | 12 | до первого релиза APK |
+| ~~Ключ подписи Android~~ — создан 2026-12-24, лежит в `~/.lumepeer-signing/android` на этом ПК, копия в секретах репозитория. Файл и пароль нужно сохранить ещё где-то: без них обновления перестанут ставиться | 12 | копию — сейчас |
+| Телефон с Android 10 или новее: QR → сеанс с beta, звук, файлы | 12 | после релиза с APK |
+| Согласие положить `assetlinks.json` в репозиторий `insigmo/insigmo.github.io`, чтобы ссылки открывали приложение сразу | 12 | когда угодно |
 | Аккаунт Google Play — по желанию, APK в релизах работает и без него | 12 | когда угодно |
 | Apple Developer Program | 14 | до старта 14 |
 | ~~Согласие включить HDR на экране этого ПК~~ — дано 2026-12-24; есть ли HDR у экрана beta | 16 | для сеанса между двумя машинами |
