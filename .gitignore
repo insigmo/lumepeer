@@ -32,6 +32,8 @@ apps/desktop/web-guest/
 # The same page for the phone application (ADR 0202).
 apps/desktop/dist-mobile/
 apps/mobile/src-tauri/gen/schemas/
+# Generated for each build: nothing in the Xcode project is ours (ADR 0204).
+apps/mobile/src-tauri/gen/apple/
 apps/desktop/src-tauri/gen/
 
 # Decoder-worker sidecar staged for Tauri's externalBin bundling (Taskfile.yml

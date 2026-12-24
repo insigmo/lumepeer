@@ -42,3 +42,12 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
+
+# Keeping the screen lit. Tauri's window for iOS is built on both already.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "UIApplication",
+    "UIResponder",
+] }

@@ -3946,6 +3946,8 @@ dependencies = [
  "lumepeer-guest",
  "lumepeer-net",
  "lumepeer-web-guest",
+ "objc2",
+ "objc2-ui-kit",
  "rand",
  "serde",
  "serde_json",

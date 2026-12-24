@@ -23,6 +23,8 @@ const INCOMING_DIR: &str = "incoming";
 pub(crate) struct Device {
     #[cfg(target_os = "android")]
     kotlin: tauri::plugin::PluginHandle<tauri::Wry>,
+    #[cfg(target_os = "ios")]
+    app: AppHandle,
 }
 
 /// Registers [`Device`].
@@ -32,6 +34,8 @@ pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
             app.manage(Device {
                 #[cfg(target_os = "android")]
                 kotlin: _api.register_android_plugin("io.insigmo.lumepeer", "Device")?,
+                #[cfg(target_os = "ios")]
+                app: app.clone(),
             });
             Ok(())
         })
@@ -76,8 +80,25 @@ impl Device {
             .map_err(|error| error.to_string())
     }
 
-    /// The other systems keep their bars and their idle timer.
-    #[cfg(not(target_os = "android"))]
+    /// An iPhone keeps its status bar: the page takes what is under it.
+    #[cfg(target_os = "ios")]
+    #[allow(clippy::unused_async, reason = "Android waits for its answer")]
+    async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
+        if command != "keepAwake" {
+            return Ok(());
+        }
+        self.app
+            .run_on_main_thread(move || {
+                if let Some(main) = objc2::MainThreadMarker::new() {
+                    objc2_ui_kit::UIApplication::sharedApplication(main)
+                        .setIdleTimerDisabled(to.on);
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// A computer keeps its bars and its idle timer.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[allow(clippy::unused_async, reason = "Android waits for its answer")]
     async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
         tracing::debug!(command, on = to.on, "nothing to switch here");

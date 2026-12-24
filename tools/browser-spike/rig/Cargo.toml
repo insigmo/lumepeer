@@ -20,5 +20,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 lumepeer-runtime = { path = "../../../crates/runtime", features = ["capture-windows", "encode-mf", "h265"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+lumepeer-runtime = { path = "../../../crates/runtime", features = ["encode-videotoolbox", "encode-aom"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 lumepeer-runtime = { path = "../../../crates/runtime", features = ["encode-aom"] }
