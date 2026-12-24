@@ -9,7 +9,9 @@ export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg getrandom_backend=\"wasm_js\""
 target="${CARGO_TARGET_DIR:-target}"
 
-cargo build --locked -p lumepeer-web-guest --target wasm32-unknown-unknown --profile web
+# Not `--locked`: a release raises the version in Cargo.toml and leaves the
+# workspace's own entries in Cargo.lock behind.
+cargo build -p lumepeer-web-guest --target wasm32-unknown-unknown --profile web
 
 # The tool reads only modules of its own version, so it follows Cargo.lock.
 version="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
