@@ -109,3 +109,49 @@ macOS кодировщик Linux не проверяет. Машина с Tiger 
 - `e2e/matrix/test_parity.py`, сценарий `codec`, на этой машине выбирает
   H.265.
 - Строка HEVC в README плана и в сравнительной таблице обновлена.
+
+## Промпт для запуска на машине с Linux
+
+Запускать Claude Code в папке, где лежит или будет лежать репозиторий, на
+машине с Linux и настоящей видеокартой Intel или AMD, не в виртуальной машине.
+
+```text
+Сделай пачку 17 плана TailRemote: H.265 с хоста на Linux через VA-API.
+Репозиторий: https://github.com/insigmo/lumepeer (если его здесь нет, склонируй).
+Задание: docs/tailremote-parity/17-h265-linux-host.md, правила плана:
+docs/tailremote-parity/README.md, правила репозитория: CLAUDE.md. Прочитай их
+до первой правки вместе с ADR 0040, 0069, 0088, 0161, 0190 и 0199.
+
+Ты работаешь прямо на машине, где есть видеокарта. Порядок:
+
+1. Сними показания и покажи их мне до кода: `lspci -nn | grep -Ei 'vga|3d'`,
+   `ls -l /dev/dri`, `vainfo --display drm --device /dev/dri/renderD128 -a`.
+   Нужны профили HEVC, точки входа EncSlice и EncSliceLP, режимы битрейта,
+   VAConfigAttribEncPackedHeaders и VAConfigAttribEncHEVCFeatures. Если
+   кодировщика HEVC нет или это NVIDIA, остановись и скажи: на такой машине
+   пачку не сделать.
+2. Поставь то, что нужно для сборки. Список пакетов в
+   .github/workflows/ci.yml, работа «media backends (linux)», плюс vainfo,
+   ffmpeg и драйвер VA-API (intel-media-va-driver-non-free или
+   mesa-va-drivers). Перед sudo спроси меня.
+3. Прогони готовые тесты H.264 через VA-API из
+   crates/media/src/encode/linux_vaapi.rs на этой машине, включая помеченные
+   ignored. Если красные они, сначала чини их.
+4. Напиши кодировщик H.265 по задачам 2-7 пачки. cros-libva закреплена в
+   Cargo.toml на ревизии, где уже есть EncPackedHeaderParameter и структуры
+   кодирования HEVC: утверждение ADR 0199, что их нет, устарело.
+5. Проверь по Definition of done: сторонний декодер (ffmpeg), PSNR яркости
+   выше 35 дБ, 1920x1080 и 1366x768, вход из памяти и DMA-BUF, смена битрейта,
+   запрос ключевого кадра, отказ кодировщика посреди сессии. Для живой сессии
+   гостем будет мой ПК с Windows: скажи, когда нужен код приглашения.
+6. ADR 0206, правка ADR 0199 про cros-libva, docs/platform-support.md, строка
+   HEVC в README плана, раздел «Что сделано» в файле пачки.
+
+Работай в отдельном worktree на ветке parity/17-h265-linux. Коммиты только под
+настроенным git-именем beta <qwantone@gmail.com>, без Co-Authored-By и без
+упоминаний Claude. Если git не настроен, спроси меня. Перед слиянием прогони
+cargo fmt, clippy с -D warnings и все тесты с теми же features, что у строк
+Linux в release.yml. Когда всё зелёное, влей в master и отправь: это выпустит
+релиз, скажи об этом. Не меняй загрузчик, ядро и драйверы видеокарты без моего
+разрешения. Отвечай по-русски и коротко.
+```
