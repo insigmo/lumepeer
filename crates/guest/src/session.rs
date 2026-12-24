@@ -48,6 +48,9 @@ use tokio::sync::{mpsc, watch};
 use crate::files::{FileSink, FileSource, Files, Moved, Outcome, Transfer};
 use crate::picture::{Arrival, PictureCadence, PictureSource, spawn_frame_acks};
 use crate::reception::{MediaReport, ReceptionWindow, RttTracker};
+#[cfg(not(target_family = "wasm"))]
+use crate::route::Direct;
+use crate::route::{Route, first_answer};
 
 /// First protocol minor whose host reads a `ReceiverReport` (ADR 0037).
 const RECEIVER_REPORT_MINOR: u16 = 6;
@@ -75,6 +78,11 @@ const HOST_TAG: &str = "host";
 pub struct Join {
     /// This guest's own endpoint, bound with its key.
     pub endpoint: PeerEndpoint,
+    /// The direct transport, dialed beside the endpoint where the invite
+    /// offers it: the only way to a host whose network lets no relay
+    /// through (ADR 0208).
+    #[cfg(not(target_family = "wasm"))]
+    pub direct: Option<Direct>,
     /// The invite, as a code or as either link that carries one.
     pub invite: String,
     /// `FEATURE_*` strings for what the front end handles itself: the codecs
@@ -418,8 +426,12 @@ pub fn join(join: Join) -> Result<(Session, mpsc::Receiver<Event>, Media), NetEr
     let link = Link {
         dial: Dial {
             endpoint: join.endpoint,
+            #[cfg(not(target_family = "wasm"))]
+            direct: join.direct,
             addr,
             role: ticket.allowed_request,
+            #[cfg(not(target_family = "wasm"))]
+            ticket,
             proof,
             features,
         },
@@ -442,29 +454,52 @@ pub fn join(join: Join) -> Result<(Session, mpsc::Receiver<Event>, Media), NetEr
 #[derive(Clone)]
 struct Dial {
     endpoint: PeerEndpoint,
+    #[cfg(not(target_family = "wasm"))]
+    direct: Option<Direct>,
     addr: EndpointAddr,
     role: Role,
+    #[cfg(not(target_family = "wasm"))]
+    ticket: InviteTicket,
     proof: Vec<u8>,
     features: Vec<String>,
 }
 
 impl Dial {
+    /// The ways to the host. The direct one gets a socket of its own here, so
+    /// a dial that starts over does not go on with one the system closed.
+    fn routes(&self) -> Vec<Route> {
+        let iroh = Route::Iroh {
+            endpoint: self.endpoint.clone(),
+            host: self.addr.clone(),
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let direct = self
+            .direct
+            .as_ref()
+            .and_then(|direct| Route::direct(direct, &self.ticket, self.addr.id));
+        #[cfg(target_family = "wasm")]
+        let direct = None;
+        std::iter::once(iroh).chain(direct).collect()
+    }
+
     /// One attempt: the control ALPN and the guest's half of the handshake.
     async fn once(
         &self,
+        routes: &[Route],
         resume: Option<[u8; 16]>,
         patience: Duration,
-    ) -> Result<ControlConnection, NetError> {
+    ) -> Result<Reached, NetError> {
         let attempt = async {
-            let connection = self.endpoint.connect_control(self.addr.clone()).await?;
-            guest_resume_handshake(
+            let (connection, route) = first_answer(routes).await?;
+            let control = guest_resume_handshake(
                 connection,
                 self.role,
                 self.proof.clone(),
                 self.features.clone(),
                 resume,
             )
-            .await
+            .await?;
+            Ok(Reached { control, route })
         };
         n0_future::time::timeout(patience, attempt)
             .await
@@ -478,12 +513,13 @@ impl Dial {
 
     /// A first connection: several attempts, because the addresses in an
     /// invite age (ADR 0027), swept across a flapping link (ADR 0050).
-    async fn first(&self) -> Result<ControlConnection, NetError> {
+    async fn first(&self) -> Result<Reached, NetError> {
         let patience = Duration::from_secs(CONNECT_ATTEMPT_TIMEOUT_SECS);
+        let routes = self.routes();
         let mut attempt = 1;
         loop {
-            let error = match self.once(None, patience).await {
-                Ok(control) => return Ok(control),
+            let error = match self.once(&routes, None, patience).await {
+                Ok(reached) => return Ok(reached),
                 Err(error) => error,
             };
             tracing::warn!(%error, attempt, "connect attempt failed");
@@ -498,12 +534,13 @@ impl Dial {
 
     /// Back to a host that was there a moment ago, for as long as it would
     /// keep the session (§10; ADR 0089).
-    async fn again(&self, mut resume: Option<[u8; 16]>) -> Result<ControlConnection, NetError> {
+    async fn again(&self, mut resume: Option<[u8; 16]>) -> Result<Reached, NetError> {
         let patience = Duration::from_secs(RESUME_ATTEMPT_TIMEOUT_SECS);
+        let routes = self.routes();
         let deadline = Instant::now() + Duration::from_secs(RECONNECT_WINDOW_SECS);
         loop {
-            let error = match self.once(resume, patience).await {
-                Ok(control) => return Ok(control),
+            let error = match self.once(&routes, resume, patience).await {
+                Ok(reached) => return Ok(reached),
                 Err(error) => error,
             };
             tracing::info!(%error, resuming = resume.is_some(), "the host is not back yet");
@@ -518,6 +555,12 @@ impl Dial {
             n0_future::time::sleep(Duration::from_secs(RESUME_RETRY_SECS)).await;
         }
     }
+}
+
+/// A host that answered, and the way it did.
+struct Reached {
+    control: ControlConnection,
+    route: Route,
 }
 
 /// What a connection ended in.
@@ -563,13 +606,13 @@ impl Link {
         // Whether a connection already ended before the host decided.
         let mut unanswered = false;
         loop {
-            let control = match dialed {
-                Some(Ok(control)) => control,
+            let reached = match dialed {
+                Some(Ok(reached)) => reached,
                 Some(Err(error)) if error.is_verdict() => return End::Refused(error),
                 Some(Err(error)) => return End::Lost(error),
                 None => return End::Left,
             };
-            let over = self.connected(control).await;
+            let over = self.connected(reached).await;
             match over {
                 Over::End(end) => return end,
                 Over::Dropped if self.granted.is_none() => {
@@ -615,8 +658,8 @@ impl Link {
     }
 
     /// One control connection, from its handshake to its end.
-    async fn connected(&mut self, control: ControlConnection) -> Over {
-        let mut live = Live::new(self, control);
+    async fn connected(&mut self, reached: Reached) -> Over {
+        let mut live = Live::new(self, reached);
         let mut pings = n0_future::time::interval(Duration::from_secs(PING_INTERVAL_SECS));
         self.tell(Event::Reached { minor: live.minor }).await;
         let over = loop {
@@ -674,6 +717,7 @@ impl Link {
 /// Everything that lives as long as one control connection.
 struct Live {
     connection: PeerConnection,
+    route: Route,
     host: NodeId,
     guest: NodeId,
     session_id: [u8; 16],
@@ -697,7 +741,7 @@ struct Live {
 }
 
 impl Live {
-    fn new(link: &Link, control: ControlConnection) -> Self {
+    fn new(link: &Link, Reached { control, route }: Reached) -> Self {
         let minor = control.peer_minor();
         let host = control.peer();
         let session_id = control.session_id();
@@ -707,14 +751,14 @@ impl Live {
         let (outbound, outbound_rx) = mpsc::channel(CONTROL_QUEUE_MESSAGES);
         let (report_tx, reports) = mpsc::channel(EVENT_QUEUE);
         let (moved_tx, moved) = mpsc::channel(EVENT_QUEUE);
-        let endpoint = link.dial.endpoint.clone();
         // Not kept: it ends with the queue, once what was queued is written.
         n0_future::task::spawn(write(writer, outbound_rx));
         Self {
-            guest: endpoint.node_id(),
-            files: Files::new(endpoint, link.dial.addr.clone(), minor, moved_tx),
+            guest: link.dial.endpoint.node_id(),
+            files: Files::new(route.clone(), minor, moved_tx),
             _reader: AbortOnDropHandle::new(n0_future::task::spawn(read(reader, inbound_tx))),
             connection,
+            route,
             host,
             session_id,
             minor,
@@ -868,8 +912,7 @@ impl Live {
         });
         if self.media.is_none() {
             self.media = Some(AbortOnDropHandle::new(n0_future::task::spawn(receive(
-                link.dial.endpoint.clone(),
-                link.dial.addr.clone(),
+                self.route.clone(),
                 link.media.clone(),
                 self.report_tx.clone(),
             ))));
@@ -1024,14 +1067,9 @@ struct MediaSink {
 
 /// Keeps `rd/media/1` up for as long as the session it belongs to: the
 /// control connection's end is what ends it.
-async fn receive(
-    endpoint: PeerEndpoint,
-    host: EndpointAddr,
-    sink: MediaSink,
-    reports: mpsc::Sender<MediaReport>,
-) {
+async fn receive(route: Route, sink: MediaSink, reports: mpsc::Sender<MediaReport>) {
     while !sink.picture.is_closed() {
-        match endpoint.connect(host.clone(), ALPN_MEDIA).await {
+        match route.connect(ALPN_MEDIA).await {
             Ok(connection) => receive_once(&connection, &sink, &reports).await,
             Err(error) => tracing::debug!(%error, "media dial failed"),
         }

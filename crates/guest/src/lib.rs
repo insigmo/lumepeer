@@ -18,6 +18,7 @@ pub mod files;
 pub mod identity;
 pub mod picture;
 pub mod reception;
+pub mod route;
 pub mod session;
 
 use std::pin::Pin;

@@ -25,6 +25,8 @@ tracing.workspace = true
 # As in `lumepeer-net`: no runtime, no sockets and no default features in a
 # browser (ADR 0201).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The guest's key, as the direct transport takes it (ADR 0208).
+ed25519-dalek.workspace = true
 iroh.workspace = true
 tokio.workspace = true
 

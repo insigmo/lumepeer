@@ -366,6 +366,10 @@ pub const PRESENCE_ATTEMPT_TIMEOUT_SECS: u64 = 10;
 /// of those in one breath. Four keeps a short list instant and a long one to
 /// a few rounds of [`PRESENCE_ATTEMPT_TIMEOUT_SECS`].
 pub const PRESENCE_PROBES_AT_ONCE: usize = 4;
+/// How long a node that no reflector answered waits before it asks again
+/// whether the direct transport works from its network (ADR 0208). Only until
+/// the first answer, or a relay's.
+pub const DIRECT_READY_RETRY_SECS: u64 = 5;
 /// How many network cards one machine may say it can be woken through
 /// (ADR 0193). A laptop on a dock has two or three.
 pub const MAX_WAKE_TARGETS: usize = 8;

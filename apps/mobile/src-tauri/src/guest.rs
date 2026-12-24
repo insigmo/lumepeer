@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use lumepeer_core::media::AudioChunk;
 use lumepeer_guest::files::{FileSink, Transfer, hash_source};
+use lumepeer_guest::route::Direct;
 use lumepeer_guest::session::{Event, Join, Media, Picture, Session, join};
+use lumepeer_net::rendezvous::Rendezvous;
 use lumepeer_net::{InviteTicket, NetError, PeerEndpoint};
 use lumepeer_web_guest::wire;
 use tauri::ipc::{Channel, Response};
@@ -31,11 +33,11 @@ const RELAY_CACHE_FILE: &str = "relays.json";
 /// What a command answers when there is no session to act on.
 const NO_SESSION: &str = "no session";
 
-/// The endpoint this device has for as long as the application runs, and the
-/// session it is in.
+/// The endpoint this device has for as long as the application runs, what it
+/// dials a host with that no relay reaches, and the session it is in.
 #[derive(Debug, Default)]
 pub(crate) struct Guests {
-    endpoint: OnceCell<PeerEndpoint>,
+    endpoint: OnceCell<(PeerEndpoint, Direct)>,
     current: StdMutex<Option<Arc<Current>>>,
     parts: Parts,
 }
@@ -57,12 +59,19 @@ impl Guests {
 
     /// Bound on the first connection and kept: hosts know this device by its
     /// key, and a second endpoint with one key would push the first one out.
-    async fn endpoint(&self, app: &AppHandle) -> Result<PeerEndpoint, NetError> {
+    async fn endpoint(&self, app: &AppHandle) -> Result<(PeerEndpoint, Direct), NetError> {
         self.endpoint
             .get_or_try_init(|| async {
                 let key = device::identity(app).await?;
                 let cache = app.path().app_cache_dir().ok();
-                PeerEndpoint::bind(key, None, cache.map(|dir| dir.join(RELAY_CACHE_FILE))).await
+                let cache = cache.map(|dir| dir.join(RELAY_CACHE_FILE));
+                let endpoint = PeerEndpoint::bind(key.clone(), None, cache).await?;
+                // Without it the direct transport knows only the address the
+                // invite was written with, which is still worth a try.
+                let rendezvous = Rendezvous::start()
+                    .inspect_err(|error| tracing::warn!(%error, "no rendezvous"))
+                    .ok();
+                Ok((endpoint, Direct { key, rendezvous }))
             })
             .await
             .cloned()
@@ -105,9 +114,10 @@ pub(crate) async fn connect(
     InviteTicket::from_code(&code)
         .and_then(|ticket| ticket.verify_issuer())
         .map_err(refused)?;
-    let endpoint = guests.endpoint(&app).await.map_err(refused)?;
+    let (endpoint, direct) = guests.endpoint(&app).await.map_err(refused)?;
     let (session, events, Media { picture, audio }) = join(Join {
         endpoint,
+        direct: Some(direct),
         invite: code,
         features,
         datagrams: true,
@@ -302,7 +312,7 @@ pub(crate) async fn leave(guests: State<'_, Guests>) -> Result<(), String> {
 /// to applications but not to native code, which would find out by waiting.
 #[tauri::command]
 pub(crate) async fn network_changed(guests: State<'_, Guests>) -> Result<(), String> {
-    if let Some(endpoint) = guests.endpoint.get() {
+    if let Some((endpoint, _)) = guests.endpoint.get() {
         endpoint.network_changed().await;
     }
     Ok(())

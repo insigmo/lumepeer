@@ -29,6 +29,7 @@ impl Guest {
             endpoint: PeerEndpoint::bind_local(iroh::SecretKey::generate())
                 .await
                 .unwrap(),
+            direct: None,
             invite: invite.code,
             features: features.iter().map(|&f| f.to_owned()).collect(),
             datagrams: true,
@@ -210,6 +211,7 @@ async fn a_front_ends_guest_proves_the_device_password() {
         async move {
             let (session, events, media) = join(Join {
                 endpoint: PeerEndpoint::bind_local(secret).await.unwrap(),
+                direct: None,
                 invite,
                 features: Vec::new(),
                 datagrams: true,

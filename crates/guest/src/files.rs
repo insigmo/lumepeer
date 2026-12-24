@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::sync::Arc;
 
-use iroh::EndpointAddr;
 use lumepeer_core::clock::Duration;
 use lumepeer_core::constants::{
     DIAL_RETRY_BACKOFF_MS, FILE_CHUNK_MAX_BYTES, FILE_OFFER_LEGACY_MAX_BYTES, FILE_OFFER_MAX_BYTES,
@@ -23,10 +22,11 @@ use lumepeer_net::error::close_code;
 use lumepeer_net::file_transfer::{
     ReceiveTracker, TransferId, read_chunk, safe_file_name, write_chunk,
 };
-use lumepeer_net::{ALPN_FILE, PeerConnection, PeerEndpoint};
+use lumepeer_net::{ALPN_FILE, PeerConnection};
 use n0_future::task::AbortOnDropHandle;
 use tokio::sync::{Mutex, mpsc, watch};
 
+use crate::route::Route;
 use crate::{MaybeSend, Pending};
 
 /// A file this guest sends.
@@ -198,16 +198,10 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    pub(crate) fn new(
-        endpoint: PeerEndpoint,
-        host: EndpointAddr,
-        host_minor: u16,
-        moved: mpsc::Sender<Moved>,
-    ) -> Self {
+    pub(crate) fn new(route: Route, host_minor: u16, moved: mpsc::Sender<Moved>) -> Self {
         Self {
             link: Link {
-                endpoint,
-                host,
+                route,
                 connection: Arc::default(),
                 inbox: Arc::default(),
                 started: Arc::new(watch::channel(()).0),
@@ -597,8 +591,7 @@ const LARGE_OFFER_MINOR: u16 = 14;
 /// The `rd/file/1` connection, dialed on first need and again after it drops.
 #[derive(Clone)]
 struct Link {
-    endpoint: PeerEndpoint,
-    host: EndpointAddr,
+    route: Route,
     connection: Arc<Mutex<Option<PeerConnection>>>,
     inbox: Arc<Mutex<Inbox>>,
     /// Bumped on every start, for chunks that got here ahead of theirs.
@@ -612,7 +605,7 @@ impl Link {
         if let Some(live) = held.as_ref().filter(|c| c.close_reason().is_none()) {
             return Some(live.clone());
         }
-        match self.endpoint.connect(self.host.clone(), ALPN_FILE).await {
+        match self.route.connect(ALPN_FILE).await {
             Ok(connection) => {
                 n0_future::task::spawn(accept_streams(self.clone(), connection.clone()));
                 *held = Some(connection.clone());

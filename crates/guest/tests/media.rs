@@ -15,8 +15,11 @@ use std::time::Duration;
 use lumepeer_core::consent::Role;
 use lumepeer_core::media::{AudioChunk, EncodedFrame};
 use lumepeer_core::protocol::MessageKind;
+use lumepeer_guest::route::Direct;
 use lumepeer_guest::session::{Event, Join, Media, Picture, Session, join};
 use lumepeer_net::media::encode_media_payload;
+use lumepeer_net::obfuscated_endpoint::bind_host;
+use lumepeer_net::ticket::INVITE_ID_BYTES;
 use lumepeer_net::{
     ALPN_MEDIA, ControlConnection, InviteTicket, PeerConnection, PeerEndpoint, STREAM_ACKS,
     STREAM_AUDIO, accept_tagged_media_stream, decode_frame_ack, encode_audio_payload,
@@ -49,6 +52,7 @@ async fn pair() -> Pair {
         endpoint: PeerEndpoint::bind_local(iroh::SecretKey::generate())
             .await
             .unwrap(),
+        direct: None,
         invite,
         features: Vec::new(),
         datagrams: false,
@@ -181,4 +185,58 @@ async fn a_lost_picture_comes_back_as_a_new_stream() {
     })
     .await
     .expect("the picture never came back");
+}
+
+/// A host no relay leads to is reached over the direct transport, and so is
+/// everything after the first connection (ADR 0208).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_without_a_relay_answers_over_the_direct_transport() {
+    let secret = iroh::SecretKey::generate();
+    let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
+    let invite_id = [7; INVITE_ID_BYTES];
+    let host = bind_host(&invite_id, &identity, None).await.unwrap();
+    let invite = InviteTicket::issue_with_id(
+        &identity,
+        // Nowhere iroh could go.
+        &iroh::EndpointAddr::from(secret.public()),
+        Role::ViewOnly,
+        0,
+        invite_id,
+        Some(([127, 0, 0, 1], host.local_addr().unwrap().port()).into()),
+        Some(host.cert_fingerprint),
+    )
+    .unwrap()
+    .to_code()
+    .unwrap();
+    let key = iroh::SecretKey::generate();
+    let endpoint = PeerEndpoint::bind_local(key.clone()).await.unwrap();
+    let guest = endpoint.node_id();
+    let (_session, mut events, _media) = join(Join {
+        endpoint,
+        direct: Some(Direct {
+            key,
+            rendezvous: None,
+        }),
+        invite,
+        features: Vec::new(),
+        datagrams: false,
+        known_host: false,
+    })
+    .unwrap();
+    tokio::time::timeout(TIMEOUT, async {
+        let (mut control, _hello) = host_handshake(host.accept().await.unwrap().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(control.peer(), guest, "one guest is one identity");
+        control
+            .send(MessageKind::ConsentGrant(Role::ViewOnly))
+            .await
+            .unwrap();
+        let media = host.accept().await.unwrap().unwrap();
+        assert_eq!(media.alpn(), ALPN_MEDIA);
+        assert!(matches!(events.recv().await, Some(Event::Reached { .. })));
+        assert!(matches!(events.recv().await, Some(Event::Granted(_))));
+    })
+    .await
+    .expect("the host was never reached");
 }

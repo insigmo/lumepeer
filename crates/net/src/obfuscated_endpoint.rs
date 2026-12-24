@@ -640,6 +640,26 @@ fn resolve_servers<S: AsRef<str>>(servers: &[S]) -> Vec<SocketAddr> {
         .collect()
 }
 
+/// This machine's address as the internet sees it, or `None` when no reflector
+/// answers.
+///
+/// What an answer says about the direct transport is that UDP leaves this
+/// network and comes back, which is all that transport needs of it (ADR 0208).
+/// The address itself belongs to a socket that is closed again.
+pub async fn public_addr() -> Option<SocketAddr> {
+    public_addr_via(STUN_SERVERS).await
+}
+
+/// [`public_addr`], with the reflector list named by the caller.
+async fn public_addr_via(servers: &'static [&'static str]) -> Option<SocketAddr> {
+    tokio::task::spawn_blocking(move || {
+        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+        discover_public_addr(&socket, &resolve_servers(servers)).0
+    })
+    .await
+    .ok()?
+}
+
 /// Tries each of `servers` in turn on `socket`, returning the first reflexive
 /// address found and the server that answered (so the caller can keep hitting
 /// the same one to hold the mapping open). `None` if no server answered.

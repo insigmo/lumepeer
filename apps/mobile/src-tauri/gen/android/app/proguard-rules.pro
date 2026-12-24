@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The QR scanner's library makes these by name, with the constructor its own
+# rules forget to keep: without it the first scan ends the application.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    <init>();
+}

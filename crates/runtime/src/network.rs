@@ -28,7 +28,7 @@ use lumepeer_core::consent::{
 use lumepeer_core::constants::{
     ABR_MIN_BITRATE_KBPS, ABR_MIN_FPS, ABR_MIN_SCALE_PERCENT, CONNECT_ATTEMPT_TIMEOUT_SECS,
     CONNECT_RETRY_BACKOFF_CEILING_SECS, CONNECT_RETRY_BACKOFF_SECS, CONTROL_HANDSHAKE_TIMEOUT_SECS,
-    DIAL_ATTEMPTS, DIAL_RETRY_BACKOFF_JITTER_MS, DIAL_RETRY_BACKOFF_MS,
+    DIAL_ATTEMPTS, DIAL_RETRY_BACKOFF_JITTER_MS, DIAL_RETRY_BACKOFF_MS, DIRECT_READY_RETRY_SECS,
     DISPLAY_MODE_CONFIRM_TIMEOUT_SECS, ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_MAX_FPS,
     FILE_OFFER_LEGACY_MAX_BYTES, FILE_OFFER_MAX_BYTES, FILE_RESUME_ATTEMPTS,
     FILE_TRANSFER_START_TIMEOUT_SECS, HOST_CHECK_SETTLE_MS, HOST_KEEP_AWAKE_SECS,
@@ -6943,7 +6943,9 @@ impl Actor {
         self.windows.set_host_bar(false);
     }
 
-    /// Raises the "ready" flag once the endpoint in use can be reached.
+    /// Raises the "ready" flag once the endpoint in use can be reached: over
+    /// a relay, or over the direct transport on a network that lets no relay
+    /// through (ADR 0208).
     fn watch_online(&mut self) {
         if let Some(previous) = self.online_watch.take() {
             previous.abort();
@@ -6951,15 +6953,22 @@ impl Actor {
         self.online.store(false, Ordering::Relaxed);
         let endpoint = self.endpoint.clone();
         let online = Arc::clone(&self.online);
+        let direct = self.obfuscated.enabled;
         self.online_watch = Some(
             tokio::spawn(async move {
-                endpoint.online().await;
-                online.store(true, Ordering::Relaxed);
-                if endpoint.is_lan_only() {
-                    tracing::info!("dialable from the local network and VPNs");
-                } else {
-                    tracing::info!("endpoint reached a relay; dialable from outside the LAN");
+                tokio::select! {
+                    () = endpoint.online() => {
+                        if endpoint.is_lan_only() {
+                            tracing::info!("dialable from the local network and VPNs");
+                        } else {
+                            tracing::info!("endpoint reached a relay; dialable from outside the LAN");
+                        }
+                    }
+                    () = direct_transport_ready(), if direct => {
+                        tracing::info!("no relay yet, but UDP gets out; dialable over the direct transport");
+                    }
                 }
+                online.store(true, Ordering::Relaxed);
             })
             .abort_handle(),
         );
@@ -20228,6 +20237,16 @@ async fn ask_to_wake(plan: DialPlan, macs: Vec<[u8; 6]>) -> bool {
         answer.ok()
     });
     matches!(asked.await, Ok(Some(WakeAnswer::Sent)))
+}
+
+/// Returns once the direct transport can be used from this network (ADR 0208).
+async fn direct_transport_ready() {
+    while lumepeer_net::obfuscated_endpoint::public_addr()
+        .await
+        .is_none()
+    {
+        tokio::time::sleep(Duration::from_secs(DIRECT_READY_RETRY_SECS)).await;
+    }
 }
 
 /// The transports of `plan` in order, until one of them finishes a QUIC

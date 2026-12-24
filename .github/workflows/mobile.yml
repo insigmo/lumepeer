@@ -80,6 +80,50 @@ jobs:
           path: e2e-out
           if-no-files-found: ignore
 
+  # What is published is a release build, and R8 takes out of that one what it
+  # finds no use for. Nothing may look into its page, so the one thing tried
+  # here is what R8 has broken before: the scanner.
+  android-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: The application, signed with a key of this run
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          "${JAVA_HOME}/bin/keytool" -genkeypair -keystore "${RUNNER_TEMP}/test.p12" -storetype PKCS12 \
+            -storepass for-this-run -alias lumepeer -keyalg RSA -keysize 2048 -dname CN=test
+          printf 'storeFile=%s\npassword=for-this-run\nkeyAlias=lumepeer\n' "${RUNNER_TEMP}/test.p12" \
+            > apps/mobile/src-tauri/gen/android/keystore.properties
+          npm install --prefix apps/desktop
+          cd apps/mobile
+          npm install
+          npx tauri android build --apk --target x86_64 --ci
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back emulated
+          script: bash apps/mobile/e2e-scan.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-release-screens
+          path: e2e-out
+          if-no-files-found: ignore
+
   # The same application on a simulated iPhone (ADR 0204). There is no Apple
   # account, so nothing here is signed or published.
   ios:
