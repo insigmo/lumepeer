@@ -1,6 +1,6 @@
 //! The other end of the browser spike (plan batch 10, ADR 0200).
 //!
-//! `host [--busy | --film | --screen] [--talk] [secs]` is the product's session runtime with an
+//! `host [--busy | --film | --screen] [--talk] [--direct] [secs]` is the product's session runtime with an
 //! identity of its own and nothing on disk. Its screen is synthetic: moving
 //! bars at 60 pictures a second, 1280x720, or with `--busy` a scrolling
 //! 1920x1080 texture that costs an encoder all the bits it is given, or with
@@ -9,7 +9,9 @@
 //! guest in: run it only for a measurement. `--screen` shows the real screen
 //! instead, to view only. With `--talk` it also writes to its guest, copies
 //! text and a file, takes every file it is offered, and says on stderr what
-//! came: the other half of a check of the whole page (ADR 0203).
+//! came: the other half of a check of the whole page (ADR 0203). With
+//! `--direct` its invite names no relay and no address of iroh's, only the
+//! direct transport: a host on a network that lets no relay through (ADR 0208).
 //!
 //! `guest <code> [secs] [--saver]` is the same runtime as the guest, for the
 //! numbers the browser is compared with; `--saver` asks for the data saver
@@ -24,7 +26,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumepeer_core::consent::{HostAttendance, Role};
 use lumepeer_core::protocol::{InputDetail, InputEventPayload};
@@ -32,8 +34,8 @@ use lumepeer_media::capture::{
     CaptureController, CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat,
     ScreenCapturer,
 };
-use lumepeer_net::PeerEndpoint;
 use lumepeer_net::keystore::MemoryKeystore;
+use lumepeer_net::{InviteTicket, PeerEndpoint};
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, SessionStateDto, default_capture, spawn_actor_with,
@@ -343,11 +345,14 @@ async fn actor(
     media: HostMedia,
     policy: ActorPolicy,
     copied: Option<Arc<Mutex<Copied>>>,
+    secret: iroh::SecretKey,
 ) -> Outcome<ActorHandle> {
-    let secret = iroh::SecretKey::generate();
+    let relayed = !policy.obfuscated;
     let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
     let endpoint = PeerEndpoint::bind(secret, None, None).await?;
-    tokio::time::timeout(Duration::from_secs(20), endpoint.online()).await?;
+    if relayed {
+        tokio::time::timeout(Duration::from_secs(20), endpoint.online()).await?;
+    }
     Ok(spawn_actor_with(
         endpoint,
         identity,
@@ -374,7 +379,32 @@ fn nothing_to_show() -> HostMedia {
     }
 }
 
-async fn host(screen: bool, busy: Option<Texture>, talk: bool, secs: u64) -> Outcome<()> {
+/// `code` with nothing left in it but the direct transport.
+fn only_direct(code: &str, secret: &iroh::SecretKey) -> Outcome<String> {
+    let ticket = InviteTicket::from_code(code)?;
+    if ticket.obfuscated_addr.is_none() {
+        return Err("no reflector answered: there is no direct transport from here".into());
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    Ok(InviteTicket::issue_with_id(
+        &ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes()),
+        &iroh::EndpointAddr::from(secret.public()),
+        ticket.allowed_request,
+        now,
+        ticket.invite_id,
+        ticket.obfuscated_addr,
+        ticket.host_cert_fingerprint,
+    )?
+    .to_code()?)
+}
+
+async fn host(
+    screen: bool,
+    busy: Option<Texture>,
+    talk: bool,
+    direct: bool,
+    secs: u64,
+) -> Outcome<()> {
     let mut talk = talk.then(Talk::new).transpose()?;
     let (media, role) = if screen {
         (default_capture(None), Role::ViewOnly)
@@ -397,14 +427,24 @@ async fn host(screen: bool, busy: Option<Texture>, talk: bool, secs: u64) -> Out
             Role::FullControl,
         )
     };
+    let secret = iroh::SecretKey::generate();
     let host = actor(
         Arc::new(Rig::default()),
         media,
-        ActorPolicy::hosting(false),
+        ActorPolicy::hosting(direct),
         talk.as_ref().map(|talk| Arc::clone(&talk.copied)),
+        secret.clone(),
     )
     .await?;
-    println!("{}", host.invite_create(role, true).await?.code);
+    let code = host.invite_create(role, true).await?.code;
+    println!(
+        "{}",
+        if direct {
+            only_direct(&code, &secret)?
+        } else {
+            code
+        }
+    );
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
         for session in host.status().await? {
@@ -435,6 +475,7 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
         nothing_to_show(),
         ActorPolicy::not_hosting(false),
         None,
+        iroh::SecretKey::generate(),
     )
     .await?;
     let started = Instant::now();
@@ -577,7 +618,14 @@ async fn run() -> Outcome<()> {
             } else {
                 has("--film").then_some(Texture::Film)
             };
-            host(has("--screen"), busy, has("--talk"), secs).await
+            host(
+                has("--screen"),
+                busy,
+                has("--talk"),
+                has("--direct"),
+                secs,
+            )
+            .await
         }
         Some("guest") => {
             let code = args.next().ok_or("which invite code?")?;
@@ -586,7 +634,7 @@ async fn run() -> Outcome<()> {
             guest(code, secs, rest.iter().any(|a| a == "--saver")).await
         }
         _ => Err(
-            "host [--busy | --film | --screen] [--talk] [secs] | guest <code> [secs] [--saver]"
+            "host [--busy | --film | --screen] [--talk] [--direct] [secs] | guest <code> [secs] [--saver]"
                 .into(),
         ),
     }

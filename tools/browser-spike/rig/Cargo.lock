@@ -2517,7 +2517,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-aom-sys"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "cc",
  "cmake",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "argon2",
  "blake3",
@@ -2548,9 +2548,10 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guest"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "blake3",
+ "ed25519-dalek",
  "iroh",
  "lumepeer-core",
  "lumepeer-net",
@@ -2563,7 +2564,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "blake3",
  "block2",
@@ -2584,6 +2585,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-io-surface",
  "objc2-screen-capture-kit",
+ "objc2-video-toolbox",
  "opus",
  "pipewire",
  "thiserror 2.0.21",
@@ -2594,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "blake3",
  "bytes",
@@ -2632,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-runtime"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -2664,7 +2666,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-service"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "rand",
  "rustix",
@@ -2676,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal"
-version = "0.0.197"
+version = "0.0.200"
 dependencies = [
  "nix",
  "portable-pty",
@@ -3422,6 +3424,18 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-security",
+]
+
+[[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
 ]
 
 [[package]]
