@@ -73,6 +73,13 @@ pub(crate) mod pipewire_stream;
 )]
 mod windows_virtual;
 
+#[cfg(all(target_os = "windows", feature = "encode-mf-zero-copy"))]
+#[allow(
+    unsafe_code,
+    reason = "Direct3D, DXGI and the display configuration are COM and raw Win32. See ADR 0205."
+)]
+mod windows_hdr;
+
 pub mod virtual_display;
 pub use virtual_display::{VirtualDisplaySpec, VirtualDisplayState};
 

@@ -1,0 +1,31 @@
+[package]
+name = "hdr-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The yes/no measurement before HDR10 (docs/tailremote-parity/16-hdr10-windows.md, ADR 0205). Not part of the lumepeer workspace or any release build."
+
+# Standalone on purpose, like tools/session-probe: a measurement tool with its
+# own lockfile, never in a release build or `cargo test --workspace`.
+[workspace]
+
+[dependencies]
+# The versions the product's window uses, so the page runs in the same WebView2.
+tao = "0.37.1"
+wry = "0.57.0"
+windows = { version = "0.62.2", features = [
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.dev]
+debug = 0

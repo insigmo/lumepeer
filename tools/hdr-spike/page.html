@@ -1,0 +1,231 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden }
+  canvas, video { position: fixed; inset: 0; width: 100vw; height: 100vh }
+</style>
+<script type="module">
+  // One picture of the clip, decoded by WebCodecs as the product does it, shown
+  // in turn by every way a page has. See src/guest.rs for what it is told.
+  const say = (text) => window.ipc.postMessage(text);
+  const wall = () => performance.timeOrigin + performance.now();
+  const turn = () => new Promise((done) => { window.next = done; });
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  window.onerror = (_, __, ___, ____, e) => say(`error ${e}`);
+  window.onunhandledrejection = (e) => say(`error ${e.reason}`);
+
+  const { sizes } = await (await fetch("clip.json")).json();
+  const clip = await (await fetch("clip.hevc")).arrayBuffer();
+  let at = 0;
+  const pictures = sizes.map((size) => new Uint8Array(clip, (at += size) - size, size));
+
+  const config = {
+    codec: "hev1.2.4.L153.B0", codedWidth: 1920, codedHeight: 1080, optimizeForLatency: true,
+  };
+  for (const hardwareAcceleration of ["prefer-hardware", "prefer-software"]) {
+    const { supported } = await VideoDecoder.isConfigSupported({ ...config, hardwareAcceleration });
+    say(`info Main10 ${hardwareAcceleration}: ${supported}`);
+  }
+  say(`info dynamic-range high: ${matchMedia("(dynamic-range: high)").matches}, ` +
+      `video-dynamic-range high: ${matchMedia("(video-dynamic-range: high)").matches}, ` +
+      `WebGPU: ${Boolean(navigator.gpu)}, ${navigator.userAgent.match(/Edg\/\S+/)}`);
+
+  let deliver;
+  const decoder = new VideoDecoder({
+    output: (frame) => deliver(frame),
+    error: (e) => say(`error decoder ${e}`),
+  });
+  decoder.configure({ ...config, hardwareAcceleration: "prefer-hardware" });
+  let count = 0;
+  // The product sends one picture and expects it back before the next.
+  const decode = (i) => new Promise((done) => {
+    deliver = done;
+    decoder.decode(new EncodedVideoChunk({
+      type: "key", timestamp: count++ * 100000, data: pictures[i],
+    }));
+  });
+
+  const first = await Promise.race([decode(0), sleep(4000)]);
+  if (!first) { say("error no picture came out of the decoder"); say("done"); throw 0; }
+  say(`info decoded: format ${first.format}, ${JSON.stringify(first.colorSpace)}`);
+  const took = [];
+  for (let i = 0; i < 20; i++) {
+    const begun = performance.now();
+    (await decode(i % 2)).close();
+    took.push(performance.now() - begun);
+  }
+  say(`info decode ms: median ${took.sort((a, b) => a - b)[10].toFixed(1)}`);
+  first.close();
+
+  let gpu;
+  for (const powerPreference of [undefined, "low-power", "high-performance"]) {
+    try {
+      const adapter = await navigator.gpu?.requestAdapter({ powerPreference });
+      gpu ??= await adapter?.requestDevice();
+      say(`info WebGPU ${powerPreference}: ${adapter?.info.vendor} ${adapter?.info.architecture}`);
+      if (gpu) break;
+    } catch (e) {
+      say(`info WebGPU ${powerPreference}: ${String(e).split("\n")[0]}`);
+    }
+  }
+  if (gpu) gpu.onuncapturederror = (e) => say(`error gpu ${e.error.message}`);
+
+  const canvas = () => {
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [1920, 1080];
+    document.body.append(c);
+    return c;
+  };
+
+  function flat(settings) {
+    const c = canvas();
+    const context = c.getContext("2d", settings);
+    return { node: c, show: (frame) => { context.drawImage(frame, 0, 0); frame.close(); } };
+  }
+
+  const corners = `
+    struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+    @vertex fn v(@builtin(vertex_index) i: u32) -> Out {
+      let p = vec2f(f32(i & 1) * 4 - 1, f32(i >> 1) * 4 - 1);
+      return Out(vec4f(p, 0, 1), vec2f(p.x + 1, 1 - p.y) / 2);
+    }`;
+
+  function hdrCanvas(toneMapping, colorSpace = "srgb") {
+    const c = canvas();
+    const context = c.getContext("webgpu");
+    context.configure({
+      device: gpu, format: "rgba16float", colorSpace, toneMapping: { mode: toneMapping },
+    });
+    return [c, context];
+  }
+
+  function draw(context, pipeline, entries) {
+    const encoder = gpu.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{
+      view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store",
+    }] });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, gpu.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
+    pass.draw(3);
+    pass.end();
+    gpu.queue.submit([encoder.finish()]);
+  }
+
+  const pipe = (code) => gpu.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: gpu.createShaderModule({ code: corners + code }) },
+    fragment: {
+      module: gpu.createShaderModule({ code: corners + code }),
+      targets: [{ format: "rgba16float" }],
+    },
+  });
+
+  // The browser converts the picture; the shader only copies it.
+  function external(toneMapping, colorSpace) {
+    const [node, context] = hdrCanvas(toneMapping, colorSpace);
+    const pipeline = pipe(`
+      @group(0) @binding(0) var s: sampler;
+      @group(0) @binding(1) var t: texture_external;
+      @fragment fn f(o: Out) -> @location(0) vec4f {
+        return textureSampleBaseClampToEdge(t, s, o.uv);
+      }`);
+    const sampler = gpu.createSampler();
+    return { node, show: (frame) => {
+      draw(context, pipeline, [
+        { binding: 0, resource: sampler },
+        { binding: 1, resource: gpu.importExternalTexture({ source: frame, colorSpace }) },
+      ]);
+      frame.close();
+    } };
+  }
+
+  // The ten-bit planes copied out, and PQ undone here. 1.0 of an extended
+  // canvas is the desktop's SDR white, which PQ puts at 203 nits.
+  function planes() {
+    const [node, context] = hdrCanvas("extended");
+    const pipeline = pipe(`
+      @group(0) @binding(0) var luma: texture_2d<u32>;
+      @group(0) @binding(1) var chroma: texture_2d<u32>;
+      fn linear(v: vec3f) -> vec3f {
+        let p = pow(max(v, vec3f(0)), vec3f(1 / 78.84375));
+        return pow(max(p - 0.8359375, vec3f(0)) / (18.8515625 - 18.6875 * p),
+                   vec3f(1 / 0.1593017578125)) * 10000 / 203;
+      }
+      fn coded(v: vec3f) -> vec3f {
+        return select(1.055 * pow(max(v, vec3f(0)), vec3f(1 / 2.4)) - 0.055, v * 12.92, v < vec3f(0.0031308));
+      }
+      @fragment fn f(o: Out) -> @location(0) vec4f {
+        let at = vec2u(o.at.xy);
+        let y = (f32(textureLoad(luma, at, 0).r >> 6) - 64) / 876;
+        let c = (vec2f(textureLoad(chroma, at / 2, 0).rg >> vec2u(6)) - 512) / 896;
+        let pq = vec3f(y + 1.4746 * c.y, y - 0.16455 * c.x - 0.57135 * c.y, y + 1.8814 * c.x);
+        let wide = linear(pq);
+        let rgb = mat3x3f(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * wide;
+        return vec4f(coded(rgb), 1);
+      }`);
+    const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
+    const luma = gpu.createTexture({ size: [1920, 1080], format: "r16uint", usage });
+    const chroma = gpu.createTexture({ size: [960, 540], format: "rg16uint", usage });
+    let bytes;
+    return { node, show: async (frame) => {
+      bytes ??= new Uint8Array(frame.allocationSize());
+      const [y, c] = await frame.copyTo(bytes);
+      frame.close();
+      gpu.queue.writeTexture({ texture: luma }, bytes, { offset: y.offset, bytesPerRow: y.stride }, [1920, 1080]);
+      gpu.queue.writeTexture({ texture: chroma }, bytes, { offset: c.offset, bytesPerRow: c.stride }, [960, 540]);
+      draw(context, pipeline, [
+        { binding: 0, resource: luma.createView() }, { binding: 1, resource: chroma.createView() },
+      ]);
+    } };
+  }
+
+  // Frames written into a track that a <video> plays.
+  function track() {
+    const generator = new MediaStreamTrackGenerator({ kind: "video" });
+    const writer = generator.writable.getWriter();
+    const node = document.createElement("video");
+    Object.assign(node, { muted: true, autoplay: true, srcObject: new MediaStream([generator]) });
+    document.body.append(node);
+    return { node, show: (frame) => writer.write(frame) };
+  }
+
+  const ways = {
+    "2d": () => flat(),
+    "2d-float16": () => flat({ colorType: "float16", colorSpace: "display-p3" }),
+    "gpu-external": () => external("extended", "srgb"),
+    "gpu-ext-p3": () => external("extended", "display-p3"),
+    "gpu-planes": planes,
+    "video-track": track,
+  };
+  for (const [name, make] of Object.entries(ways)) {
+    if (name.startsWith("gpu") && !gpu) continue;
+    let way;
+    try {
+      way = make();
+      for (let i = 0; way.show && i < 4; i++) { await way.show(await decode(0)); await sleep(50); }
+      say(`hold ${name}`);
+      await turn();
+      if (way.show) {
+        const times = [];
+        let over = false;
+        const until = turn().then(() => { over = true; });
+        say(`flash ${name}`);
+        for (let i = 1; !over; i++) {
+          const frame = await decode(i % 2);
+          times.push(wall().toFixed(2));
+          await way.show(frame);
+          // Not a whole number of the display's refreshes, so the swaps land
+          // everywhere between two of them.
+          await sleep(97);
+        }
+        await until;
+        say(`times ${times}`);
+      }
+    } catch (e) {
+      say(`info ${name}: ${e}`);
+    }
+    way?.node.remove();
+    await sleep(100);
+  }
+  say("done");
+</script>

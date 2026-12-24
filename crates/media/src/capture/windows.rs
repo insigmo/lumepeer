@@ -63,7 +63,7 @@ pub use stub::{WindowsCapturer, WindowsInjector};
     unsafe_code,
     reason = "DXGI Desktop Duplication is COM and SendInput is raw FFI; every IDXGIOutputDuplication/ID3D11Device call in the `windows` crate is `unsafe fn`. See ADR 0012."
 )]
-mod dxgi {
+pub(super) mod dxgi {
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
 
@@ -90,6 +90,8 @@ mod dxgi {
         D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
         ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
     };
+    #[cfg(feature = "encode-mf-zero-copy")]
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_ROTATE90,
         DXGI_MODE_ROTATION_ROTATE180, DXGI_MODE_ROTATION_ROTATE270, DXGI_SAMPLE_DESC,
@@ -146,6 +148,8 @@ mod dxgi {
         KEEP_AWAKE_MAX_IDLE_MS, KEEP_AWAKE_MIN_IDLE_MS, MAX_CURSOR_SHAPE_PIXELS,
     };
 
+    #[cfg(feature = "encode-mf-zero-copy")]
+    use crate::capture::windows_hdr::{self, ToSdr};
     use crate::capture::windows_virtual::{self, Progress, WindowsVirtualDisplay};
     use crate::capture::{
         CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat, ScreenCapturer,
@@ -546,6 +550,10 @@ mod dxgi {
         /// `None` on a device with no video processing.
         #[cfg(feature = "encode-mf-zero-copy")]
         scaler: Option<std::sync::Arc<GpuScaler>>,
+        /// What brings a desktop in HDR back to the eight bits the rest of
+        /// the capture works in (ADR 0205). `None` on any other desktop.
+        #[cfg(feature = "encode-mf-zero-copy")]
+        hdr: Option<ToSdr>,
         /// Hash of the last frame handed out, so a screen that was repainted
         /// without actually changing yields `None` instead of a duplicate
         /// (§11.1), exactly as the X11 backend does it.
@@ -662,10 +670,18 @@ mod dxgi {
                 ))
             })?;
 
-            // SAFETY: DuplicateOutput borrows the device for the call and
-            // returns an owned IDXGIOutputDuplication on success.
-            let duplication =
-                unsafe { output1.DuplicateOutput(&device) }.map_err(|e| map_start_error(&e))?;
+            #[cfg(feature = "encode-mf-zero-copy")]
+            let (opened, hdr) = windows_hdr::duplicate(&monitor.output, &device, &context).unzip();
+            #[cfg(not(feature = "encode-mf-zero-copy"))]
+            let opened = None;
+            let duplication = match opened {
+                Some(duplication) => duplication,
+                // SAFETY: DuplicateOutput borrows the device for the call and
+                // returns an owned IDXGIOutputDuplication on success.
+                None => {
+                    unsafe { output1.DuplicateOutput(&device) }.map_err(|e| map_start_error(&e))?
+                }
+            };
 
             // SAFETY: GetDesc returns the duplication's description by value
             // and reads nothing this side owns.
@@ -716,6 +732,8 @@ mod dxgi {
                 last_gpu: None,
                 #[cfg(feature = "encode-mf-zero-copy")]
                 scaler,
+                #[cfg(feature = "encode-mf-zero-copy")]
+                hdr,
                 last_hash: None,
                 pointer_shape: None,
                 pointer_shape_seq: 0,
@@ -926,6 +944,17 @@ mod dxgi {
             // SAFETY: GetDesc writes into a plain `#[repr(C)]` local that
             // outlives the call and reads only the texture's own state.
             unsafe { texture.GetDesc(&raw mut desc) };
+
+            // Every step below sees the picture an SDR desktop would have given.
+            #[cfg(feature = "encode-mf-zero-copy")]
+            let texture = match &mut self.hdr {
+                Some(hdr) if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT => {
+                    let picture = hdr.picture(&texture, desc.Width, desc.Height)?;
+                    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                    picture
+                }
+                _ => texture,
+            };
 
             if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
                 return Err(MediaError::CaptureInterrupted(format!(
@@ -1344,7 +1373,7 @@ mod dxgi {
     /// target, made from the vertex index alone, so there is no vertex buffer
     /// and no input layout.
     #[cfg(feature = "encode-mf-zero-copy")]
-    const SCALE_SHADER: &str = r"
+    pub(in crate::capture) const SCALE_SHADER: &str = r"
 Texture2D<float4> source : register(t0);
 cbuffer Sizes : register(b0) { uint sw; uint sh; uint dw; uint dh; };
 
@@ -1389,9 +1418,6 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
     pub(crate) struct GpuScaler {
         device: ID3D11Device,
         context: ID3D11DeviceContext,
-        /// Held across one pass, so the pipeline state it sets is not
-        /// interleaved with another thread's calls on the shared context.
-        multithread: ID3D11Multithread,
         vertex: ID3D11VertexShader,
         pixel: ID3D11PixelShader,
         state: std::sync::Mutex<ScalerState>,
@@ -1439,19 +1465,23 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         last: Option<std::sync::Arc<GpuTexture>>,
     }
 
-    /// Compiles one entry point of [`SCALE_SHADER`] for `target`.
+    /// Compiles one entry point of `shader` for `target`.
     #[cfg(feature = "encode-mf-zero-copy")]
-    fn compile(entry: windows::core::PCSTR, target: windows::core::PCSTR) -> Result<Vec<u8>> {
+    pub(in crate::capture) fn compile(
+        shader: &str,
+        entry: windows::core::PCSTR,
+        target: windows::core::PCSTR,
+    ) -> Result<Vec<u8>> {
         let mut code: Option<ID3DBlob> = None;
         let mut errors: Option<ID3DBlob> = None;
-        // SAFETY: the source pointer and length describe `SCALE_SHADER`, a
-        // static string; the entry point and target are NUL-terminated
+        // SAFETY: the source pointer and length describe `shader`, borrowed
+        // for the call; the entry point and target are NUL-terminated
         // literals; both out-parameters are locals that receive owned blobs.
         let compiled = unsafe {
             D3DCompile(
-                SCALE_SHADER.as_ptr().cast(),
-                SCALE_SHADER.len(),
-                windows::core::s!("lumepeer-scale"),
+                shader.as_ptr().cast(),
+                shader.len(),
+                windows::core::s!("lumepeer-capture"),
                 None,
                 None,
                 entry,
@@ -1480,7 +1510,7 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 .map(|blob| String::from_utf8_lossy(&bytes(blob)).into_owned())
                 .unwrap_or_default();
             return Err(MediaError::CaptureUnavailable(format!(
-                "the reduction shader did not compile: {error} {message}"
+                "a capture shader did not compile: {error} {message}"
             )));
         }
         code.as_ref().map(bytes).ok_or_else(|| {
@@ -1506,8 +1536,16 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
         }
 
         fn build(device: &ID3D11Device, context: &ID3D11DeviceContext) -> Result<Self> {
-            let vertex_code = compile(windows::core::s!("cover"), windows::core::s!("vs_4_0"))?;
-            let pixel_code = compile(windows::core::s!("reduce"), windows::core::s!("ps_4_0"))?;
+            let vertex_code = compile(
+                SCALE_SHADER,
+                windows::core::s!("cover"),
+                windows::core::s!("vs_4_0"),
+            )?;
+            let pixel_code = compile(
+                SCALE_SHADER,
+                windows::core::s!("reduce"),
+                windows::core::s!("ps_4_0"),
+            )?;
             let refused = |what: &str, e: windows::core::Error| {
                 MediaError::CaptureUnavailable(format!("{what} failed: {e}"))
             };
@@ -1525,13 +1563,9 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                     "Direct3D reported success with no shader".to_owned(),
                 ));
             };
-            let multithread = context
-                .cast::<ID3D11Multithread>()
-                .map_err(|e| refused("ID3D11Multithread", e))?;
             Ok(Self {
                 device: device.clone(),
                 context: context.clone(),
-                multithread,
                 vertex,
                 pixel,
                 state: std::sync::Mutex::new(ScalerState::default()),
@@ -1604,7 +1638,14 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                     Some(std::sync::Arc::downgrade(this)),
                 )?),
             };
-            this.draw(&path.sizes, source, &output)?;
+            draw_over(
+                &this.device,
+                &this.context,
+                (&this.vertex, &this.pixel),
+                &path.sizes,
+                &source.texture,
+                (&output.texture, width, height),
+            )?;
             path.last = Some(std::sync::Arc::clone(&output));
             Ok(output)
         }
@@ -1649,72 +1690,72 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 last: None,
             })
         }
+    }
 
-        /// One pass of [`SCALE_SHADER`] from `source` into `output`.
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "a viewport is in floats; texture sizes are far inside f32's exact integer range"
-        )]
-        fn draw(
-            &self,
-            sizes: &ID3D11Buffer,
-            source: &GpuTexture,
-            output: &GpuTexture,
-        ) -> Result<()> {
-            let refused = |what: &str, e: windows::core::Error| {
-                MediaError::CaptureUnavailable(format!("{what} failed: {e}"))
-            };
-            let mut read: Option<ID3D11ShaderResourceView> = None;
-            // SAFETY: the texture is borrowed for the call, no descriptor
-            // means "the whole texture as it is", and the out-parameter
-            // receives an owned view.
-            unsafe {
-                self.device
-                    .CreateShaderResourceView(&source.texture, None, Some(&raw mut read))
-            }
+    #[cfg(feature = "encode-mf-zero-copy")]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a viewport is in floats; texture sizes are far inside f32's exact integer range"
+    )]
+    /// One pass of a pixel shader over the whole of `source` into `output`,
+    /// which is as large as the numbers with it say.
+    pub(in crate::capture) fn draw_over(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        (vertex, pixel): (&ID3D11VertexShader, &ID3D11PixelShader),
+        constants: &ID3D11Buffer,
+        source: &ID3D11Texture2D,
+        (output, width, height): (&ID3D11Texture2D, u32, u32),
+    ) -> Result<()> {
+        let refused = |what: &str, e: windows::core::Error| {
+            MediaError::CaptureUnavailable(format!("{what} failed: {e}"))
+        };
+        let multithread = context
+            .cast::<ID3D11Multithread>()
+            .map_err(|e| refused("ID3D11Multithread", e))?;
+        let mut read: Option<ID3D11ShaderResourceView> = None;
+        // SAFETY: the texture is borrowed for the call, no descriptor
+        // means "the whole texture as it is", and the out-parameter
+        // receives an owned view.
+        unsafe { device.CreateShaderResourceView(source, None, Some(&raw mut read)) }
             .map_err(|e| refused("CreateShaderResourceView", e))?;
-            let mut write: Option<ID3D11RenderTargetView> = None;
-            // SAFETY: as above.
-            unsafe {
-                self.device
-                    .CreateRenderTargetView(&output.texture, None, Some(&raw mut write))
-            }
+        let mut write: Option<ID3D11RenderTargetView> = None;
+        // SAFETY: as above.
+        unsafe { device.CreateRenderTargetView(output, None, Some(&raw mut write)) }
             .map_err(|e| refused("CreateRenderTargetView", e))?;
-            let viewport = D3D11_VIEWPORT {
-                TopLeftX: 0.0,
-                TopLeftY: 0.0,
-                Width: output.width as f32,
-                Height: output.height as f32,
-                MinDepth: 0.0,
-                MaxDepth: 1.0,
-            };
-            // SAFETY: every call borrows interfaces this function holds and
-            // locals that outlive it. `Enter`/`Leave` bracket the pass so the
-            // state it sets cannot be interleaved with another thread's use
-            // of the same immediate context, and the views are unbound again
-            // before `Leave`, so the output is never still a render target
-            // when the encoder's video processor reads it.
-            unsafe {
-                self.multithread.Enter();
-                let context = &self.context;
-                context.IASetInputLayout(None);
-                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                context.VSSetShader(&self.vertex, None);
-                context.PSSetShader(&self.pixel, None);
-                context.PSSetConstantBuffers(0, Some(&[Some(sizes.clone())]));
-                context.PSSetShaderResources(0, Some(&[read]));
-                context.RSSetState(None);
-                context.RSSetViewports(Some(&[viewport]));
-                context.OMSetBlendState(None, None, u32::MAX);
-                context.OMSetDepthStencilState(None, 0);
-                context.OMSetRenderTargets(Some(&[write]), None::<&ID3D11DepthStencilView>);
-                context.Draw(3, 0);
-                context.OMSetRenderTargets(None, None::<&ID3D11DepthStencilView>);
-                context.PSSetShaderResources(0, Some(&[None]));
-                self.multithread.Leave();
-            }
-            Ok(())
+        let viewport = D3D11_VIEWPORT {
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: width as f32,
+            Height: height as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        // SAFETY: every call borrows interfaces this function holds and
+        // locals that outlive it. `Enter`/`Leave` bracket the pass so the
+        // state it sets cannot be interleaved with another thread's use
+        // of the same immediate context, and the views are unbound again
+        // before `Leave`, so the output is never still a render target
+        // when the encoder's video processor reads it.
+        unsafe {
+            multithread.Enter();
+            context.IASetInputLayout(None);
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(vertex, None);
+            context.PSSetShader(pixel, None);
+            context.PSSetConstantBuffers(0, Some(&[Some(constants.clone())]));
+            context.PSSetShaderResources(0, Some(&[read]));
+            context.RSSetState(None);
+            context.RSSetViewports(Some(&[viewport]));
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.OMSetDepthStencilState(None, 0);
+            context.OMSetRenderTargets(Some(&[write]), None::<&ID3D11DepthStencilView>);
+            context.Draw(3, 0);
+            context.OMSetRenderTargets(None, None::<&ID3D11DepthStencilView>);
+            context.PSSetShaderResources(0, Some(&[None]));
+            multithread.Leave();
         }
+        Ok(())
     }
 
     /// A GPU-resident frame of one flat colour, on a Direct3D device of this
@@ -1843,6 +1884,21 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
                 height,
             })
         }
+    }
+
+    /// The pixels of a BGRA8 texture, for the tests of what draws one.
+    #[cfg(all(test, feature = "encode-mf-zero-copy"))]
+    pub(in crate::capture) fn read_picture(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        picture: &ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        let staging = Staging::new(device, width, height)?;
+        // SAFETY: a GPU-side copy between two textures of one description.
+        unsafe { context.CopyResource(&staging.texture, picture) };
+        read_back(context, &staging.texture, width, height)
     }
 
     /// Copies a mapped staging texture into an owned, tightly packed buffer.
@@ -5017,6 +5073,47 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             if seen == 0 {
                 eprintln!("skipping the GPU half: this desktop presented nothing new");
             }
+        }
+
+        /// The first picture of a session is GDI's and every later one the
+        /// duplication's, so on a desktop in HDR a wrong white shows as a
+        /// jump between the two (ADR 0205). Skips on any other desktop.
+        #[test]
+        #[cfg(feature = "encode-mf-zero-copy")]
+        fn a_desktop_in_hdr_looks_the_same_through_the_duplication() {
+            // See `capture_produces_a_frame_when_a_display_is_available`.
+            let _serialized = ONE_DUPLICATION_AT_A_TIME.lock();
+            let mut capturer = WindowsCapturer::new();
+            if let Err(e) = capturer.start(CaptureTarget::PrimaryDisplay) {
+                eprintln!("skipping: no duplicable desktop on this machine ({e})");
+                return;
+            }
+            if capturer.active.as_ref().is_none_or(|a| a.hdr.is_none()) {
+                eprintln!("skipping: this desktop is not in HDR");
+                return;
+            }
+            let first = capturer.next_frame().expect("a first frame");
+            let first = first.expect("the first frame is always there");
+            for _ in 0..POLL_ATTEMPTS {
+                let started = Instant::now();
+                let Some(frame) = capturer.next_frame().expect("a live desktop") else {
+                    continue;
+                };
+                let same = first
+                    .data
+                    .iter()
+                    .zip(&frame.data)
+                    .filter(|(a, b)| a.abs_diff(**b) <= 3)
+                    .count();
+                let share = same * 100 / first.data.len();
+                eprintln!(
+                    "{share}% of the picture is the same, {:?}",
+                    started.elapsed()
+                );
+                assert!(share >= 90, "only {share}% of the picture is the same");
+                return;
+            }
+            eprintln!("skipping: this desktop presented nothing new");
         }
 
         /// Every frame that does reach a viewer has to be a distinct picture:

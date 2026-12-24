@@ -49,7 +49,7 @@
 
 | Волна | Пачка | Нужны | ADR | Блокер владельца |
 |---|---|---|---|---|
-| 1 | [01 QR-приглашение и ссылка](01-qr-invite-and-link.md) | — | 0192 | включить GitHub Pages |
+| 1 | [01 QR-приглашение и ссылка](01-qr-invite-and-link.md) | — | 0192 | — (GitHub Pages включены 2026-12-24) |
 | 1 | [02 Wake-on-LAN](02-wake-on-lan.md) | — | 0193 | — |
 | 1 | [03 CLI и SKILL.md](03-cli-and-agent-skill.md) | — | 0194 | — |
 | 1 | [04 Режим «только LAN / VPN»](04-lan-only-mode.md) | — | 0195 | — |
@@ -61,14 +61,14 @@
 | 2 | [10 Разведка: iroh в браузере](10-spike-iroh-in-browser.md) | — | 0200 | — |
 | 3 | [11 Переносимое ядро гостя](11-portable-guest-core.md) | 10 | 0201 | — |
 | 3 | [12 Android](12-android-app.md) | 01, 06, 11 | 0202 | ключ подписи APK; Play — по желанию |
-| 3 | [13 Просмотр из браузера](13-browser-viewer.md) | 01, 06, 10, 11 | 0203 | GitHub Pages |
+| 3 | [13 Просмотр из браузера](13-browser-viewer.md) | 01, 06, 10, 11 | 0203 | — (GitHub Pages включены 2026-12-24) |
 | 4 | [14 iPhone и iPad](14-ios-ipados-app.md) | 12 | 0204 | Apple Developer Program |
 | 4 | [15 Закрытие паритета](15-parity-closeout.md) | 01–14 | — | — |
 | 5 | [16 HDR10 с хоста на Windows](16-hdr10-windows.md) | 09 | 0205 | согласие включить HDR на экране |
 | 5 | [17 H.265 с хоста на Linux](17-h265-linux-host.md) | 09 | 0206 | машина с Linux и VA-API |
 
 Волна 1 сделана 2026-12-22. На живых машинах ещё не проверено: камера телефона
-и страница приглашения (01, ждёт GitHub Pages), пробуждение спящей машины (02),
+и страница приглашения (01), пробуждение спящей машины (02),
 сеанс только через LAN или Tailscale с замером fps (04), `lumepeer-cli` на
 macOS и установка по `SKILL.md` с чистой машины (03, после релиза с CLI).
 
@@ -83,8 +83,9 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 задержку ввода, что и до 11 (стенд `tools/browser-spike/rig`).
 13, просмотр из браузера, написана 2026-12-24
 ([ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md)):
-проверена в Chrome и Firefox на стенде. Страница появится, когда включат GitHub
-Pages; Edge, Safari, телефон и настоящий хост не проверены. 12 не начата, ждёт
+проверена в Chrome и Firefox на стенде. С 2026-12-24 страница опубликована:
+<https://insigmo.github.io/lumepeer/c/web/>. Edge, Safari, телефон и настоящий
+хост не проверены. 12 не начата, ждёт
 ключ подписи APK.
 
 Почему так:
@@ -142,7 +143,7 @@ Pages; Edge, Safari, телефон и настоящий хост не пров
 
 | Что у TailRemote | У нас | Чем проверено | Чего не видели вживую |
 |---|---|---|---|
-| QR-код и ссылка вместо кода | сделано для компьютеров, [ADR 0192](../adr/0192-an-invite-is-also-a-link-and-a-qr-code.md) | тесты, e2e `link` | камера телефона; страница `https://` отвечает 404, пока не включён GitHub Pages |
+| QR-код и ссылка вместо кода | сделано для компьютеров, [ADR 0192](../adr/0192-an-invite-is-also-a-link-and-a-qr-code.md) | тесты, e2e `link` | камера телефона |
 | Wake-on-LAN, в том числе через узел | сделано, [ADR 0193](../adr/0193-a-sleeping-machine-is-woken-from-its-own-network.md) | тесты, e2e `wake`: пакет приходит | спящая машина ни разу не разбужена, ни прямо, ни через узел |
 | CLI и `SKILL.md` | сделано, [ADR 0194](../adr/0194-a-command-line-that-asks-the-running-application.md) | тесты, живой прогон на Windows и Linux | macOS; установка агентом по одному `SKILL.md` |
 | Только LAN и VPN | сделано, [ADR 0195](../adr/0195-a-machine-can-keep-to-its-lan-and-vpn.md) | `ci/check-lan-only-contacts.py` под `strace`, e2e `lan_only` | сеанс через Tailscale с замером кадров |
@@ -150,11 +151,13 @@ Pages; Edge, Safari, телефон и настоящий хост не пров
 | Тач, модификаторы, экономия трафика | сделано, [ADR 0196](../adr/0196-touch-input-and-a-data-saver-preset.md) | тесты, эмуляция касаний в браузере | настоящий сенсорный экран |
 | Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg и на GNOME 48, живой сеанс с beta (Windows 11) | KDE, настоящий Mac, Windows 10 |
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
-| Просмотр из браузера | сделано, не опубликовано, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | GitHub Pages; Edge, Safari, телефон, настоящий хост |
+| Просмотр из браузера | сделано, опубликовано 2026-12-24, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | Edge, Safari, телефон, настоящий хост |
 | Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
 
-HEVC на Linux закрывает пачка 17, HDR10 на Windows — пачка 16, обе ещё не
-начаты. Виртуальный дисплей на Sway и Hyprland пачкой не покрыт.
+HEVC на Linux закрывает пачка 17, она не начата. HDR10 на Windows закрывает
+пачка 16: разведка пройдена с ответом «да», блёклая картинка с хоста в HDR
+исправлена, сам HDR10 ещё не написан
+([ADR 0205](../adr/0205-a-desktop-in-hdr.md)). Виртуальный дисплей на Sway и Hyprland пачкой не покрыт.
 
 ### Стенды
 
@@ -246,10 +249,10 @@ HEVC на Linux закрывает пачка 17, HDR10 на Windows — пач�
 
 | Что | Для пачки | Когда |
 |---|---|---|
-| Включить GitHub Pages для `insigmo/lumepeer` (ветка `gh-pages` или `/docs`) | 01, 13 | до слияния 01 |
+| ~~Включить GitHub Pages для `insigmo/lumepeer`~~ — включены 2026-12-24, источник GitHub Actions | 01, 13 | сделано |
 | Решить судьбу ветки `h265` (её push = релиз) | 09 | до старта 09 |
 | Ключ подписи Android (создаётся один раз, хранится как ключи macOS, ADR 0128) | 12 | до первого релиза APK |
 | Аккаунт Google Play — по желанию, APK в релизах работает и без него | 12 | когда угодно |
 | Apple Developer Program | 14 | до старта 14 |
-| Согласие включить HDR на экране этого ПК на время проверки; есть ли HDR у экрана beta | 16 | до старта 16 |
+| ~~Согласие включить HDR на экране этого ПК~~ — дано 2026-12-24; есть ли HDR у экрана beta | 16 | для сеанса между двумя машинами |
 | Машина с Linux и графикой Intel или AMD: beta или этот ПК с флешки либо другая | 17 | до старта 17 |
