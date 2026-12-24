@@ -1,0 +1,65 @@
+# ADR 0208: A network without relays is still a network
+
+Date: 2026-12-25. Status: accepted. Extends ADR 0083, 0127, 0201 and 0202.
+
+## Context
+
+The owner tried the Android application of v0.0.200 on a real phone. Three
+things were wrong, and two of them have one cause.
+
+The computer is on a network whose filter answers for every iroh relay with a
+certificate of its own. Its sessions run all the same: the desktop dials over the
+direct transport (ADR 0052), which meets through the DHT and Nostr relays (ADR
+0113, 0116), and has since ADR 0083 tried that one beside iroh's. But:
+
+- The main window said "Not ready to connect" for as long as it was open, and
+  every saved host looked offline. "Ready" meant "a relay answered", and the
+  check of the saved hosts waits for "ready" (ADR 0127), so it never ran.
+- The phone said "connecting" and the computer never heard of it. The guest core
+  of ADR 0201 knew only iroh's way to a host, and with no relay between the two
+  there was none.
+
+The third was the scanner: pressing "Scan the QR code" ended the application.
+
+## Decision
+
+**A node is ready when a relay answered or when a STUN reflector did.** The
+second is all the direct transport needs from a network: UDP goes out and an
+answer comes back. It counts only where that transport is on, and not in the
+LAN/VPN-only mode. A node that no reflector answers asks again every
+`DIRECT_READY_RETRY_SECS`.
+
+**The guest core dials both ways at once and keeps the first that answers.**
+`Join` takes `direct`, the guest's key and its rendezvous. An invite that carries
+the direct transport's address gets a second route, `first_answer` runs the two
+handshakes side by side, and only the winner is sent a `Hello`; the host never
+shows a connection without one (ADR 0127). Every later channel takes the route
+of its control channel. The desktop tries the ways one after another instead,
+because it remembers which one worked for this host. A phone remembers nothing,
+and whoever holds it is waiting.
+
+A browser has no sockets and keeps the one way.
+
+**The rule R8 needs for ML Kit is ours.** ML Kit makes its parts by name, with a
+constructor its own rules forget to keep, and R8 took it out of the release
+build. `proguard-rules.pro` keeps it.
+
+**A release build of the application is tried in CI.** `e2e.mjs` looks into the
+page, which only a debug build allows, and a debug build is not shrunk: every
+step had passed and what people installed was broken. `e2e-scan.sh` installs a
+release build, presses the scan button and asks the system whether the camera is
+open.
+
+## Consequences
+
+- The phone opens a DHT client and, while it dials, connections to the Nostr
+  relays of ADR 0116. All of it stops with the application.
+- Two guests on one filtered network whose router neither passes traffic between
+  its clients nor leads a public address back inside still do not meet. Nothing
+  without a relay they can both reach would change that.
+- "Ready" on such a network does not promise the browser viewer: a page has only
+  relays (ADR 0203).
+
+## Verified
+
+@VERIFIED@
