@@ -131,6 +131,7 @@ export async function appium(address, { bundle, udid, link }) {
         // A tap by the system and not an event made by a script.
         'appium:nativeWebTap': true,
         'appium:noReset': true,
+        'appium:simulatorStartupTimeout': 600_000,
         'appium:wdaLaunchTimeout': 300_000,
         'appium:newCommandTimeout': 300,
       },

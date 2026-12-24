@@ -11,8 +11,12 @@ mkdir -p "${out}"
 app="$(find apps/mobile/src-tauri/gen/apple/build -name '*.app' -maxdepth 3 | head -1)"
 [ -n "${app}" ] || { echo "no application was built"; exit 1; }
 
+# The newest system the machine has: an older one spends minutes on its first start.
 E2E_UDID="$(xcrun simctl list devices available --json \
-  | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')"
+  | jq -r '[.devices | to_entries[] | select(.key | contains(".iOS-"))
+      | {system: [.key | scan("[0-9]+") | tonumber], device: .value[]}
+      | select(.device.name | startswith("iPhone"))]
+    | sort_by(.system) | last | .device.udid')"
 export E2E_UDID
 xcrun simctl boot "${E2E_UDID}"
 
@@ -27,7 +31,7 @@ for _ in $(seq 60); do grep -q lumepeer1 "${out}/code.txt" && break; sleep 0.5; 
 code="$(head -1 "${out}/code.txt")"
 [ -n "${code}" ] || { echo "no host"; cat "${out}/host.log"; exit 1; }
 
-xcrun simctl bootstatus "${E2E_UDID}"
+xcrun simctl bootstatus "${E2E_UDID}" -b
 xcrun simctl install "${E2E_UDID}" "${app}"
 xcrun simctl spawn "${E2E_UDID}" log stream --level debug \
   --predicate 'process == "Lumepeer"' > "${out}/device.log" 2>&1 &
