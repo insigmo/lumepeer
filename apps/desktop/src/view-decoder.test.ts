@@ -412,6 +412,19 @@ const H265_1080P_HEAD = [
   0x01, 0xe6, 0x20, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xe0, 0xf3, 0xc0, 0x4c, 0x90,
 ];
 
+/** The SPS of an H.265 stream of this size, no further than the size itself. */
+function h265Head(width: number, height: number): number[] {
+  const ue = (value: number) => {
+    const bits = (value + 1).toString(2);
+    return '0'.repeat(bits.length - 1) + bits;
+  };
+  // Parameter set id, no sub-layers, nesting; the profile, tier and level;
+  // sequence id, 4:2:0, the size and no conformance window.
+  const sps = `00000001${'1'.repeat(96)}${ue(0)}${ue(1)}${ue(width)}${ue(height)}0`;
+  const bytes = sps.match(/.{1,8}/g)?.map((byte) => parseInt(byte.padEnd(8, '1'), 2)) ?? [];
+  return [0x00, 0x00, 0x00, 0x01, 0x42, 0x01, ...bytes];
+}
+
 describe('NativeDecoder configuration', () => {
   /** Records every `configure()` the decoder is given. */
   function captureConfigs(): { configs: Record<string, unknown>[]; restore: () => void } {
@@ -475,6 +488,24 @@ describe('NativeDecoder configuration', () => {
         codedHeight: 1080,
       });
       expect(configs[0]).not.toHaveProperty('description');
+    } finally {
+      restore();
+    }
+  });
+
+  it('rebuilds the decoder when an H.265 stream changes its size', () => {
+    // The host switched its resolution or the guest another monitor: a decoder
+    // told the first size kept painting in it.
+    const { configs, restore } = captureConfigs();
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      decoder.push([keyframe(H265_1080P_HEAD)], WireCodec.H265);
+      const changed = decoder.push([keyframe(h265Head(1368, 912))], WireCodec.H265);
+      expect(changed.needKeyframe).toBe(false);
+      expect(configs).toHaveLength(2);
+      expect(configs[1]).toMatchObject({ codedWidth: 1368, codedHeight: 912 });
+      decoder.push([keyframe(h265Head(1368, 912))], WireCodec.H265);
+      expect(configs).toHaveLength(2);
     } finally {
       restore();
     }

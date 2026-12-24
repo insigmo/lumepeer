@@ -946,6 +946,13 @@ def reset(machine):
             pass
 
 
+def page_loaded(machine, window):
+    try:
+        return machine.pilot("eval", script="document.readyState", window=window) == "complete"
+    except HostError:
+        return False
+
+
 def connect(guest, host, picture_timeout, remembered=None):
     """A granted full-control session from `guest` to `host`: through an
     invite, or, given `remembered` (the host's label in the guest's history),
@@ -992,6 +999,12 @@ def connect(guest, host, picture_timeout, remembered=None):
         s.connect_secs = time.monotonic() - t0
     except (HostError, Refused) as error:
         s.connect_error = with_logs(str(error), (host, guest), marks)
+        return s
+    # The window is there before its page is.
+    try:
+        guest.wait(lambda: page_loaded(guest, s.view), 15, "the view's page never loaded")
+    except HostError as error:
+        s.connect_error = str(error)
         return s
     guest.js(SPY_JS, window=s.view)
     if remembered:

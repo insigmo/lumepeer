@@ -25,6 +25,8 @@
 | Аппаратный HEVC на всех платформах | 09 |
 | Просмотр из браузера без установки | 10, 11, 13 |
 | Клиенты для Android, iPhone, iPad | 11, 12, 14 |
+| HDR10 с хоста на Windows | 16 |
+| Аппаратный H.265 с хоста на Linux | 17 |
 
 **Сознательно не делаем:**
 
@@ -33,9 +35,9 @@
 - *«До 120 fps».* Потолка у нас уже нет (ADR 0187, 0188); на beta предел —
   канал, а не код. Пачка 04 даёт прямой путь без relay, это и есть наш
   способ поднять fps в LAN — отдельной пачки нет.
-- *HDR, 4:4:4, геймпад.* 4:4:4 и геймпада у TailRemote тоже нет. HDR10 на
-  Windows у него появился (README версии 2.4.0, 2026-12-21), уже после того,
-  как план был написан. Пачки под него нет: делать ли, решает владелец.
+- *4:4:4, геймпад.* У TailRemote их тоже нет. HDR10 на Windows у него
+  появился уже после того, как план был написан (README версии 2.4.0,
+  2026-12-21); 2026-12-24 владелец решил внести его в план, пачка 16.
 
 ---
 
@@ -61,7 +63,9 @@
 | 3 | [12 Android](12-android-app.md) | 01, 06, 11 | 0202 | ключ подписи APK; Play — по желанию |
 | 3 | [13 Просмотр из браузера](13-browser-viewer.md) | 01, 06, 10, 11 | 0203 | GitHub Pages |
 | 4 | [14 iPhone и iPad](14-ios-ipados-app.md) | 12 | 0204 | Apple Developer Program |
-| 4 | [15 Закрытие паритета](15-parity-closeout.md) | все | — | — |
+| 4 | [15 Закрытие паритета](15-parity-closeout.md) | 01–14 | — | — |
+| 5 | [16 HDR10 с хоста на Windows](16-hdr10-windows.md) | 09 | 0205 | согласие включить HDR на экране |
+| 5 | [17 H.265 с хоста на Linux](17-h265-linux-host.md) | 09 | 0206 | машина с Linux и VA-API |
 
 Волна 1 сделана 2026-12-22. На живых машинах ещё не проверено: камера телефона
 и страница приглашения (01, ждёт GitHub Pages), пробуждение спящей машины (02),
@@ -96,6 +100,10 @@ Pages; Edge, Safari, телефон и настоящий хост не пров
   годится», 13 переходит на запасной вариант из ADR 0200 (хост сам отдаёт
   страницу и WebRTC, как TailRemote), а 11 и 12 не меняются.
 - **Волна 4** — то, что упирается в покупку (iOS), и сводная проверка.
+- **Волна 5** — два пробела, найденных при сверке 2026-12-23. Пачки не
+  зависят от волн 3 и 4 и друг от друга: каждую можно начинать, как только
+  снят её блокер. 15 их не ждёт. 16 начинается с разведки и может на ней
+  закончиться, если WebView2 не выводит HDR.
 
 ---
 
@@ -139,12 +147,13 @@ Pages; Edge, Safari, телефон и настоящий хост не пров
 | Только LAN и VPN | сделано, [ADR 0195](../adr/0195-a-machine-can-keep-to-its-lan-and-vpn.md) | `ci/check-lan-only-contacts.py` под `strace`, e2e `lan_only` | сеанс через Tailscale с замером кадров |
 | README на языках | сделано, 12 переводов | `ci/check-readmes.mjs` | — |
 | Тач, модификаторы, экономия трафика | сделано, [ADR 0196](../adr/0196-touch-input-and-a-data-saver-preset.md) | тесты, эмуляция касаний в браузере | настоящий сенсорный экран |
-| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg | GNOME, KDE, настоящий Mac, Windows 10 и 11 |
-| Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` пока прошёл только с AV1 | сеанс с хоста на Mac |
+| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg, живой сеанс с beta (Windows 11) | GNOME, KDE, настоящий Mac, Windows 10 |
+| Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | сделано, не опубликовано, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | GitHub Pages; Edge, Safari, телефон, настоящий хост |
 | Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
 
-HEVC на Linux и виртуальный дисплей на Sway и Hyprland пачками не покрыты.
+HEVC на Linux закрывает пачка 17, HDR10 на Windows — пачка 16, обе ещё не
+начаты. Виртуальный дисплей на Sway и Hyprland пачкой не покрыт.
 
 ### Стенды
 
@@ -163,8 +172,12 @@ HEVC на Linux и виртуальный дисплей на Sway и Hyprland �
 - `virtual_display`: экраны 1368x912 и 1600x720 созданы, показаны гостю и
   убраны на Linux с X11. Windows, GNOME и KDE сценарий не проходили.
 
-Не запускались: пара этого компьютера с beta, виртуальные машины Debian и
-macOS, Raspberry Pi (последние три в тот день не отвечали).
+В тот же день на паре «этот компьютер → beta» (Windows 11) прошли `link`,
+`wake`, `codec` (H.265 и H.264) и `virtual_display`; `lan_only` на Windows
+пропускается. Этот прогон нашёл ошибку с размером картинки в H.265 (ADR 0190).
+
+Не запускались: виртуальные машины Debian и macOS, Raspberry Pi (в тот день не
+отвечали).
 
 Прогон нашёл две ошибки приложения, обе исправлены:
 
@@ -217,7 +230,8 @@ macOS, Raspberry Pi (последние три в тот день не отве�
 |---|---|---|
 | Включить GitHub Pages для `insigmo/lumepeer` (ветка `gh-pages` или `/docs`) | 01, 13 | до слияния 01 |
 | Решить судьбу ветки `h265` (её push = релиз) | 09 | до старта 09 |
-| Согласие поставить драйвер виртуального дисплея на beta для проверки вживую | 08 | когда угодно |
 | Ключ подписи Android (создаётся один раз, хранится как ключи macOS, ADR 0128) | 12 | до первого релиза APK |
 | Аккаунт Google Play — по желанию, APK в релизах работает и без него | 12 | когда угодно |
 | Apple Developer Program | 14 | до старта 14 |
+| Согласие включить HDR на экране этого ПК на время проверки; есть ли HDR у экрана beta | 16 | до старта 16 |
+| Машина с Linux и графикой Intel или AMD: beta или этот ПК с флешки либо другая | 17 | до старта 17 |

@@ -88,10 +88,23 @@ or the capture code changes:
 The same tests were run once as `LocalSystem` in the signed-in session, which is
 how an installed host runs.
 
+On 2026-12-24, with the owner's consent, on a Windows 11 computer with an AMD
+graphics card and a monitor of its own, watched from another computer over the
+internet. The host was a test build run as an administrator:
+
+- the driver installed and the display there 1.8 s after it was first asked for,
+  about a second at every later request;
+- 1368x912, 2560x1600, 3440x1440 and 1600x720, each seen by the guest 1.1 to
+  1.5 s after it asked, once the guest's H.265 decoder followed a change of size
+  ([ADR 0190](0190-h265-comes-back-through-the-hardware-both-ends-already-have.md));
+- the guest's pointer within two pixels of its place on the new screen;
+- the real monitor kept its place, size and scale;
+- gone 0.3 s after the session ended, and 2 s after the host was killed.
+
 Not checked:
 
-- Windows 10 and 11, a computer with a real graphics card, two computers with a
-  session between them;
+- Windows 10; the same computer with the installed host, which runs as
+  `LocalSystem`;
 - a Windows without any monitor. With its only display adapter disabled, the
   test machine still showed a 1024x768 screen. Only the host's side of it is
   tested, with a desktop that stands in for the real one;
