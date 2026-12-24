@@ -189,11 +189,16 @@ pub(crate) async fn next_sound(guests: State<'_, Guests>) -> Result<Response, St
     })))
 }
 
-/// Sends one control message, given as the JSON of the protocol's type.
+/// Sends control messages in their order, each given as the JSON of the
+/// protocol's type.
 #[tauri::command]
-pub(crate) async fn send(guests: State<'_, Guests>, json: String) -> Result<(), String> {
-    let kind = wire::message(&json).ok_or("not a message")?;
-    guests.current()?.session.send(kind).await.map_err(text)
+pub(crate) async fn send(guests: State<'_, Guests>, messages: Vec<String>) -> Result<(), String> {
+    let current = guests.current()?;
+    for json in messages {
+        let kind = wire::message(&json).ok_or("not a message")?;
+        current.session.send(kind).await.map_err(text)?;
+    }
+    Ok(())
 }
 
 /// Writes to the person at the host.

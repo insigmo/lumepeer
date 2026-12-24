@@ -54,6 +54,58 @@ describe('what Rust answers', () => {
   });
 });
 
+describe('what is said to the host', () => {
+  it('goes in its order, and together once it piles up', async () => {
+    const through: (() => void)[] = [];
+    const said: unknown[] = [];
+    const invoke = (command: string, args?: Record<string, unknown>) => {
+      if (command === 'connect') {
+        return Promise.resolve();
+      }
+      said.push([command, structuredClone(args)]);
+      return new Promise<void>((resolve) => through.push(resolve));
+    };
+    const guest = await connect(
+      { invoke: invoke as Bridge['invoke'], channel: () => 'channel' },
+      'code',
+      [],
+    );
+    const all = [
+      guest.send('press'),
+      guest.send('move'),
+      guest.send('release'),
+      guest.clipboard('copied'),
+      guest.send('paste'),
+    ];
+    const rest = [
+      ['send', { messages: ['press', 'move', 'release'] }],
+      ['clipboard', { content: 'copied' }],
+      ['send', { messages: ['paste'] }],
+    ];
+    for (let step = 1; step <= rest.length; step += 1) {
+      await vi.waitFor(() => expect(said).toEqual(rest.slice(0, step)));
+      through[step - 1]?.();
+    }
+    await Promise.all(all);
+  });
+
+  it('goes on after something the host never got', async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === 'chat') {
+        throw new Error('the session is over');
+      }
+    });
+    const guest = await connect(
+      { invoke: invoke as unknown as Bridge['invoke'], channel: () => 'channel' },
+      'code',
+      [],
+    );
+    await expect(guest.chat('hello')).rejects.toThrow();
+    await guest.send('move');
+    expect(invoke).toHaveBeenLastCalledWith('send', { messages: ['move'] });
+  });
+});
+
 describe('a file on its way to the host', () => {
   async function part(file: File, wanted: Wanted): Promise<unknown> {
     const { bridge: here, invoke, ask } = bridge({ offer_file: 3 });

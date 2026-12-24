@@ -65,6 +65,47 @@ function base64(part: Blob): Promise<string | null> {
   });
 }
 
+/**
+ * Commands whose order the host sees. Tauri runs what a page asks for side by
+ * side, so a button's release could reach the host before its press: here one
+ * goes when the one before it is through. Messages that pile up meanwhile go
+ * together, so a pointer in a hurry does not wait a round trip for each move.
+ */
+function inOrder(invoke: Bridge['invoke']) {
+  let last: Promise<unknown> = Promise.resolve();
+  let messages: string[] | null = null;
+  let batch: Promise<void> = Promise.resolve();
+
+  function next<T>(run: () => Promise<T>): Promise<T> {
+    const done = last.then(run);
+    last = done.catch(() => undefined);
+    return done;
+  }
+
+  return {
+    run<T>(command: string, args: Record<string, unknown>): Promise<T> {
+      // What is said after this one must not go before it.
+      messages = null;
+      return next(() => invoke<T>(command, args));
+    },
+    send(json: string): Promise<void> {
+      if (messages !== null) {
+        messages.push(json);
+        return batch;
+      }
+      const mine = [json];
+      messages = mine;
+      batch = next(() => {
+        if (messages === mine) {
+          messages = null;
+        }
+        return invoke<void>('send', { messages: mine });
+      });
+      return batch;
+    },
+  };
+}
+
 /** Starts a session. Rejects with a word, as the browser's `connect` does. */
 export async function connect(
   bridge: Bridge,
@@ -73,6 +114,7 @@ export async function connect(
 ): Promise<Guest> {
   const { invoke } = bridge;
   await invoke('connect', { code, features });
+  const ordered = inOrder(invoke);
   /** An empty answer means the session is over. */
   const next = async <T>(command: string, read: (answer: ArrayBuffer) => T) => {
     const answer = await invoke<ArrayBuffer>(command);
@@ -86,10 +128,10 @@ export async function connect(
         Number(new DataView(answer).getBigUint64(0, true)),
         new Uint8Array(answer, TIME_BYTES),
       ]),
-    send: (json) => invoke('send', { json }),
-    chat: (message) => invoke('chat', { message }),
-    clipboard: (content) => invoke('clipboard', { content }),
-    password: (password, code) => invoke('password', { password, code }),
+    send: ordered.send,
+    chat: (message) => ordered.run('chat', { message }),
+    clipboard: (content) => ordered.run('clipboard', { content }),
+    password: (password, code) => ordered.run('password', { password, code }),
     offer_file: (file) =>
       invoke('offer_file', {
         name: file.name,
