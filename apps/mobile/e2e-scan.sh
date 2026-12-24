@@ -45,6 +45,8 @@ press_until() {
   fail "the camera is not $1"
 }
 
+# A slow launcher would put its "is not responding" over the page.
+adb shell settings put global hide_error_dialogs 1
 adb install -r "${apk}"
 adb shell pm grant "${app}" android.permission.CAMERA
 adb logcat -c
