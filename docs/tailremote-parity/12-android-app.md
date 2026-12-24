@@ -55,23 +55,13 @@
 - Стенд `apps/mobile/e2e.mjs`: в окне на Windows и на эмуляторе Android
   (`.github/workflows/mobile.yml`).
 
+**Ссылки открывают приложение сразу:** `https://insigmo.github.io/.well-known/assetlinks.json`
+опубликован 2026-12-24 в репозитории `insigmo/insigmo.github.io` и называет
+отпечаток ключа приложения. Сервис Digital Asset Links Google его принимает; на
+настоящем телефоне не проверено. Сменится ключ — менять и этот файл.
+
 **Не сделано**
 
 - Настоящий телефон: QR с экрана этого ПК, сеанс с beta, звук, файл в обе
   стороны, обновление поверх прошлой версии. Нужен владелец.
-- `assetlinks.json` лежит вне этого репозитория: адрес
-  `https://insigmo.github.io/.well-known/` принадлежит `insigmo/insigmo.github.io`.
-  Без него ссылка открывает страницу, а её кнопка «Открыть в приложении» ведёт в
-  приложение. Содержимое файла:
-
-  ```json
-  [{
-    "relation": ["delegate_permission/common.handle_all_urls"],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "io.insigmo.lumepeer",
-      "sha256_cert_fingerprints": ["70:E6:AA:D8:B2:A0:83:86:66:5C:31:BF:4D:43:C1:30:37:19:E2:94:F7:CB:47:A9:3B:5B:6F:4A:B2:4A:8F:64"]
-    }
-  }]
-  ```
 - AAB для Google Play: аккаунта нет.

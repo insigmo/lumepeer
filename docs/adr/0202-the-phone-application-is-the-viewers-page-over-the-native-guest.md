@@ -67,8 +67,10 @@ WebCodecs is told so by name.
   them the scan ends and the field for the code is still there.
 - Links on `https://insigmo.github.io/lumepeer/c` open the application by
   themselves only when `https://insigmo.github.io/.well-known/assetlinks.json`
-  names its key, and that address belongs to another repository. Until then such
-  a link opens the page of ADR 0192, whose "Open in the app" leads here.
+  names its key, and that address belongs to another repository,
+  `insigmo/insigmo.github.io`. It does since 2026-12-24. Where a phone has not
+  read that file, such a link opens the page of ADR 0192, whose "Open in the
+  app" leads here.
 - The application does not update itself. A new APK is installed over the old
   one by hand.
 - Nothing keeps a session going in the background: there is no foreground
