@@ -73,8 +73,8 @@ pixel and not stretched over them.
 | X11 with an unused output named `VIRTUAL*` or `DUMMY*` (the `dummy` driver, `intel` with `VirtualHeads`, some virtual machines) | RandR: a mode of our own on that output, beside the other monitors | Works. Checked live on Xorg with the `dummy` driver: made, resized, captured, removed, the screen back to its size |
 | X11 without such an output (most desktops, Xvnc) | none | Says that the platform cannot |
 | X11 under Mutter or KWin | as above | Not checked. These manage outputs themselves and may switch the new one off or move it |
-| GNOME on Wayland | the portal's `VIRTUAL` source, a second session beside the running one | Not checked on a real desktop. The portal says whether it has this source, and the person at the screen agrees once |
-| KDE Plasma 6 on Wayland | the same | Not checked. KWin is known to make this source in a size of its own choosing; the guest is told the real one |
+| GNOME on Wayland | the portal's `VIRTUAL` source, a second session beside the running one | Works. Checked live on 2026-12-24 on Debian 13 (GNOME 48.7, xdg-desktop-portal-gnome 48.0) in a GNOME session without a monitor: made at 1368x912, made 1600x720, shown to a guest on another machine, given back. The portal says whether it has this source, and the person at the screen agrees once |
+| KDE Plasma 6 on Wayland | the same | Not checked on a real desktop. A KWin 6.3.5 without a graphics card, on Debian 13, offered monitors and windows but no `VIRTUAL` source; a session with a graphics card may differ. KWin is known to make this source in a size of its own choosing; the guest is told the real one |
 | Sway, Hyprland, Cinnamon and other desktops whose portal has no remote desktop with that source | none | Says that the platform cannot |
 | macOS with Metal | `CGVirtualDisplay`; from 150 percent up at two pixels per point | Not checked on a real Mac. Compiled and linted only |
 | macOS without Metal (a virtual machine) | none | Says that the platform cannot |

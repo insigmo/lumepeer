@@ -43,7 +43,7 @@ Phones, tablets and browsers are planned as guests only.
 | Hardware H.264 | yes, Media Foundation | unproven, VideoToolbox (0066) | no | VA-API (0040) | VA-API, zero-copy where the portal gives DMA-BUF (0088, 0161) |
 | Hardware H.265 | yes (0190) | unproven, Apple silicon (0199) | no | no (0199) | no (0199) |
 | AV1 | yes, in software where there is no hardware encoder (0141) | in software | in software | in software | in software |
-| Virtual display (0197, 0198) | x64 only; proven on Windows Server, not on Windows 10 or 11 | unproven, a private interface of macOS | no | only with an unused `VIRTUAL*` or `DUMMY*` output; proven on Xorg with `dummy` | unproven on GNOME and KDE Plasma 6; no on Sway, Hyprland, Cinnamon |
+| Virtual display (0197, 0198) | x64 only; proven on Windows Server, not on Windows 10 or 11 | unproven, a private interface of macOS | no | only with an unused `VIRTUAL*` or `DUMMY*` output; proven on Xorg with `dummy` | proven on GNOME 48, in a session without a monitor; unproven on KDE Plasma 6; no on Sway, Hyprland, Cinnamon |
 | Sign-in screen, before anybody logs in | yes (0126, 0169) | unproven (0151) | unproven (0151) | unproven (0151) | unproven (0151) |
 | UAC prompt and lock screen in the picture | yes (0056, 0133) | — | — | — | — |
 | Terminal, files, tunnels, chat | yes | unproven | yes | yes | yes |

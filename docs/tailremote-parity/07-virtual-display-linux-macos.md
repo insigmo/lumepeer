@@ -50,6 +50,10 @@
 Mutter и KWin, настоящий Mac (Mac VM — только с согласия владельца), пара из
 двух машин. debian и Pi в этот день не отвечали.
 
+Проверено 2026-12-24: GNOME 48.7 на debian с настоящим порталом, гость на
+другой машине. KDE Plasma, X11 под Mutter и KWin и Mac по-прежнему не
+проверены.
+
 ## Definition of done
 
 - debian (GNOME/Cinnamon — что даёт портал), WSL GUI, Pi: какие ветки

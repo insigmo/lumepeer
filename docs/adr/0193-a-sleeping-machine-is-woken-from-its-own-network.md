@@ -99,3 +99,8 @@ program that may not be installed.
 - A Windows machine whose real card is bound to an external Hyper-V switch has
   its address on the virtual adapter, which is left out. Such a machine names
   no card and gets no button.
+- The same goes for a host that is itself a VMware, VirtualBox, Hyper-V, Xen or
+  Parallels guest: the hardware address of its card carries the maker's prefix,
+  and `netdev` counts such a card as virtual. Seen on 2026-12-24 on a Debian
+  guest of VMware. Packets are sent from the same list of cards, so such a
+  machine cannot wake its neighbours for anybody either.

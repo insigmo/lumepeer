@@ -148,7 +148,7 @@ Pages; Edge, Safari, телефон и настоящий хост не пров
 | Только LAN и VPN | сделано, [ADR 0195](../adr/0195-a-machine-can-keep-to-its-lan-and-vpn.md) | `ci/check-lan-only-contacts.py` под `strace`, e2e `lan_only` | сеанс через Tailscale с замером кадров |
 | README на языках | сделано, 12 переводов | `ci/check-readmes.mjs` | — |
 | Тач, модификаторы, экономия трафика | сделано, [ADR 0196](../adr/0196-touch-input-and-a-data-saver-preset.md) | тесты, эмуляция касаний в браузере | настоящий сенсорный экран |
-| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg, живой сеанс с beta (Windows 11) | GNOME, KDE, настоящий Mac, Windows 10 |
+| Виртуальный дисплей, «подогнать» | частично, [ADR 0197](../adr/0197-a-host-can-be-given-a-virtual-display.md), [ADR 0198](../adr/0198-the-virtual-display-on-windows-is-a-signed-driver-we-carry.md): нет Sway, Hyprland и Windows Arm | `virtual-display.yml` на Windows Server, e2e `virtual_display` на Xorg и на GNOME 48, живой сеанс с beta (Windows 11) | KDE, настоящий Mac, Windows 10 |
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | сделано, не опубликовано, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | GitHub Pages; Edge, Safari, телефон, настоящий хост |
 | Android, iPhone, iPad | нет, пачки 12 и 14 | — | — |
@@ -171,14 +171,30 @@ HEVC на Linux закрывает пачка 17, HDR10 на Windows — пач�
 - `codec`: AV1. У стенда нет кодировщика H.265, живая сессия в H.265 этим
   сценарием не проверена (замер на beta — ADR 0190);
 - `virtual_display`: экраны 1368x912 и 1600x720 созданы, показаны гостю и
-  убраны на Linux с X11. Windows, GNOME и KDE сценарий не проходили.
+  убраны на Linux с X11.
 
 В тот же день на паре «этот компьютер → beta» (Windows 11) прошли `link`,
 `wake`, `codec` (H.265 и H.264) и `virtual_display`; `lan_only` на Windows
 пропускается. Этот прогон нашёл ошибку с размером картинки в H.265 (ADR 0190).
 
-Не запускались: виртуальные машины Debian и macOS, Raspberry Pi (в тот день не
-отвечали).
+Пара «этот компьютер → виртуальная машина Debian на beta», 2026-12-24, сборка
+хоста с `15159da`, гость собран тем же утром раньше. На экране входа никого не было, поэтому хост работал в
+отдельном сеансе GNOME 48.7 на Wayland без монитора, с настоящим порталом:
+
+- прошли `link`, `lan_only` (соединение без реле за 2,9 с), `codec` (AV1,
+  кодировщика H.265 там нет) и `virtual_display`;
+- `wake` не прошёл: хост в виртуальной машине VMware не называет свою сетевую
+  карту, потому что она виртуальная (ADR 0193). По той же причине такая машина
+  не может разбудить соседей по просьбе гостя;
+- в таком же сеансе KDE 6.3.5 без видеокарты портал отказал в захвате
+  («request didn't succeed»). Про настоящий рабочий стол KDE это ничего не
+  говорит, но нашло ошибку приложения, **ещё не исправленную**: хост не
+  сообщает гостю, что картинки не будет, и гость открывает поток заново
+  примерно раз в секунду (254 раза за 3,5 минуты), пока открыто окно. Тот же
+  случай, что в ADR 0110 и ADR 0166, с другим ответом портала.
+
+Виртуальная машина macOS запускалась и отвечала по SSH, но стояла на экране
+входа: сценарии на ней не шли. Raspberry Pi не проверялся.
 
 Прогон нашёл две ошибки приложения, обе исправлены:
 
