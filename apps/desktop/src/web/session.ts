@@ -131,6 +131,8 @@ export interface Surroundings {
   grabKeys(on: boolean): void;
   now(): number;
   device: { name: string; os: string };
+  /** Whether everything goes through a relay; `null` where that is not known. */
+  relay: boolean | null;
 }
 
 type Fields = Record<string, unknown>;
@@ -202,7 +204,7 @@ class Reception {
     this.#recent.splice(0, old < 0 ? this.#recent.length : old);
   }
 
-  read(now: number): MediaStats {
+  read(now: number, relay: boolean | null): MediaStats {
     this.#forget(now);
     const sizes = this.#recent.map((frame) => frame.bytes);
     const total = sizes.reduce((sum, size) => sum + size, 0);
@@ -222,8 +224,7 @@ class Reception {
       cwnd_bytes: null,
       lost_packets: null,
       congestion_events: null,
-      // The one way a browser reaches anything (ADR 0200).
-      relay: true,
+      relay,
     };
   }
 }
@@ -319,7 +320,7 @@ export class WebSession {
       case 'view_cursor':
         return this.#cursorSince(args['since_seq'] as number);
       case 'view_media_stats':
-        return this.#reception.read(this.#around.now());
+        return this.#reception.read(this.#around.now(), this.#around.relay);
       case 'view_host_os':
         return this.#hostOs;
       case 'view_set_scale':

@@ -1,0 +1,179 @@
+package io.insigmo.lumepeer
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
+import android.os.Environment
+import android.provider.MediaStore.Downloads
+import android.provider.MediaStore.MediaColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.view.WindowManager
+import android.webkit.MimeTypeMap
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.io.File
+import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.concurrent.thread
+
+@InvokeArg
+class SwitchArgs {
+  var on: Boolean = false
+}
+
+@InvokeArg
+class IdentityArgs {
+  var key: String? = null
+}
+
+@InvokeArg
+class KeepArgs {
+  lateinit var path: String
+  lateinit var name: String
+}
+
+/** The Android half of `device.rs`. */
+@TauriPlugin
+class Device(private val activity: Activity) : Plugin(activity) {
+  @Command
+  fun keepAwake(invoke: Invoke) {
+    val on = invoke.parseArgs(SwitchArgs::class.java).on
+    activity.runOnUiThread {
+      if (on) {
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      } else {
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun fullscreen(invoke: Invoke) {
+    val on = invoke.parseArgs(SwitchArgs::class.java).on
+    activity.runOnUiThread {
+      val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+      bars.systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      if (on) {
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+      } else {
+        bars.show(WindowInsetsCompat.Type.systemBars())
+      }
+      invoke.resolve()
+    }
+  }
+
+  /** Moves a received file into the phone's downloads, under a free name. */
+  @Command
+  fun keepFile(invoke: Invoke) {
+    val args = invoke.parseArgs(KeepArgs::class.java)
+    thread {
+      try {
+        keep(File(args.path), args.name)
+        invoke.resolve()
+      } catch (error: Exception) {
+        // Without the text: it may name the person's file.
+        invoke.reject("the downloads did not take the file: ${error.javaClass.simpleName}")
+      }
+    }
+  }
+
+  private fun keep(file: File, name: String) {
+    val content = activity.contentResolver
+    val extension = File(name).extension.lowercase()
+    val entry = ContentValues().apply {
+      put(MediaColumns.DISPLAY_NAME, name)
+      put(
+        MediaColumns.MIME_TYPE,
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+          ?: "application/octet-stream",
+      )
+      put(MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+      put(MediaColumns.IS_PENDING, 1)
+    }
+    val place = content.insert(Downloads.EXTERNAL_CONTENT_URI, entry)
+      ?: throw IOException("no place")
+    try {
+      val out = content.openOutputStream(place) ?: throw IOException("no stream")
+      out.use { file.inputStream().use { from -> from.copyTo(it) } }
+      content.update(place, ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }, null, null)
+    } catch (error: Exception) {
+      content.delete(place, null, null)
+      throw error
+    }
+  }
+
+  // --- the key hosts know this device by -----------------------------------
+  //
+  // iroh signs with it, so it cannot stay in the keystore itself. It lies in
+  // the application's own storage, sealed by a key that does.
+
+  private val kept = activity.getSharedPreferences("identity", Context.MODE_PRIVATE)
+
+  private fun keystore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+  @Command
+  fun loadIdentity(invoke: Invoke) {
+    try {
+      val sealed = kept.getString("sealed", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+      val seal = keystore().getKey(SEAL, null) as SecretKey?
+      val key = if (sealed == null || seal == null) null else {
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.DECRYPT_MODE, seal, GCMParameterSpec(TAG_BITS, sealed, 0, NONCE_BYTES))
+        String(cipher.doFinal(sealed, NONCE_BYTES, sealed.size - NONCE_BYTES), Charsets.US_ASCII)
+      }
+      invoke.resolve(JSObject().apply { put("key", key) })
+    } catch (error: Exception) {
+      invoke.reject("the keystore did not open the key: ${error.javaClass.simpleName}")
+    }
+  }
+
+  @Command
+  fun storeIdentity(invoke: Invoke) {
+    try {
+      val key = requireNotNull(invoke.parseArgs(IdentityArgs::class.java).key)
+      val seal = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+        init(
+          KeyGenParameterSpec.Builder(
+            SEAL,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+          )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .build(),
+        )
+        generateKey()
+      }
+      val cipher = Cipher.getInstance(CIPHER)
+      cipher.init(Cipher.ENCRYPT_MODE, seal)
+      val sealed = cipher.iv + cipher.doFinal(key.toByteArray(Charsets.US_ASCII))
+      if (!kept.edit().putString("sealed", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()) {
+        throw IOException("not written")
+      }
+      invoke.resolve()
+    } catch (error: Exception) {
+      invoke.reject("the keystore did not keep the key: ${error.javaClass.simpleName}")
+    }
+  }
+
+  private companion object {
+    const val SEAL = "lumepeer-identity"
+    const val CIPHER = "AES/GCM/NoPadding"
+    const val NONCE_BYTES = 12
+    const val TAG_BITS = 128
+  }
+}

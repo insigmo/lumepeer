@@ -653,7 +653,14 @@ export type TranslationKey =
   | 'web.noRelay'
   | 'web.noDecoder'
   | 'web.noSound'
-  | 'web.files.choose';
+  | 'web.files.choose'
+  // The application for phones (ADR 0202).
+  | 'mobile.lead'
+  | 'mobile.scan'
+  | 'mobile.scan.aim'
+  | 'mobile.scan.denied'
+  | 'mobile.noDecoder'
+  | 'mobile.noSound';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

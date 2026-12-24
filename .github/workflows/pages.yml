@@ -14,6 +14,7 @@ on:
       - "apps/desktop/src/**"
       - "apps/desktop/view.html"
       - "apps/desktop/vite.web.config.ts"
+      - "apps/desktop/vite.guest-page.ts"
       - "apps/desktop/package*.json"
       - "crates/core/**"
       - "crates/guest/**"

@@ -16,6 +16,7 @@ members = [
     "crates/terminal",
     "crates/terminal-worker",
     "apps/desktop/src-tauri",
+    "apps/mobile/src-tauri",
     "tests/integration",
 ]
 

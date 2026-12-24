@@ -118,6 +118,12 @@ impl PeerEndpoint {
         })
     }
 
+    /// Says that this machine's network changed. A phone tells applications
+    /// that, not native code, which would notice only by losing packets.
+    pub async fn network_changed(&self) {
+        self.inner.network_change().await;
+    }
+
     /// Whether this endpoint keeps to the local network and VPNs (ADR 0195).
     #[must_use]
     pub const fn is_lan_only(&self) -> bool {

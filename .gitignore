@@ -29,6 +29,9 @@ apps/desktop/dist/
 # The browser build and the wasm module it is made with (ADR 0203).
 apps/desktop/dist-web/
 apps/desktop/web-guest/
+# The same page for the phone application (ADR 0202).
+apps/desktop/dist-mobile/
+apps/mobile/src-tauri/gen/schemas/
 apps/desktop/src-tauri/gen/
 
 # Decoder-worker sidecar staged for Tauri's externalBin bundling (Taskfile.yml

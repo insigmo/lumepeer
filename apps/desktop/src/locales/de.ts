@@ -585,4 +585,13 @@ export const de: Dictionary = {
   'web.noDecoder': 'Dieser Browser kann das Bild des anderen Computers nicht anzeigen. Versuchen Sie es mit einem aktuellen Chrome, Edge oder Safari oder öffnen Sie die Einladung in der App.',
   'web.noSound': 'Dieser Browser kann den Ton des anderen Computers nicht wiedergeben.',
   'web.files.choose': 'Dateien zum Senden auswählen',
+  'mobile.lead':
+    'Scannen Sie den QR-Code auf dem Computer, den Sie sehen möchten, oder fügen Sie seine Einladung ein.',
+  'mobile.scan': 'QR-Code scannen',
+  'mobile.scan.aim': 'Richten Sie die Kamera auf den QR-Code.',
+  'mobile.scan.denied':
+    'Ohne Kamera lässt sich nichts scannen. Erlauben Sie sie in den Einstellungen dieses Geräts oder fügen Sie die Einladung ein.',
+  'mobile.noDecoder':
+    'Dieses Gerät kann das Bild des anderen Computers nicht anzeigen. Aktualisieren Sie das System und seine WebView und versuchen Sie es erneut.',
+  'mobile.noSound': 'Dieses Gerät kann den Ton des anderen Computers nicht abspielen.',
 };

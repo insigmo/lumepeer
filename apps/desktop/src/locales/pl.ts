@@ -585,4 +585,12 @@ export const pl: Dictionary = {
   'web.noDecoder': 'Ta przeglądarka nie potrafi pokazać obrazu z drugiego komputera. Spróbuj aktualnego Chrome, Edge lub Safari albo otwórz zaproszenie w aplikacji.',
   'web.noSound': 'Ta przeglądarka nie potrafi odtworzyć dźwięku z drugiego komputera.',
   'web.files.choose': 'Wybierz pliki do wysłania',
+  'mobile.lead': 'Zeskanuj kod QR na komputerze, który chcesz zobaczyć, albo wklej zaproszenie.',
+  'mobile.scan': 'Skanuj kod QR',
+  'mobile.scan.aim': 'Skieruj aparat na kod QR.',
+  'mobile.scan.denied':
+    'Bez aparatu nie da się skanować. Zezwól na niego w ustawieniach urządzenia albo wklej zaproszenie.',
+  'mobile.noDecoder':
+    'To urządzenie nie może pokazać obrazu z drugiego komputera. Zaktualizuj system i jego WebView, a potem spróbuj ponownie.',
+  'mobile.noSound': 'To urządzenie nie może odtworzyć dźwięku z drugiego komputera.',
 };

@@ -1,7 +1,7 @@
 // `@tauri-apps/api/core` and `@tauri-apps/api/window` for the browser build
-// (ADR 0203): `vite.web.config.ts` puts this module in their place, so the
-// view window and everything it draws ask for the same things by the same
-// names and get them from the session in this page.
+// (ADR 0203) and the phone's (ADR 0202): their Vite configurations put this
+// module in place of the two, so the view window and everything it draws ask for
+// the same things by the same names and get them from the session in this page.
 
 import type { WebSession } from './session';
 
@@ -46,6 +46,20 @@ export function grabKeys(on: boolean): void {
   }
 }
 
+/** Takes the whole screen for the page, or gives it back. */
+let takeScreen = async (on: boolean): Promise<void> => {
+  if (on) {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } else if (document.fullscreenElement) {
+    await document.exitFullscreen();
+  }
+};
+
+/** Full screen where the page itself has none: in an application's WebView. */
+export function screenBy(taking: (on: boolean) => Promise<void>): void {
+  takeScreen = taking;
+}
+
 /** The part of a Tauri window the view uses, on the page's own window. */
 export function getCurrentWindow(): {
   setFullscreen(on: boolean): Promise<void>;
@@ -54,11 +68,7 @@ export function getCurrentWindow(): {
 } {
   return {
     async setFullscreen(on) {
-      if (on) {
-        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      } else if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      }
+      await takeScreen(on);
       grabKeys(keysGrabbed);
     },
     async close() {

@@ -36,7 +36,7 @@ let events: Queue<[string, Uint8Array<ArrayBuffer> | undefined]>;
 let pictures: Queue<Picture[]>;
 let guest: { [name in keyof Guest]: ReturnType<typeof vi.fn> };
 let hooks: { [name in keyof SessionHooks]: ReturnType<typeof vi.fn> };
-let around: { [name in keyof Omit<Surroundings, 'device'>]: ReturnType<typeof vi.fn> };
+let around: { [name in keyof Omit<Surroundings, 'device' | 'relay'>]: ReturnType<typeof vi.fn> };
 let session: WebSession;
 let done: string[];
 
@@ -95,8 +95,9 @@ beforeEach(async () => {
     now: vi.fn(() => 0),
   };
   session = new WebSession(guest as unknown as Guest, hooks as unknown as SessionHooks, {
-    ...(around as unknown as Omit<Surroundings, 'device'>),
+    ...(around as unknown as Omit<Surroundings, 'device' | 'relay'>),
     device: { name: 'Chrome', os: 'windows' },
+    relay: true,
   });
   await hear({ type: 'reached', minor: 28 });
   await hear({ type: 'granted', role: 'FullControl' });

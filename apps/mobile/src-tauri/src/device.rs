@@ -1,0 +1,262 @@
+//! What a page cannot do on a phone by itself: keep a key where the system
+//! keeps keys, put a file among the downloads, hold the screen lit and take
+//! all of it. On Android each is a call into `Device.kt`.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use lumepeer_guest::Pending;
+use lumepeer_guest::files::FileSink;
+use lumepeer_guest::identity::{IdentityStore, load_or_create};
+use lumepeer_net::NetError;
+use serde::Serialize;
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::{AppHandle, Manager as _, State};
+use tokio::fs;
+use tokio::io::AsyncWriteExt as _;
+
+/// The directory in the cache a file is received into.
+const INCOMING_DIR: &str = "incoming";
+
+/// The device, as far as this application reaches into it.
+#[derive(Debug)]
+pub(crate) struct Device {
+    #[cfg(target_os = "android")]
+    kotlin: tauri::plugin::PluginHandle<tauri::Wry>,
+}
+
+/// Registers [`Device`].
+pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
+    Builder::new("device")
+        .setup(|app, _api| {
+            app.manage(Device {
+                #[cfg(target_os = "android")]
+                kotlin: _api.register_android_plugin("io.insigmo.lumepeer", "Device")?,
+            });
+            Ok(())
+        })
+        .build()
+}
+
+#[derive(Serialize)]
+struct Switch {
+    on: bool,
+}
+
+/// Holds the screen lit while somebody watches another one through it.
+#[tauri::command]
+pub(crate) async fn keep_awake(device: State<'_, Device>, on: bool) -> Result<(), String> {
+    device.switch("keepAwake", Switch { on }).await
+}
+
+/// Takes the whole screen for the picture, or gives the system's bars back.
+#[tauri::command]
+pub(crate) async fn fullscreen(device: State<'_, Device>, on: bool) -> Result<(), String> {
+    device.switch("fullscreen", Switch { on }).await
+}
+
+impl Device {
+    #[cfg(target_os = "android")]
+    async fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        command: &str,
+        with: impl Serialize,
+    ) -> io::Result<T> {
+        self.kotlin
+            .run_mobile_plugin_async(command, with)
+            .await
+            .map_err(io::Error::other)
+    }
+
+    #[cfg(target_os = "android")]
+    async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
+        self.call::<serde_json::Value>(command, to)
+            .await
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The other systems keep their bars and their idle timer.
+    #[cfg(not(target_os = "android"))]
+    #[allow(clippy::unused_async, reason = "Android waits for its answer")]
+    async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
+        tracing::debug!(command, on = to.on, "nothing to switch here");
+        Ok(())
+    }
+}
+
+/// The key hosts know this device by, made on the first run.
+///
+/// # Errors
+/// [`NetError::Keystore`] if the system does not keep keys.
+pub(crate) async fn identity(app: &AppHandle) -> Result<iroh::SecretKey, NetError> {
+    #[cfg(target_os = "android")]
+    let mut store = AndroidKeystore(app.clone());
+    #[cfg(target_os = "ios")]
+    let mut store = lumepeer_net::keystore::open()?;
+    // In a window on a computer: nobody's device.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let mut store: Box<dyn lumepeer_net::keystore::Keystore> =
+        Box::new(lumepeer_net::keystore::MemoryKeystore::new());
+    let _ = app;
+    load_or_create(&mut store as &mut dyn IdentityStore).await
+}
+
+/// The key, sealed by one that never leaves Android's keystore.
+#[cfg(target_os = "android")]
+struct AndroidKeystore(AppHandle);
+
+#[cfg(target_os = "android")]
+#[derive(Serialize, serde::Deserialize)]
+struct Identity {
+    key: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+impl IdentityStore for AndroidKeystore {
+    fn load(&mut self) -> Pending<'_, io::Result<Option<[u8; 32]>>> {
+        Box::pin(async move {
+            let kept: Identity = self.0.state::<Device>().call("loadIdentity", ()).await?;
+            kept.key
+                .map(|key| {
+                    data_encoding::BASE64
+                        .decode(key.as_bytes())
+                        .ok()
+                        .and_then(|key| key.try_into().ok())
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+                })
+                .transpose()
+        })
+    }
+
+    fn store(&mut self, key: [u8; 32]) -> Pending<'_, io::Result<()>> {
+        Box::pin(async move {
+            let key = Some(data_encoding::BASE64.encode(&key));
+            self.0
+                .state::<Device>()
+                .call::<serde_json::Value>("storeIdentity", Identity { key })
+                .await
+                .map(drop)
+        })
+    }
+}
+
+/// A file from the host. It is received into the cache and only a whole one
+/// is put where a person looks for it.
+pub(crate) struct Download {
+    app: AppHandle,
+    name: String,
+    file: fs::File,
+    path: PathBuf,
+}
+
+/// Starts a file called `name`.
+///
+/// # Errors
+/// What the system says of a file that cannot be made.
+pub(crate) async fn download(app: &AppHandle, name: String) -> io::Result<Download> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(io::Error::other)?
+        .join(INCOMING_DIR);
+    fs::create_dir_all(&dir).await?;
+    // Random, for two files of one name may be on their way at a time.
+    let path = dir.join(format!("{:032x}", rand::random::<u128>()));
+    Ok(Download {
+        app: app.clone(),
+        name,
+        file: fs::File::create_new(&path).await?,
+        path,
+    })
+}
+
+impl FileSink for Download {
+    fn write(&mut self, bytes: Vec<u8>) -> Pending<'_, io::Result<()>> {
+        Box::pin(async move { self.file.write_all(&bytes).await })
+    }
+
+    fn finish(mut self: Box<Self>) -> Pending<'static, io::Result<()>> {
+        Box::pin(async move {
+            self.file.flush().await?;
+            keep(&self.app, &self.path, &self.name).await
+        })
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        // Moved away already if it arrived whole.
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(target_os = "android")]
+async fn keep(app: &AppHandle, path: &Path, name: &str) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Keep<'a> {
+        path: &'a Path,
+        name: &'a str,
+    }
+    app.state::<Device>()
+        .call::<serde_json::Value>("keepFile", Keep { path, name })
+        .await
+        .map(drop)
+}
+
+/// Into the application's documents, which iOS shows in its Files.
+#[cfg(not(target_os = "android"))]
+async fn keep(app: &AppHandle, path: &Path, name: &str) -> io::Result<()> {
+    let dir = app.path().document_dir().map_err(io::Error::other)?;
+    fs::create_dir_all(&dir).await?;
+    put(path, &dir, name).await
+}
+
+/// Copies `path` to `name` in `dir`, or to the next free `name (2)`. A copy,
+/// for the cache may be on another volume.
+#[cfg(not(target_os = "android"))]
+async fn put(path: &Path, dir: &Path, name: &str) -> io::Result<()> {
+    let plain = Path::new(name);
+    let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = plain
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let mut number = 1u32;
+    let mut target = dir.join(name);
+    loop {
+        match fs::File::create_new(&target).await {
+            Ok(mut kept) => {
+                tokio::io::copy(&mut fs::File::open(path).await?, &mut kept).await?;
+                return kept.flush().await;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                number += 1;
+                target = dir.join(format!("{stem} ({number}){extension}"));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_second_file_of_one_name_does_not_replace_the_first() {
+        let dir = std::env::temp_dir().join(format!("lumepeer-{:x}", rand::random::<u64>()));
+        fs::create_dir_all(&dir).await.unwrap();
+        let received = dir.join("received");
+        for content in ["first", "second"] {
+            fs::write(&received, content).await.unwrap();
+            put(&received, &dir, "note.txt").await.unwrap();
+        }
+        let kept = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(kept("note.txt"), "first");
+        assert_eq!(kept("note (2).txt"), "second");
+        fs::remove_dir_all(&dir).await.unwrap();
+    }
+}

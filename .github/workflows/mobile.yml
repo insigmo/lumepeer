@@ -1,0 +1,81 @@
+name: mobile
+
+# Runs the application for phones (ADR 0202) on an emulator against a host with
+# a synthetic screen: connecting, the picture, input, chat and files. On its
+# own and not a part of ci.yml, which a release waits for: an emulator that did
+# not start says nothing about the release.
+on:
+  push:
+    branches: ["master", "parity/12-android"]
+    paths: &paths
+      - "apps/mobile/**"
+      - "apps/desktop/src/mobile/**"
+      - "apps/desktop/src/web/**"
+      - "apps/desktop/src/view*.ts"
+      - "apps/desktop/view.html"
+      - "crates/core/**"
+      - "crates/guest/**"
+      - "crates/net/**"
+      - "crates/webguest/**"
+      - "tools/browser-spike/rig/**"
+      - ".github/workflows/mobile.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # libopus declares a CMake minimum that CMake 4 no longer accepts.
+  CMAKE_POLICY_VERSION_MINIMUM: 3.5
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tools/browser-spike/rig -> target
+          cache-bin: true
+      - name: System libraries of the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm libdbus-1-dev libpipewire-0.3-dev libclang-dev libva-dev
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The host and a relay
+        run: |
+          cargo build --release --manifest-path tools/browser-spike/rig/Cargo.toml
+          command -v iroh-relay || cargo install iroh-relay --version 1.3.0 --locked --features server
+      # A debug build: only that one lets its page be looked at from outside.
+      - name: The application
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          npm install --prefix apps/desktop
+          cd apps/mobile
+          npm install
+          npx tauri android build --debug --apk --target x86_64 --ci
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash apps/mobile/e2e-android.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-screens
+          path: e2e-out
+          if-no-files-found: ignore

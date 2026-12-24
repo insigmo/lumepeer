@@ -181,7 +181,7 @@ jobs:
   # carries the implicit `success()`, so a failed or cancelled need skips this
   # job, and with it every job that needs it.
   version:
-    needs: [guard, plan, ci, build]
+    needs: [guard, plan, ci, build, android]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -538,6 +538,74 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # The application for Android phones and tablets (ADR 0202): one APK for
+  # arm64, signed with the key that every release has to share, because Android
+  # installs an update only over an application of the same key.
+  android:
+    needs: [guard, plan]
+    if: needs.guard.outputs.proceed == 'true'
+    name: build (android-arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Stamp the planned version
+        if: needs.plan.outputs.bump == 'true'
+        run: node ci/bump-version.mjs "${{ needs.plan.outputs.version }}"
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-linux-android
+      - run: npm install
+        working-directory: apps/desktop
+      - run: npm install
+        working-directory: apps/mobile
+      - name: Put the signing key in place
+        env:
+          P12: ${{ secrets.ANDROID_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.ANDROID_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "${P12}" ] || { echo "::error::ANDROID_SIGNING_P12 is not set"; exit 1; }
+          umask 077
+          base64 -d <<< "${P12}" > "${RUNNER_TEMP}/release.p12"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=lumepeer\n' \
+            "${RUNNER_TEMP}/release.p12" "${P12_PASSWORD}" \
+            > apps/mobile/src-tauri/gen/android/keystore.properties
+      - name: Build the APK
+        working-directory: apps/mobile
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          npx tauri android build --apk --target aarch64 --ci
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.p12" apps/mobile/src-tauri/gen/android/keystore.properties
+      # An APK of any other key would refuse to install over the last release.
+      - name: Check the signature and stage the APK
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          KEY_SHA256: 70e6aad8b2a08386665c31bf4d43c1303719e294f7cb47a93b5b6f4ab24a8f64
+        run: |
+          set -euo pipefail
+          APK=apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+          TOOLS="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -1)"
+          "${TOOLS}/apksigner" verify --print-certs "${APK}" > certs.txt
+          "${TOOLS}/aapt2" dump badging "${APK}" > badging.txt
+          cat certs.txt; head -3 badging.txt
+          grep -q "SHA-256 digest: ${KEY_SHA256}" certs.txt
+          grep -q "versionName='${VERSION}'" badging.txt
+          mkdir release-upload
+          cp "${APK}" "release-upload/Lumepeer_${VERSION}_arm64.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles-aarch64-linux-android
+          path: release-upload/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   # Uploads every row's bundles to the release in one job, one asset at a time
   # with a widening gap between attempts. When six rows uploaded for
   # themselves they crowded the release API into 5xx answers (an HTML error
@@ -746,6 +814,7 @@ jobs:
             echo "| [Lumepeer_${VERSION}_aarch64.dmg](${BASE_URL}/Lumepeer_${VERSION}_aarch64.dmg) | macOS Apple Silicon (.dmg) |"
             echo "| [Lumepeer_${VERSION}_x64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_x64-setup.exe) | Windows x86_64 (installer) |"
             echo "| [Lumepeer_${VERSION}_arm64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_arm64-setup.exe) | Windows ARM64 (installer) |"
+            echo "| [Lumepeer_${VERSION}_arm64.apk](${BASE_URL}/Lumepeer_${VERSION}_arm64.apk) | Android 10 or later, arm64 (.apk), connecting only |"
           } >> "${NOTES_FILE}"
 
           gh release edit "${TAG}" --notes-file "${NOTES_FILE}"
@@ -759,7 +828,7 @@ jobs:
   # version and source hash of the libaom cache — and deletes the rest. It
   # runs after every job that saves a cache has finished.
   prune-caches:
-    needs: [guard, ci, build]
+    needs: [guard, ci, build, android]
     if: ${{ !cancelled() && needs.guard.outputs.proceed == 'true' }}
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,24 @@
+/* What only the phone application has (ADR 0202), on top of `../web/web.css`. */
+
+/* The camera's picture lies under the page. */
+.scanning,
+.scanning body {
+  background: transparent;
+}
+
+.scanning #gate {
+  justify-content: flex-end;
+}
+
+.scanning h1 {
+  display: none;
+}
+
+/* On whatever the camera sees, so it brings its own ground. */
+.scanning #gate .aim {
+  padding: 12px 16px;
+  color: var(--text);
+  background: var(--raised);
+  border-radius: var(--radius);
+  text-align: center;
+}

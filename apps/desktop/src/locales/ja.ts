@@ -577,4 +577,10 @@ export const ja: Dictionary = {
   'web.noDecoder': 'このブラウザーでは相手のコンピューターの画面を表示できません。最新の Chrome、Edge、Safari を試すか、招待をアプリで開いてください。',
   'web.noSound': 'このブラウザーでは相手のコンピューターの音声を再生できません。',
   'web.files.choose': '送信するファイルを選択',
+  'mobile.lead': '見たいコンピューターに表示された QR コードを読み取るか、招待を貼り付けてください。',
+  'mobile.scan': 'QR コードを読み取る',
+  'mobile.scan.aim': 'カメラを QR コードに向けてください。',
+  'mobile.scan.denied': 'カメラがないと読み取れません。この端末の設定でカメラを許可するか、招待を貼り付けてください。',
+  'mobile.noDecoder': 'この端末では相手のコンピューターの画面を表示できません。システムと WebView を更新して、もう一度お試しください。',
+  'mobile.noSound': 'この端末では相手のコンピューターの音を再生できません。',
 };

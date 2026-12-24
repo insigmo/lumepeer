@@ -584,4 +584,13 @@ export const it: Dictionary = {
   'web.noDecoder': 'Questo browser non può mostrare l’immagine dell’altro computer. Prova una versione recente di Chrome, Edge o Safari, oppure apri l’invito nell’app.',
   'web.noSound': 'Questo browser non può riprodurre l’audio dell’altro computer.',
   'web.files.choose': 'Scegli i file da inviare',
+  'mobile.lead':
+    'Scansiona il codice QR sul computer che vuoi vedere oppure incolla il suo invito.',
+  'mobile.scan': 'Scansiona il codice QR',
+  'mobile.scan.aim': 'Inquadra il codice QR con la fotocamera.',
+  'mobile.scan.denied':
+    'Senza fotocamera non si può scansionare. Consentila nelle impostazioni del dispositivo oppure incolla l’invito.',
+  'mobile.noDecoder':
+    'Questo dispositivo non può mostrare l’immagine dell’altro computer. Aggiorna il sistema e la sua WebView, poi riprova.',
+  'mobile.noSound': 'Questo dispositivo non può riprodurre l’audio dell’altro computer.',
 };

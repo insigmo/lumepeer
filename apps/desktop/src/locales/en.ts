@@ -612,4 +612,12 @@ export const en: Dictionary = {
   'web.noDecoder': 'This browser cannot show the picture from the other computer. Try an up-to-date Chrome, Edge or Safari, or open the invite in the app.',
   'web.noSound': 'This browser cannot play the sound from the other computer.',
   'web.files.choose': 'Choose files to send',
+  'mobile.lead': 'Scan the QR code on the computer you want to see, or paste its invite.',
+  'mobile.scan': 'Scan the QR code',
+  'mobile.scan.aim': 'Point the camera at the QR code.',
+  'mobile.scan.denied':
+    'Without the camera there is nothing to scan with. Allow it in the settings of this device, or paste the invite.',
+  'mobile.noDecoder':
+    'This device cannot show the picture from the other computer. Update the system and its WebView, then try again.',
+  'mobile.noSound': 'This device cannot play the sound from the other computer.',
 };

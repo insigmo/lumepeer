@@ -585,4 +585,12 @@ export const tr: Dictionary = {
   'web.noDecoder': 'Bu tarayıcı diğer bilgisayarın görüntüsünü gösteremiyor. Güncel bir Chrome, Edge veya Safari deneyin ya da daveti uygulamada açın.',
   'web.noSound': 'Bu tarayıcı diğer bilgisayarın sesini çalamıyor.',
   'web.files.choose': 'Gönderilecek dosyaları seç',
+  'mobile.lead': 'Görmek istediğiniz bilgisayardaki QR kodunu tarayın veya davetini yapıştırın.',
+  'mobile.scan': 'QR kodunu tara',
+  'mobile.scan.aim': 'Kamerayı QR koduna doğrultun.',
+  'mobile.scan.denied':
+    'Kamera olmadan tarama yapılamaz. Bu cihazın ayarlarından izin verin veya daveti yapıştırın.',
+  'mobile.noDecoder':
+    'Bu cihaz diğer bilgisayarın görüntüsünü gösteremiyor. Sistemi ve WebView bileşenini güncelleyip yeniden deneyin.',
+  'mobile.noSound': 'Bu cihaz diğer bilgisayarın sesini çalamıyor.',
 };

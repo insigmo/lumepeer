@@ -567,4 +567,10 @@ export const zh: Dictionary = {
   'web.noDecoder': '此浏览器无法显示对方电脑的画面。请尝试最新版 Chrome、Edge 或 Safari，或在应用中打开邀请。',
   'web.noSound': '此浏览器无法播放对方电脑的声音。',
   'web.files.choose': '选择要发送的文件',
+  'mobile.lead': '扫描您想查看的电脑上的二维码，或粘贴它的邀请。',
+  'mobile.scan': '扫描二维码',
+  'mobile.scan.aim': '将摄像头对准二维码。',
+  'mobile.scan.denied': '没有摄像头就无法扫描。请在本设备的设置中允许使用摄像头，或粘贴邀请。',
+  'mobile.noDecoder': '本设备无法显示另一台电脑的画面。请更新系统及其 WebView 后重试。',
+  'mobile.noSound': '本设备无法播放另一台电脑的声音。',
 };
