@@ -700,6 +700,21 @@ fn display_paths() -> Step<Vec<DISPLAYCONFIG_PATH_INFO>> {
     Ok(paths)
 }
 
+/// What the display configuration knows the monitor behind the GDI name
+/// `output` by, while it is on the desktop.
+#[cfg(feature = "encode-mf-zero-copy")]
+pub(super) fn active_target(output: &OutputName) -> Option<(LUID, u32)> {
+    display_paths()
+        .ok()?
+        .into_iter()
+        .filter(|path| path.flags & PATH_ACTIVE != 0)
+        .find(|path| {
+            source_name(path.sourceInfo.adapterId, path.sourceInfo.id)
+                .is_some_and(|name| text(&name) == text(output))
+        })
+        .map(|path| (path.targetInfo.adapterId, path.targetInfo.id))
+}
+
 fn is_ours(adapter: LUID) -> bool {
     let mut name = DISPLAYCONFIG_ADAPTER_NAME {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {

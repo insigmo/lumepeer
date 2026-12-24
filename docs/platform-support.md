@@ -52,7 +52,7 @@ Phones, tablets and browsers are planned as guests only.
 
 | | Note |
 |---|---|
-| Invite as a code, a link and a QR code (0192) | The https form of the link opens a page that is published only once GitHub Pages is switched on for the repository; the `lumepeer://` form needs no page |
+| Invite as a code, a link and a QR code (0192) | The https form of the link opens a page on GitHub Pages (published since 2026-12-24); the `lumepeer://` form needs no page |
 | Waking a saved computer, by itself or through another one on its network (0193) | The packet has been seen to arrive. No sleeping computer has been woken with it yet |
 | "LAN and VPN only" (0195) | CI checks that no outside address and no DNS name is contacted |
 | `lumepeer-cli` and [SKILL.md](../SKILL.md) (0194) | Not tried on macOS |

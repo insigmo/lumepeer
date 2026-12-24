@@ -166,7 +166,14 @@ h265 = []
 # picture on the GPU (ADR 0139). Everything else it needs is what
 # `capture-windows` (Direct3D 11/DXGI) and the unconditional
 # `Win32_Media_MediaFoundation` already bring in.
-encode-mf-zero-copy = ["encode-mf", "capture-windows", "windows/Win32_Graphics_Direct3D_Fxc"]
+# The same feature brings a desktop in HDR back to SDR (ADR 0205): that needs
+# the shader compiler too, and the thread's DPI awareness for the call.
+encode-mf-zero-copy = [
+    "encode-mf",
+    "capture-windows",
+    "windows/Win32_Graphics_Direct3D_Fxc",
+    "windows/Win32_UI_HiDpi",
+]
 # DXGI Desktop Duplication screen capture (§11, §18; ADR 0012). Same
 # convention as capture-x11/encode-mf above, so `cargo build --workspace`
 # needs no platform SDK and pulls in no extra bindings. The `windows` crate
