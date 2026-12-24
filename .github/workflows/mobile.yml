@@ -96,7 +96,8 @@ jobs:
           workspaces: |
             . -> target
             tools/browser-spike/rig -> target
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          save-if: true
+          cache-on-failure: true
       - name: The host and a relay
         run: |
           cargo build --release --manifest-path tools/browser-spike/rig/Cargo.toml
@@ -115,6 +116,10 @@ jobs:
         run: |
           npm install --global appium@3
           appium driver install xcuitest
+          # Its agent, built before the simulator wants the machine for itself.
+          xcodebuild build-for-testing -quiet -scheme WebDriverAgentRunner \
+            -project ~/.appium/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
       - run: bash apps/mobile/e2e-ios.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7

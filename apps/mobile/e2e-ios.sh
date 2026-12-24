@@ -19,6 +19,15 @@ E2E_UDID="$(xcrun simctl list devices available --json \
     | sort_by(.system) | last | .device.udid')"
 export E2E_UDID
 xcrun simctl boot "${E2E_UDID}"
+xcrun simctl bootstatus "${E2E_UDID}" -b
+# After its first start the system indexes itself for minutes, and nothing else
+# on the machine is answered in time.
+for _ in $(seq 48); do
+  load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
+  echo "load ${load}"
+  [ "${load}" -lt 8 ] && break
+  sleep 10
+done
 
 export LUMEPEER_RELAY_URL="http://127.0.0.1:3340"
 printf 'enable_relay = true\nhttp_bind_addr = "127.0.0.1:3340"\nenable_metrics = false\n' > "${out}/relay.toml"
@@ -31,7 +40,6 @@ for _ in $(seq 60); do grep -q lumepeer1 "${out}/code.txt" && break; sleep 0.5; 
 code="$(head -1 "${out}/code.txt")"
 [ -n "${code}" ] || { echo "no host"; cat "${out}/host.log"; exit 1; }
 
-xcrun simctl bootstatus "${E2E_UDID}" -b
 xcrun simctl install "${E2E_UDID}" "${app}"
 xcrun simctl spawn "${E2E_UDID}" log stream --level debug \
   --predicate 'process == "Lumepeer"' > "${out}/device.log" 2>&1 &

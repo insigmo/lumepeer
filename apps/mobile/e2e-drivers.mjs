@@ -3,6 +3,8 @@
 // a WebView on an iPhone. Both give the same handful of functions.
 
 import { execSync } from 'node:child_process';
+import { request } from 'node:http';
+import { json } from 'node:stream/consumers';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TRIES = 60;
@@ -109,13 +111,15 @@ export async function devtools(address) {
  */
 export async function appium(address, { bundle, udid, link }) {
   const ask = async (method, path, body) => {
-    const answer = await fetch(`${address}${path}`, {
-      method,
-      headers: { 'content-type': 'application/json' },
-      body: body && JSON.stringify(body),
+    // Not `fetch`: it gives up after five minutes, and a first session may take longer.
+    const answer = await new Promise((resolve, reject) => {
+      const headers = { 'content-type': 'application/json' };
+      request(`${address}${path}`, { method, headers }, resolve)
+        .on('error', reject)
+        .end(body && JSON.stringify(body));
     });
-    const { value } = await answer.json();
-    if (!answer.ok) {
+    const { value } = await json(answer);
+    if (answer.statusCode >= 400) {
       throw new Error(`${path}: ${value.message}`);
     }
     return value;
@@ -132,7 +136,9 @@ export async function appium(address, { bundle, udid, link }) {
         'appium:nativeWebTap': true,
         'appium:noReset': true,
         'appium:simulatorStartupTimeout': 600_000,
-        'appium:wdaLaunchTimeout': 300_000,
+        // Its window is one more program for a small machine to draw.
+        'appium:isHeadless': true,
+        'appium:wdaLaunchTimeout': 600_000,
         'appium:newCommandTimeout': 300,
       },
     },
