@@ -332,6 +332,17 @@ pub fn recordings_dir() -> Option<PathBuf> {
 /// got to.
 #[must_use]
 pub fn clipboard_files_dir() -> Option<PathBuf> {
+    // A test process keeps to a directory of its own. The sweep at startup
+    // empties the whole directory, and nextest runs every test in a process:
+    // in one directory a starting test deletes what another is receiving, and
+    // what the application on a developer's machine has received.
+    if cfg!(test) {
+        return Some(
+            std::env::temp_dir()
+                .join("lumepeer-test-clipboard-files")
+                .join(std::process::id().to_string()),
+        );
+    }
     data_dir().map(|base| base.join("clipboard-files"))
 }
 
