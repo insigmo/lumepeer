@@ -12,6 +12,8 @@ use lumepeer_core::constants::{
     WAKE_UDP_PORT,
 };
 use lumepeer_core::wake::{WakeRefusal, WakeTarget, is_card_address};
+use netdev::MacAddr;
+use netdev::net::db::oui::is_virtual_mac;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{NetError, Result};
@@ -26,13 +28,15 @@ const MAGIC_PACKET_BYTES: usize = 6 + 6 * MAC_REPEATS;
 /// Words in the name of a card that only exists in software. A virtual
 /// switch, a VPN or a container bridge cannot be woken through, and naming one
 /// would tell the other side about a network that is nobody's business.
-const VIRTUAL_NAMES: [&str; 16] = [
+const VIRTUAL_NAMES: [&str; 17] = [
     "hyper-v",
     "vethernet",
     "vmware",
     "vmnet",
     "virtualbox",
     "vboxnet",
+    // Parallels, on the Mac it runs on.
+    "vnic",
     "docker",
     "veth",
     "virbr",
@@ -113,6 +117,22 @@ fn is_virtual(names: &[Option<&str>]) -> bool {
     })
 }
 
+/// Whether the system has hardware behind this card, or what a virtual machine
+/// has for hardware.
+///
+/// `netdev` also calls a card virtual for an address from the range of `VMware`,
+/// `VirtualBox`, Xen or Parallels. Inside such a machine that is the only card
+/// there is: its hypervisor starts it over the network, and its neighbours hear
+/// what it broadcasts. The adapters those programs add to the machine they run
+/// on are told apart by [`is_virtual`], so the address is left out of it.
+fn is_hardware(card: &netdev::Interface) -> bool {
+    let mut card = card.clone();
+    if card.mac_addr.as_ref().is_some_and(is_virtual_mac) {
+        card.mac_addr = Some(MacAddr::from_octets([2, 0, 0, 0, 0, 1]));
+    }
+    card.is_physical()
+}
+
 /// The network cards of this machine that are on an IPv4 network now, by
 /// system name.
 fn cards() -> Vec<(String, WakeTarget)> {
@@ -123,7 +143,7 @@ fn cards() -> Vec<(String, WakeTarget)> {
             card.friendly_name.as_deref(),
             card.description.as_deref(),
         ];
-        if !card.is_up() || card.is_loopback() || !card.is_physical() || is_virtual(&names) {
+        if !card.is_up() || card.is_loopback() || !is_hardware(&card) || is_virtual(&names) {
             continue;
         }
         let Some(mac) = card.mac_addr.map(|mac| mac.octets()) else {
@@ -339,6 +359,7 @@ mod tests {
             "tailscale0",
             "Tailscale Tunnel",
             "bridge0",
+            "vnic0",
         ] {
             assert!(is_virtual(&[None, Some(name)]), "{name}");
         }
@@ -348,8 +369,29 @@ mod tests {
             "eth0",
             "en0",
             "wlp2s0",
+            "vmxnet3 Ethernet Adapter",
         ] {
             assert!(!is_virtual(&[Some(name), None]), "{name}");
+        }
+    }
+
+    /// A machine that is itself a guest of `VMware` named no card and could wake
+    /// nobody, because of the first three bytes of its card's address.
+    #[test]
+    fn a_card_is_not_told_apart_by_the_maker_of_its_address() {
+        for mut card in netdev::get_interfaces() {
+            if !card.is_physical() {
+                continue;
+            }
+            for mac in [
+                [0x00, 0x0c, 0x29, 0x11, 0x22, 0x33],
+                [0x08, 0x00, 0x27, 0x11, 0x22, 0x33],
+                [0x00, 0x1c, 0x42, 0x11, 0x22, 0x33],
+            ] {
+                card.mac_addr = Some(MacAddr::from_octets(mac));
+                assert!(!card.is_physical(), "netdev no longer looks at the address");
+                assert!(is_hardware(&card), "{}", card.name);
+            }
         }
     }
 
