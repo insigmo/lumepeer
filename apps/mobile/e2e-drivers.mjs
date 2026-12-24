@@ -2,6 +2,8 @@
 // of a Chromium WebView (Android, Windows), or through Appium, the one way into
 // a WebView on an iPhone. Both give the same handful of functions.
 
+import { execSync } from 'node:child_process';
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TRIES = 60;
 
@@ -87,6 +89,12 @@ export async function devtools(address) {
     },
     write: (_selector, text) => call('Input.insertText', { text }),
     async screenshot() {
+      // Android draws the picture past the page, so the page's own screenshot
+      // has a hole there: the device takes it.
+      const { E2E_SCREENSHOT: take } = process.env;
+      if (take) {
+        return execSync(take, { maxBuffer: 64 * 1024 * 1024 }).toString('base64');
+      }
       const { result } = await call('Page.captureScreenshot');
       return result.data;
     },
