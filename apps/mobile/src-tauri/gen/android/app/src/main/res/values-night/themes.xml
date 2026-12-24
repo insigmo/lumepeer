@@ -1,6 +1,6 @@
 <resources>
     <style name="Theme.lumepeer_mobile" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- `--bg` of tokens.css: what is behind the system's bars. -->
+        <!-- The page's own ground, from tokens.css, behind the system's bars. -->
         <item name="android:windowBackground">@color/page</item>
     </style>
 </resources>
