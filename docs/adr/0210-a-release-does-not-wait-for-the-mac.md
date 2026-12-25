@@ -27,6 +27,11 @@ run one at a time.
 - The Mac starts after the release rather than beside it. Its files come a few
   minutes later than they could, and in return no Mac runner is spent on a
   commit whose release never happens.
+- GitHub drops a job it finds no Mac for within 15 to 25 minutes; the first run
+  lost three jobs of five that way. `release-macos-retry.yml` then runs the
+  dropped jobs again, up to nine times, keeping what is done. It leaves alone a
+  job that ran and failed, and a release that a newer one has replaced: Macs
+  are what is short, and the newest release needs them.
 - The steps are shared, not copied: a bundle row is `bundle.yml`, called by both,
   and the Mac jobs of `ci.yml` reuse the other rows' steps. Pull requests and
   branches still run everything in one `ci` run.
@@ -35,7 +40,9 @@ run one at a time.
 
 - A fault only the Mac shows no longer stops a release. Windows, Linux and
   Android go out, and that version has no Mac build unless the run is repeated.
-  `release-macos` turning red is the only sign.
+  `release-macos` staying red is the only sign.
+- When releases follow each other quickly, an older one may never get its Mac
+  build. The newest does.
 - Between the two, a Mac client that checks for updates is told there is none:
   the manifest names no file for it, which the client has always read that way.
 - `install.sh` on a Mac takes the newest stable release that has a `.dmg`.

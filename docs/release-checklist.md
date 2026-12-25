@@ -64,8 +64,10 @@ needs the one before it:
    and only when both are green adds the files to the release, their entries
    to `latest.json` and `beta.json`, and the links to the downloads table.
 
-A red Mac run leaves the release without a Mac build and stops nothing else:
-look at `gh run list --workflow release-macos.yml` after a release. To try
+When GitHub has no Mac free, it drops the job after a while;
+`release-macos-retry.yml` runs such jobs again by itself, for the newest
+release only. A Mac run that stays red leaves the release without a Mac build
+and stops nothing else: look at `gh run list --workflow release-macos.yml` after a release. To try
 again on the same tag, re-run its failed jobs or start it by hand:
 `gh workflow run release-macos.yml -f tag=vX.Y.Z`.
 
