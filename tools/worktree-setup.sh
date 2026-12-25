@@ -47,6 +47,9 @@ bash "$main/tools/worktree-setup.sh" --build-only "$wt" >&2 ||
 exit 0
 HOOK
   chmod +x "$hook"
+  # A worktree on a branch older than the .gitignore entry must not commit it.
+  exclude="$(dirname "$hook")/../info/exclude"
+  grep -qsxF /.cargo/config.toml "$exclude" || { mkdir -p "$(dirname "$exclude")"; echo /.cargo/config.toml >> "$exclude"; }
   echo "installed $hook"
   exit 0
 fi
