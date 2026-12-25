@@ -6,9 +6,10 @@ name: release-macos
 # release, the updater manifests and the downloads table.
 #
 # A Mac build that fails leaves the release as it was: no Mac files, no Mac
-# entry in the manifest. After a fix the next release brings the Mac back; for
-# a failure of the runner, re-run the failed jobs or start this by hand on the
-# same tag. Every step may run twice.
+# entry in the manifest. After a fix the next release brings the Mac back. Jobs
+# GitHub found no Mac for are run again by themselves (the `retry` job); for
+# any other failure of the runner, re-run the failed jobs or start this by hand
+# on the same tag. Every step may run twice.
 on:
   workflow_dispatch:
     inputs:
@@ -114,6 +115,26 @@ jobs:
           awk -v intel="${INTEL}" -v apple="${APPLE}" \
             '/^\| macOS \(\.dmg\) \|/ { print intel; print apple; next } { print }' published.md > notes.md
           gh release edit "${TAG}" --notes-file notes.md
+
+  # GitHub drops a job it finds no Mac for within a quarter of an hour or so
+  # ("The job was not acquired by Runner of type hosted"), and on the first day
+  # of this workflow that was three jobs of five. A run cannot re-run itself
+  # while it is going, so release-macos-retry.yml does it once this has ended.
+  retry:
+    needs: [ci, build, publish]
+    if: ${{ !cancelled() && needs.publish.result != 'success' && github.run_attempt < 10 }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Ask for another attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh workflow run release-macos-retry.yml --repo "${GITHUB_REPOSITORY}" --ref "${BRANCH}" \
+            -f run="${GITHUB_RUN_ID}" -f tag="${TAG}"
 
   # release.yml prunes before the Mac's caches of the same release are saved.
   prune-caches:
