@@ -84,7 +84,7 @@ await evaluate(`{
   };
 }`);
 await evaluate(`addEventListener('click', ({ target, clientX, clientY }) => {
-  window.clicked = [target.outerHTML.slice(0, 80), clientX, clientY].join(' ');
+  window.clicked = [clientX, clientY, innerHeight, target.outerHTML.slice(0, 80)].join(' ');
 }, true)`);
 console.log(await evaluate('navigator.userAgent'));
 
@@ -161,6 +161,11 @@ await click('[data-testid=toolbar-chat]');
 await until('the host wrote', `document.querySelector('#chat-panel').textContent.includes('Hello from the host')`);
 const height = await evaluate('visualViewport.height');
 await click('.chat-input');
+// A slow phone brings the keyboard late, and it would move what is clicked
+// next. A computer has none to wait for.
+for (let turn = 0; turn < 50 && (await evaluate('visualViewport.height')) === height; turn += 1) {
+  await wait(100);
+}
 await page.write('.chat-input', 'Hello from the phone');
 await click('.chat-send');
 await until('the phone wrote', `document.querySelector('.chat-out')?.textContent.includes('Hello from the phone')`);
@@ -168,6 +173,7 @@ await until('the phone wrote', `document.querySelector('.chat-out')?.textContent
 // The keyboard goes, and the page is as large as before it.
 await evaluate('document.activeElement.blur()');
 await until('the whole page again', `visualViewport.scale === 1 && visualViewport.height === ${height}`);
+await wait(1_000);
 
 await click('[data-testid=toolbar-files]');
 await click('[data-testid=file-accept]');
