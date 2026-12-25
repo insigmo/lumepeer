@@ -72,7 +72,11 @@ jobs:
           arch: x86_64
           profile: pixel_7
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: bash apps/mobile/e2e-android.sh
+          # Its launcher starts so slowly here that the system says over the
+          # application that it does not respond.
+          script: |
+            adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+            bash apps/mobile/e2e-android.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:
@@ -116,7 +120,11 @@ jobs:
           arch: x86_64
           profile: pixel_7
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back emulated
-          script: bash apps/mobile/e2e-scan.sh
+          # Its launcher starts so slowly here that the system says over the
+          # application that it does not respond.
+          script: |
+            adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+            bash apps/mobile/e2e-scan.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:
