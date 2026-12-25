@@ -156,6 +156,12 @@ export function textDelta(before: string, after: string): { removed: number; add
  */
 const REST = '\u200b';
 
+/**
+ * How much a window grows, at least, when the device's keyboard folds away. A
+ * row of suggestions that comes and goes above the keys is less.
+ */
+const KEYBOARD_MIN_PX = 120;
+
 /** `armed` lets go after the next key or click; `locked` stays until tapped. */
 type Hold = 'armed' | 'locked';
 
@@ -165,6 +171,12 @@ export class KeyBar {
   private more = false;
   private typed = REST;
   private os: string | null = null;
+  /** Whether the keyboard came up for a text field of the host (ADR 0211). */
+  private summoned = false;
+  /** Whether the row came up with it, and is to go with it. */
+  private broughtRow = false;
+  /** The window at its smallest since the keyboard was asked for. */
+  private tight: { width: number; height: number } | null = null;
   private readonly field: HTMLTextAreaElement;
 
   constructor(
@@ -199,12 +211,78 @@ export class KeyBar {
   /** Shows or hides the row; hiding it lets go of everything it holds. */
   toggle(): boolean {
     this.container.hidden = !this.container.hidden;
+    this.broughtRow = false;
     if (this.container.hidden) {
       this.releaseAll();
       this.field.blur();
     }
     this.draw();
     return this.visible;
+  }
+
+  /** Whether the device's keyboard is asked for. */
+  get typing(): boolean {
+    return this.container.ownerDocument.activeElement === this.field;
+  }
+
+  /** Asks for the device's keyboard, with the row above it, or folds it away. */
+  toggleKeyboard(): void {
+    this.summoned = false;
+    if (this.typing) {
+      this.foldKeyboard();
+    } else {
+      this.raiseKeyboard();
+    }
+  }
+
+  /**
+   * The host says whether the last click left its focus in a text field
+   * (ADR 0211). A keyboard that came up for one goes when the next click leaves
+   * it; one a person asked for stays until they fold it away.
+   */
+  hostTextField(focused: boolean): void {
+    if (focused) {
+      if (!this.typing && this.live()) {
+        this.summoned = true;
+        this.raiseKeyboard();
+      }
+    } else if (this.summoned) {
+      this.foldKeyboard();
+    }
+  }
+
+  /**
+   * The window has this size now. A device folds its keyboard away without a
+   * word to the page and leaves the focus where it was, so that asking again
+   * would do nothing: that the window grew back is all there is to see.
+   */
+  resized(width: number, height: number): void {
+    if (!this.typing) {
+      return;
+    }
+    if (this.tight?.width !== width || height < this.tight.height) {
+      this.tight = { width, height };
+    } else if (height - this.tight.height > KEYBOARD_MIN_PX) {
+      this.foldKeyboard();
+    }
+  }
+
+  private raiseKeyboard(): void {
+    if (this.container.hidden) {
+      this.toggle();
+      this.broughtRow = true;
+    }
+    this.tight = null;
+    this.rest();
+    this.field.focus();
+  }
+
+  private foldKeyboard(): void {
+    this.summoned = false;
+    this.field.blur();
+    if (this.broughtRow) {
+      this.toggle();
+    }
   }
 
   /** The system the host runs, which decides what the modifiers are called. */
@@ -394,14 +472,5 @@ export class KeyBar {
       `,
       this.container,
     );
-  }
-
-  private toggleKeyboard(): void {
-    if (this.container.ownerDocument.activeElement === this.field) {
-      this.field.blur();
-    } else {
-      this.rest();
-      this.field.focus();
-    }
   }
 }

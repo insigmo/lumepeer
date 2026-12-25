@@ -641,6 +641,10 @@ export interface ToolbarHooks {
   keysVisible(): boolean;
   /** Shows or hides the row of extra keys. */
   toggleKeys(): void;
+  /** Whether the device's own keyboard is asked for (ADR 0211). */
+  typing(): boolean;
+  /** Asks for the device's own keyboard, or folds it away. */
+  toggleKeyboard(): void;
   /** This window's picture area, for a host screen made to fit it (ADR 0197). */
   windowSize(): WindowSize;
   /** The preset a new window opens with: the data saver on mobile data. */
@@ -956,14 +960,34 @@ export function renderToolbar(
     </button>
   `;
 
+  // The press must not take the focus from the field the keyboard types into:
+  // the click after it would find the keyboard gone and bring it back.
+  const keyboardButton: TemplateResult = html`
+    <button
+      type="button"
+      class="toolbar-btn ${hooks.typing() ? 'is-active' : ''}"
+      data-testid="toolbar-keyboard"
+      aria-label=${t(locale, 'keys.keyboard')}
+      title=${t(locale, 'keys.keyboard')}
+      aria-pressed=${hooks.typing() ? 'true' : 'false'}
+      @mousedown=${(event: Event) => event.preventDefault()}
+      @click=${() => hooks.toggleKeyboard()}
+    >
+      ${KEYBOARD_ICON}
+    </button>
+  `;
+
   const buttons: TemplateResult = state.collapsed
     ? html`
         <!-- Collapsed hides every button but the way back — except the chat,
              while a message nobody has read yet is waiting in it or it is
              open: an unread message is the one thing that must not be folded
              away, and a chat opened from here needs a way to close again.
-             A file the host offered is the same kind of thing waiting. -->
+             A file the host offered is the same kind of thing waiting.
+             A phone has no keyboard until one is asked for, and starts with
+             the toolbar folded (ADR 0211). -->
         ${chatUnread || chatOn ? chatButton : ''} ${filesPending ? filesButton : ''}
+        ${touchMode === null ? '' : keyboardButton}
         <button
           type="button"
           class="toolbar-btn"

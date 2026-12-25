@@ -87,6 +87,7 @@ beforeEach(async () => {
     sound: vi.fn(),
     mute: vi.fn(),
     cannotDecode: vi.fn(),
+    textField: vi.fn(),
   };
   around = {
     readClipboard: vi.fn(async () => 'copied here'),
@@ -191,6 +192,7 @@ describe('what the host says', () => {
       reason: 'not_granted',
     });
     expect(await session.invoke('view_host_os')).toBe('linux');
+    expect(hooks.textField).toHaveBeenCalledExactlyOnceWith(true);
     const answer = await chunk();
     expect(answer).toMatchObject({
       status: 'secure-desktop',

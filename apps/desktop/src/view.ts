@@ -706,6 +706,12 @@ const touch =
       })
     : undefined;
 
+/** The host says whether the last click landed in a text field (ADR 0211). */
+export function hostTextField(focused: boolean): void {
+  keys?.hostTextField(focused);
+  toolbar?.redraw();
+}
+
 /** Moves the picture by this many CSS pixels, as far as it goes. */
 function panView(dx: number, dy: number): void {
   layout = { ...layout, offsetX: layout.offsetX + dx, offsetY: layout.offsetY + dy };
@@ -1224,6 +1230,11 @@ async function main(): Promise<void> {
         keys?.toggle();
         toolbar?.redraw();
       },
+      typing: () => keys?.typing ?? false,
+      toggleKeyboard(): void {
+        keys?.toggleKeyboard();
+        toolbar?.redraw();
+      },
       windowSize: () => displaySizeFor(viewportBox(), window.devicePixelRatio || 1),
       openingQuality: () => (coarse && onMobileData(connection()) ? 'economy' : 'quality'),
       qualityChanged(preset): void {
@@ -1266,7 +1277,11 @@ async function main(): Promise<void> {
     );
   }
   if (!terminalOnly) {
-    window.addEventListener('resize', applyLayout);
+    window.addEventListener('resize', () => {
+      applyLayout();
+      keys?.resized(window.innerWidth, window.innerHeight);
+      toolbar?.redraw();
+    });
     window.addEventListener('blur', () => {
       // The releases of what is held would go to a window no longer in front.
       touch?.abandon();

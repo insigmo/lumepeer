@@ -350,3 +350,9 @@ invalid minor27_virtual_display_no_refresh abababababababababababababababab01134
 invalid minor27_virtual_display_unknown_status abababababababababababababababab000c490400
 invalid minor27_virtual_display_unknown_reason abababababababababababababababab000d49030400
 invalid minor27_virtual_display_ready_without_width abababababababababababababababab000e49020100a00b00
+# --- Frozen for PROTOCOL_MINOR 28: whether a guest's click left the focus in a
+# --- field that takes text (ADR 0211). TextField (host to guest) is appended
+# --- after VirtualDisplayStatus. The one byte is a boolean: 2 is malformed.
+valid minor28_text_field_focused abababababababababababababababab00144a0100
+valid minor28_text_field_elsewhere abababababababababababababababab00154a0000
+invalid minor28_text_field_not_a_boolean abababababababababababababababab00164a0200

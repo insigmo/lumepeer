@@ -122,6 +122,8 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     toggleTouchMode: () => {},
     keysVisible: () => false,
     toggleKeys: () => {},
+    typing: () => false,
+    toggleKeyboard: () => {},
     windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},
@@ -907,6 +909,24 @@ describe('the floating session toolbar', () => {
     container.querySelector<HTMLButtonElement>('[data-testid="toolbar-keys"]')?.click();
     expect(toggleTouchMode).toHaveBeenCalledTimes(1);
     expect(toggleKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a phone its keyboard while folded', () => {
+    draw(stateWith({ collapsed: true }));
+    expect(container.querySelector('[data-testid="toolbar-keyboard"]')).toBeNull();
+    const toggleKeyboard = vi.fn();
+    draw(
+      stateWith({ collapsed: true }),
+      fakeCommands(),
+      fakeHooks({ touchMode: () => 'trackpad', toggleKeyboard }),
+    );
+    const button = container.querySelector<HTMLButtonElement>('[data-testid="toolbar-keyboard"]');
+    // The field the keyboard types into keeps the focus through the press.
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    button?.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    button?.click();
+    expect(toggleKeyboard).toHaveBeenCalledTimes(1);
   });
 
   it('tells the host the opening preset without waiting for anyone to touch the selector', async () => {

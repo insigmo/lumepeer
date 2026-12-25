@@ -20,6 +20,7 @@ import {
   type PasswordProblem,
   PEER,
   type Surroundings,
+  TEXT_FIELD_FEATURE,
   WebSession,
 } from './session';
 import { Sound } from './sound';
@@ -206,7 +207,8 @@ export async function begin(): Promise<void> {
   }
   try {
     const codecs = (await supportedOptionalCodecs()).flatMap((codec) => CODEC_FEATURE[codec] ?? []);
-    const guest = await place.connect(code, [...FEATURES, ...codecs]);
+    const keyboard = matchMedia('(pointer: coarse)').matches ? [TEXT_FIELD_FEATURE] : [];
+    const guest = await place.connect(code, [...FEATURES, ...keyboard, ...codecs]);
     session = new WebSession(
       guest,
       {
@@ -237,6 +239,7 @@ export async function begin(): Promise<void> {
           over(place.noDecoder);
           void session?.leave();
         },
+        textField: (focused) => void import('../view').then((view) => view.hostTextField(focused)),
       },
       { ...place.around, now: () => performance.now() },
     );

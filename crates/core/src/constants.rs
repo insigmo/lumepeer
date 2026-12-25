@@ -1073,6 +1073,16 @@ pub const UPDATE_INSTALLER_MAX_BYTES: usize = 256 * 1024 * 1024;
 /// the bound above over a slow line.
 pub const UPDATE_DOWNLOAD_TIMEOUT_SECS: u64 = 15 * 60;
 
+/// How long after a guest's click the host looks at what has the focus, and
+/// how long after that it looks once more if it saw no text field (ADR 0211).
+/// An application moves its focus a moment after the click, and a browser first
+/// has to start describing its page.
+pub const TEXT_FIELD_LOOKS_MS: [u64; 2] = [150, 450];
+
+/// How long one application may take to say what has the focus in it
+/// (ADR 0211).
+pub const TEXT_FIELD_ANSWER_MS: u32 = 500;
+
 /// Maximum pixel area of one cursor shape update (§11). A cursor is UI
 /// chrome, never a second video channel; anything larger is malformed.
 pub const MAX_CURSOR_SHAPE_PIXELS: usize = 128 * 128;

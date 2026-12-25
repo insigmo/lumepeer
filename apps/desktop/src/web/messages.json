@@ -32,6 +32,7 @@
     { "VirtualDisplayStatus": { "Ready": { "monitor_id": 3, "width": 1280, "height": 720 } } },
     { "VirtualDisplayStatus": { "Unavailable": "NotGranted" } },
     { "DeviceInfo": { "name": "", "os": "linux" } },
-    { "RecordAck": true }
+    { "RecordAck": true },
+    { "TextField": { "focused": true } }
   ]
 }

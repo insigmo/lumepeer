@@ -448,3 +448,50 @@ async fn a_front_ends_guest_receives_a_software_encoded_picture() {
     .await
     .expect("the picture never came");
 }
+
+/// Moves the pointer, clicks, and says hello in the chat; whether the host
+/// spoke of a text field before it answers.
+async fn told_of_a_text_field(role: Role, features: &[&str]) -> bool {
+    let (host, _clipboard) = actor_with_clipboard(Arc::new(DetachedViewWindows)).await;
+    let (mut guest, label) = let_in(&host, role, features).await;
+    for detail in [InputDetail::Press, InputDetail::Release] {
+        let _ = guest
+            .session
+            .input(InputEventPayload {
+                logical: lumepeer_core::protocol::POINTER_BUTTON_LOGICAL_BASE,
+                scancode: 0,
+                modifiers: 0,
+                detail,
+            })
+            .await;
+    }
+    // Longer than the host looks for.
+    let looks: u64 = lumepeer_core::constants::TEXT_FIELD_LOOKS_MS.iter().sum();
+    tokio::time::sleep(Duration::from_millis(looks + 400)).await;
+    host.chat_send(label, "that is all".to_owned())
+        .await
+        .unwrap();
+    guest
+        .until("a text field or the chat", |event| match event {
+            Event::Message(MessageKind::TextField { focused }) => Some(focused),
+            Event::Chat(_) => Some(false),
+            _ => None,
+        })
+        .await
+}
+
+/// ADR 0211. What has the focus is `Some(true)` in every test of this crate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_is_told_that_its_click_landed_in_a_text_field() {
+    assert!(told_of_a_text_field(Role::FullControl, &[FEATURE_TEXT_FIELD]).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_that_did_not_ask_is_told_of_no_text_field() {
+    assert!(!told_of_a_text_field(Role::FullControl, &[]).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_that_only_looks_is_told_of_no_text_field() {
+    assert!(!told_of_a_text_field(Role::ViewOnly, &[FEATURE_TEXT_FIELD]).await);
+}

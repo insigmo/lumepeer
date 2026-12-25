@@ -182,3 +182,63 @@ it('shows the function keys only when asked', () => {
   tap('key-F5');
   expect(sent[0]?.scancode).toBe(evdevOfCode('F5'));
 });
+
+describe('the keyboard of the device', () => {
+  beforeEach(() => {
+    container.hidden = true;
+  });
+
+  it('comes up for a text field of the host, and goes when a click leaves it', () => {
+    bar.hostTextField(true);
+    expect(bar.typing).toBe(true);
+    expect(bar.visible).toBe(true);
+    bar.hostTextField(true);
+    expect(bar.typing).toBe(true);
+    bar.hostTextField(false);
+    expect(bar.typing).toBe(false);
+    expect(bar.visible).toBe(false);
+  });
+
+  it('leaves alone the row a person opened', () => {
+    bar.toggle();
+    bar.hostTextField(true);
+    bar.hostTextField(false);
+    expect(bar.typing).toBe(false);
+    expect(bar.visible).toBe(true);
+  });
+
+  it('stays when a person asked for it, whatever the host has in focus', () => {
+    bar.toggleKeyboard();
+    bar.hostTextField(false);
+    expect(bar.typing).toBe(true);
+    bar.toggleKeyboard();
+    expect(bar.typing).toBe(false);
+    expect(bar.visible).toBe(false);
+  });
+
+  it('does not come up where this guest may not type', () => {
+    live = false;
+    bar.hostTextField(true);
+    expect(bar.typing).toBe(false);
+    expect(bar.visible).toBe(false);
+  });
+
+  it('can come up again after the device folded it away', () => {
+    bar.hostTextField(true);
+    bar.resized(400, 500);
+    // A row of suggestions went away: the keyboard is still there.
+    bar.resized(400, 540);
+    expect(bar.typing).toBe(true);
+    bar.resized(400, 850);
+    expect(bar.typing).toBe(false);
+    bar.hostTextField(true);
+    expect(bar.typing).toBe(true);
+  });
+
+  it('stays through a turn of the device', () => {
+    bar.hostTextField(true);
+    bar.resized(850, 150);
+    bar.resized(400, 500);
+    expect(bar.typing).toBe(true);
+  });
+});

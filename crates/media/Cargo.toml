@@ -195,6 +195,10 @@ capture-windows = [
     # measures how long the desktop has been idle before it touches it
     # (ADR 0123).
     "windows/Win32_System_SystemInformation",
+    # What has the keyboard focus, for a guest on a phone (`capture::
+    # windows_text_field`, ADR 0211).
+    "windows/Win32_UI_Accessibility",
+    "windows/Win32_System_Ole",
     # The virtual display (`capture::windows_virtual`, ADR 0198): the driver
     # store, the device, its control interface, its sizes and where Windows
     # puts the monitor.

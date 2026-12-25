@@ -52,10 +52,11 @@ use lumepeer_core::protocol::{
     FEATURE_DIR_TRANSFER, FEATURE_DISPLAY_MODE, FEATURE_FILE_BROWSE, FEATURE_FILE_MANAGE,
     FEATURE_FILE_TRANSFER, FEATURE_MEDIA_UNAVAILABLE, FEATURE_REBOOT, FEATURE_RECEIVER_REPORT,
     FEATURE_SESSION_GRANTS, FEATURE_STREAM_SCALE, FEATURE_STREAM_SIZE, FEATURE_TERMINAL,
-    FEATURE_TERMINAL_ONLY, FEATURE_TUNNEL, FEATURE_UNATTENDED, FEATURE_UNATTENDED_PROOF,
-    FileFetchRefusal, FileOp, FileOpRefusal, InputDetail, InputEventPayload, ManifestEntry,
-    MediaCodec, MediaUnavailableReason, MessageKind, MonitorInfo, ProofKdf, RebootMode,
-    TerminalRefusal, TunnelRefusal, UnattendedRejection, VirtualDisplayStatus,
+    FEATURE_TERMINAL_ONLY, FEATURE_TEXT_FIELD, FEATURE_TUNNEL, FEATURE_UNATTENDED,
+    FEATURE_UNATTENDED_PROOF, FileFetchRefusal, FileOp, FileOpRefusal, InputDetail,
+    InputEventPayload, ManifestEntry, MediaCodec, MediaUnavailableReason, MessageKind, MonitorInfo,
+    ProofKdf, RebootMode, TerminalRefusal, TunnelRefusal, UnattendedRejection,
+    VirtualDisplayStatus,
 };
 use lumepeer_core::remote_path::{
     is_safe_component, relative_components, safe_browse_path, safe_relative_path, split_entry_path,
@@ -112,8 +113,10 @@ use crate::view::{
 };
 use crate::wake_store::WakeStore;
 
+mod text_field;
 mod virtual_display;
 
+use self::text_field::TextFields;
 use self::virtual_display::{HostVirtualDisplay, VirtualDisplayCommand};
 
 /// First `PROTOCOL_MINOR` that carries `MessageKind::FileTransferStart`, and
@@ -5124,6 +5127,9 @@ enum ActorEvent {
         /// Whether the guest's `Hello` advertised `FEATURE_CURSOR_SHAPE`
         /// (§11), so this host may stop compositing the cursor for it.
         speaks_cursor_shape: bool,
+        /// Whether the guest's `Hello` advertised `FEATURE_TEXT_FIELD`
+        /// (ADR 0211).
+        speaks_text_field: bool,
         /// Whether the guest's `Hello` advertised `FEATURE_STREAM_SCALE` (D7,
         /// docs/bugs/13-stream-resolution.md).
         speaks_stream_scale: bool,
@@ -5328,6 +5334,15 @@ enum ActorEvent {
     /// Host side: time to look whether the virtual display asked for has
     /// appeared (ADR 0197). `generation` ties it to that request.
     VirtualDisplayCheck { generation: u64 },
+    /// Host side: what a guest's click left the focus in (ADR 0211). `look`
+    /// ties it to that click: a later one makes it old news.
+    TextFieldSeen {
+        /// The guest that clicked.
+        peer: NodeId,
+        look: u64,
+        /// Whether typing would put text there.
+        focused: bool,
+    },
     /// Host side: a reboot warning window elapsed off the actor loop
     /// (ADR 0084). `generation` ties it to the window that armed it; the
     /// actor checks that its own `pending_reboot` still matches, and re-reads
@@ -5423,6 +5438,9 @@ enum Accepted {
         /// Whether the guest's `Hello` advertised `FEATURE_CURSOR_SHAPE`
         /// (§11).
         speaks_cursor_shape: bool,
+        /// Whether the guest's `Hello` advertised `FEATURE_TEXT_FIELD`
+        /// (ADR 0211).
+        speaks_text_field: bool,
         /// Whether the guest's `Hello` advertised `FEATURE_STREAM_SCALE` (D7,
         /// docs/bugs/13-stream-resolution.md).
         speaks_stream_scale: bool,
@@ -5928,6 +5946,8 @@ struct Actor {
     /// Host side: peers whose `Hello` advertised `FEATURE_CURSOR_SHAPE`, and
     /// which may therefore be sent one (§11).
     speaks_cursor_shape: std::collections::HashSet<NodeId>,
+    /// Host side: whom to tell when a click lands in a text field (ADR 0211).
+    text_fields: TextFields,
     /// Peers whose `Hello` advertised `FEATURE_DIR_TRANSFER`, and which may
     /// therefore be sent a `DirOffer` (ADR 0077).
     ///
@@ -10581,6 +10601,7 @@ impl Actor {
                 speaks_unattended,
                 speaks_receiver_report,
                 speaks_cursor_shape,
+                speaks_text_field,
                 speaks_stream_scale,
                 speaks_stream_size,
                 speaks_file_browse,
@@ -10708,6 +10729,7 @@ impl Actor {
                 } else {
                     self.speaks_cursor_shape.remove(&peer);
                 }
+                self.text_fields.asked_by(peer, speaks_text_field);
                 if speaks_unattended {
                     self.speaks_unattended.insert(peer);
                 } else {
@@ -10801,6 +10823,11 @@ impl Actor {
                 self.on_display_mode_confirm_timeout(generation);
             }
             ActorEvent::VirtualDisplayCheck { generation } => self.on_display_check(generation),
+            ActorEvent::TextFieldSeen {
+                peer,
+                look,
+                focused,
+            } => self.on_text_field_seen(peer, look, focused),
             ActorEvent::RebootCountdownElapsed { generation } => {
                 self.on_reboot_countdown_elapsed(generation);
             }
@@ -12752,7 +12779,10 @@ impl Actor {
             }
             // Host side: a guest asks for input. Authorization is `lumepeer-
             // core`'s, per event.
-            MessageKind::InputEvent(ref event) => self.inject(peer, event),
+            MessageKind::InputEvent(ref event) => {
+                self.inject(peer, event);
+                self.look_for_text_field(peer, event);
+            }
             // Chat: validate, store, tell the UI there is something to pull.
             // A refused message is dropped with a log line — it never closes
             // the session (chat is content, not control).
@@ -13398,6 +13428,7 @@ impl Actor {
         // pending flag left over from an older one (§8; ADR 0033).
         self.forget_credential_exchange(peer);
         self.speaks_cursor_shape.remove(&peer);
+        self.text_fields.asked_by(peer, false);
         self.speaks_file_browse.remove(&peer);
         self.file_browse_to_host.remove(&peer);
         self.speaks_file_manage.remove(&peer);
@@ -19897,6 +19928,7 @@ async fn handshake_and_dispatch(
             speaks_unattended,
             speaks_receiver_report,
             speaks_cursor_shape,
+            speaks_text_field,
             speaks_stream_scale,
             speaks_stream_size,
             speaks_file_browse,
@@ -19921,6 +19953,7 @@ async fn handshake_and_dispatch(
             speaks_unattended,
             speaks_receiver_report,
             speaks_cursor_shape,
+            speaks_text_field,
             speaks_stream_scale,
             speaks_stream_size,
             speaks_file_browse,
@@ -20077,6 +20110,10 @@ async fn classify_incoming(
             .features
             .iter()
             .any(|feature| feature == FEATURE_CURSOR_SHAPE),
+        speaks_text_field: hello
+            .features
+            .iter()
+            .any(|feature| feature == FEATURE_TEXT_FIELD),
         announces_media_faults: hello
             .features
             .iter()
@@ -20910,6 +20947,7 @@ pub fn spawn_actor_with(
         display_mode_generation: 0,
         virtual_display: HostVirtualDisplay::default(),
         speaks_cursor_shape: std::collections::HashSet::new(),
+        text_fields: TextFields::default(),
         speaks_file_browse: std::collections::HashSet::new(),
         file_browse_to_host: std::collections::HashMap::new(),
         speaks_file_manage: std::collections::HashSet::new(),

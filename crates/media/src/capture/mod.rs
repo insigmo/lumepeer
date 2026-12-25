@@ -73,6 +73,23 @@ pub(crate) mod pipewire_stream;
 )]
 mod windows_virtual;
 
+#[cfg(all(target_os = "windows", feature = "capture-windows"))]
+#[allow(unsafe_code, reason = "UI Automation is COM. See ADR 0211.")]
+mod windows_text_field;
+
+/// Whether the keyboard focus of this desktop is in a field that takes text,
+/// or `None` where that cannot be told (ADR 0211).
+///
+/// Blocks for as long as the application in front takes to answer, bounded by
+/// `TEXT_FIELD_ANSWER_MS`.
+#[must_use]
+pub fn text_field_focused() -> Option<bool> {
+    #[cfg(all(target_os = "windows", feature = "capture-windows"))]
+    return windows_text_field::focused();
+    #[cfg(not(all(target_os = "windows", feature = "capture-windows")))]
+    None
+}
+
 #[cfg(all(target_os = "windows", feature = "encode-mf-zero-copy"))]
 #[allow(
     unsafe_code,

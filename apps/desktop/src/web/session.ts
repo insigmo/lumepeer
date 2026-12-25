@@ -30,6 +30,9 @@ export const FEATURES: readonly string[] = [
   'reboot',
 ];
 
+/** `Hello.features` where the only keyboard is on the screen (ADR 0211). */
+export const TEXT_FIELD_FEATURE = 'text-field';
+
 /** `Hello.features` for a codec this browser decodes. */
 export const CODEC_FEATURE: Readonly<Partial<Record<WireCodec, string>>> = {
   [WireCodec.Av1]: 'codec-av1',
@@ -121,6 +124,8 @@ export interface SessionHooks {
   mute(muted: boolean): void;
   /** This browser cannot decode what the host sends. */
   cannotDecode(): void;
+  /** Whether this guest's last click landed in a text field of the host. */
+  textField(focused: boolean): void;
 }
 
 /** The pieces of a browser the session uses, for tests to replace. */
@@ -915,6 +920,9 @@ export class WebSession {
         break;
       case 'DeviceInfo':
         this.#hostOs = fields['os'] as string;
+        break;
+      case 'TextField':
+        this.#hooks.textField(fields['focused'] === true);
         break;
       case 'RecordAck':
         this.#recording = body === true;

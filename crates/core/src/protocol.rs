@@ -383,7 +383,12 @@ pub const PROTOCOL_MAJOR: u16 = 1;
 /// a monitor that exists only in software. Gated on the minor alone, in both
 /// directions, like minor 23. See
 /// `docs/adr/0197-a-host-can-be-given-a-virtual-display.md`.
-pub const PROTOCOL_MINOR: u16 = 27;
+///
+/// 28: appended [`MessageKind::TextField`] after `VirtualDisplayStatus`: a host
+/// says whether a guest's click left the focus in a field that takes text. Sent
+/// only to a guest whose `Hello` advertised [`FEATURE_TEXT_FIELD`]. See
+/// `docs/adr/0211-a-phone-brings-up-its-own-keyboard.md`.
+pub const PROTOCOL_MINOR: u16 = 28;
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::MediaUnavailable`].
@@ -454,6 +459,14 @@ pub const FEATURE_RECEIVER_REPORT: &str = "receiver-report";
 /// what tells the guest to keep its own overlay off: two cursors are worse
 /// than one that lags.
 pub const FEATURE_CURSOR_SHAPE: &str = "cursor-shape";
+
+/// `Hello.features` string a guest sends to ask for [`MessageKind::TextField`]:
+/// a phone or a tablet, which brings up its own keyboard when a click lands in
+/// a field that takes text (ADR 0211).
+///
+/// A guest with a keyboard of its own leaves it out, and the host then never
+/// looks: asking what has the focus makes some applications do extra work.
+pub const FEATURE_TEXT_FIELD: &str = "text-field";
 
 /// `Hello.features` string a guest sends to say it understands
 /// [`MessageKind::StreamScaleRequest`], and therefore that this host may read
@@ -1574,6 +1587,15 @@ pub enum MessageKind {
     /// `virtual_display` grant moves, and as the answer to the two requests
     /// above.
     VirtualDisplayStatus(VirtualDisplayStatus),
+    /// Host to guest: whether your click left the focus in a field that takes
+    /// text (ADR 0211). New in minor 28.
+    ///
+    /// Said after a click of a guest that advertised [`FEATURE_TEXT_FIELD`],
+    /// and only by a host that can tell. Never what the field is or holds.
+    TextField {
+        /// Whether typing would put text there.
+        focused: bool,
+    },
 }
 
 /// What a host says about its virtual display (ADR 0197).
@@ -1772,7 +1794,8 @@ impl MessageKind {
             | Self::UnattendedProofChallenge { .. }
             | Self::FileOpResult { .. }
             | Self::EncoderOptions { .. }
-            | Self::VirtualDisplayStatus(_) => Some(Direction::HostToGuest),
+            | Self::VirtualDisplayStatus(_)
+            | Self::TextField { .. } => Some(Direction::HostToGuest),
             // The guest's requests: everything that asks the host to do
             // something to its own machine.
             Self::Hello { .. }
@@ -3973,6 +3996,18 @@ mod tests {
                 matches!(MessageEnvelope::decode(&bytes), Err(CoreError::Malformed)),
                 "a ceiling of {max_kbps} kbit/s was accepted"
             );
+        }
+    }
+
+    /// ADR 0211: only a host knows what has the focus on it.
+    #[test]
+    fn a_text_field_is_announced_by_the_host_alone() {
+        for focused in [true, false] {
+            let kind = MessageKind::TextField { focused };
+            assert_eq!(kind.direction(), Some(Direction::HostToGuest));
+            let original = envelope(kind);
+            let bytes = original.encode().unwrap();
+            assert_eq!(MessageEnvelope::decode(&bytes).unwrap(), original);
         }
     }
 

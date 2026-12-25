@@ -46,6 +46,8 @@ function toolbarHooks(): ToolbarHooks {
     toggleTouchMode: () => {},
     keysVisible: () => false,
     toggleKeys: () => {},
+    typing: () => false,
+    toggleKeyboard: () => {},
     windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},
