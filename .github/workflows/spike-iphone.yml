@@ -29,8 +29,15 @@ jobs:
           mkdir Payload && cp -R out/Release-iphoneos/Trial.app Payload/ && zip -qry Trial.ipa Payload
       - uses: actions/upload-artifact@v7
         with: { name: Trial-ipa, path: spike/iphone/trial/Trial.ipa }
+
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
       - name: On a simulated iPhone, with a made-up picture and an encoder taken away
-        run: bash simulator.sh
+        timeout-minutes: 15
+        run: bash spike/iphone/trial/simulator.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: { name: simulator, path: spike/iphone/trial/seen, if-no-files-found: ignore }
