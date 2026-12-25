@@ -29,6 +29,7 @@ import { followTheme } from './theme';
 import {
   ECONOMY_PICTURE_CEILING,
   mountToolbar,
+  type PhoneButton,
   tauriToolbarCommands,
   type ToolbarControls,
 } from './toolbar';
@@ -61,6 +62,7 @@ import {
   decodeViewFrame,
   defaultLayout,
   effectiveScale,
+  evdevOfCode,
   FALLBACK_PICTURE_CEILING,
   frameResized,
   imageRenderingFor,
@@ -68,6 +70,7 @@ import {
   isLocalTextTarget,
   isTouch,
   keepPictureSize,
+  logicalOfKey,
   NATIVE_PICTURE_CEILING,
   nextDisplayMode,
   paintCursor,
@@ -725,7 +728,25 @@ function frameArrived(width: number, height: number): void {
   applyLayout();
 }
 
-/** Asks what system the host runs, for the names of its modifier keys. */
+/** The system the host runs, once it has said. */
+let hostOs: string | null = null;
+
+/** The key that is each button of a phone (`orders.rs`, ADR 0212). */
+const PHONE_KEYS: Readonly<Record<PhoneButton, { key: string; code: string }>> = {
+  back: { key: 'Escape', code: 'Escape' },
+  home: { key: 'Meta', code: 'MetaLeft' },
+  recents: { key: 'ContextMenu', code: 'ContextMenu' },
+};
+
+function pressPhone(button: PhoneButton): void {
+  const { key, code } = PHONE_KEYS[button];
+  for (const pressed of [true, false]) {
+    sink.press(logicalOfKey(key) ?? 0, evdevOfCode(code), 0, pressed);
+  }
+}
+
+/** Asks what system the host runs: its keys are named after it, and a phone
+    has buttons a computer has not. */
 async function learnHostOs(): Promise<void> {
   for (let attempt = 0; attempt < HOST_OS_TRIES && !stopped; attempt += 1) {
     try {
@@ -733,6 +754,8 @@ async function learnHostOs(): Promise<void> {
       const os = (await invoke('view_host_os', { args: { peer } })) as string | null;
       if (os !== null) {
         keys?.setHostOs(os);
+        hostOs = os;
+        toolbar?.redraw();
         return;
       }
     } catch {
@@ -1235,6 +1258,7 @@ async function main(): Promise<void> {
         keys?.toggleKeyboard();
         toolbar?.redraw();
       },
+      phone: () => (hostOs === 'android' && input?.enabled ? pressPhone : null),
       windowSize: () => displaySizeFor(viewportBox(), window.devicePixelRatio || 1),
       openingQuality: () => (coarse && onMobileData(connection()) ? 'economy' : 'quality'),
       qualityChanged(preset): void {

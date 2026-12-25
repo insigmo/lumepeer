@@ -31,6 +31,9 @@ import {
   MIC_ICON,
   MIC_OFF_ICON,
   MINIMIZE_ICON,
+  PHONE_BACK_ICON,
+  PHONE_HOME_ICON,
+  PHONE_RECENTS_ICON,
   POINTER_ICON,
   RECORD_ICON,
   SETTINGS_ICON,
@@ -645,6 +648,8 @@ export interface ToolbarHooks {
   typing(): boolean;
   /** Asks for the device's own keyboard, or folds it away. */
   toggleKeyboard(): void;
+  /** Presses a button of the phone being watched; `null` for a computer. */
+  phone(): ((button: PhoneButton) => void) | null;
   /** This window's picture area, for a host screen made to fit it (ADR 0197). */
   windowSize(): WindowSize;
   /** The preset a new window opens with: the data saver on mobile data. */
@@ -653,6 +658,35 @@ export interface ToolbarHooks {
   qualityChanged(preset: QualityPreset): void;
   /** Handed the controls above once, at mount. */
   bind(controls: ToolbarControls): void;
+}
+
+/** What an Android phone has below its screen (ADR 0212). */
+export type PhoneButton = 'back' | 'home' | 'recents';
+
+const PHONE_ICONS: Readonly<Record<PhoneButton, TemplateResult>> = {
+  back: PHONE_BACK_ICON,
+  home: PHONE_HOME_ICON,
+  recents: PHONE_RECENTS_ICON,
+};
+
+function phoneButtons(hooks: ToolbarHooks, locale: Locale): TemplateResult[] {
+  const press = hooks.phone();
+  if (press === null) {
+    return [];
+  }
+  return (['back', 'home', 'recents'] as const).map((button) => {
+    const name = t(locale, `toolbar.phone.${button}`);
+    return html`<button
+      type="button"
+      class="toolbar-btn"
+      data-testid="toolbar-phone-${button}"
+      aria-label=${name}
+      title=${name}
+      @click=${() => press(button)}
+    >
+      ${PHONE_ICONS[button]}
+    </button>`;
+  });
 }
 
 const ICONS = {
@@ -1022,6 +1056,7 @@ export function renderToolbar(
         >
           ${ICONS.monitor(monitorLabel)}
         </button>
+        ${phoneButtons(hooks, locale)}
         ${chatButton}
         ${filesButton}
         <button

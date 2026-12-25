@@ -343,6 +343,8 @@ jobs:
         working-directory: apps/mobile
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          # What cmake builds the sound codec with, which looks for it by another name.
+          export ANDROID_NDK_ROOT="${NDK_HOME}" ANDROID_NDK_HOME="${NDK_HOME}"
           npx tauri android build --apk --target aarch64 --ci
       - name: Remove the signing key
         if: always()

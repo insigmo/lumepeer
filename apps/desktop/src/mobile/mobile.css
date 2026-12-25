@@ -22,3 +22,11 @@
   border-radius: var(--radius);
   text-align: center;
 }
+
+/* Between seeing a computer and showing this phone (ADR 0212). */
+#gate hr {
+  width: 100%;
+  margin: 8px 0;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+}

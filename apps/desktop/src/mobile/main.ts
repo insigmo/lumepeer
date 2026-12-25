@@ -11,6 +11,7 @@ import { back, begin, draw, locale, open, type Place, used } from '../web/page';
 import { grabKeys, screenBy } from '../web/tauri';
 import { connect } from './guest';
 import { deviceOf } from './device';
+import { Share } from './share';
 import './mobile.css';
 
 /** The invite used last, so a host seen once is a tap away. */
@@ -22,6 +23,20 @@ const LINK = 'lumepeer.link';
 
 let problem: TranslationKey | null = null;
 let scanning = false;
+
+const device = deviceOf(navigator.userAgent);
+/** This phone's own screen for a computer: Android lets an application do it. */
+const share =
+  device.os === 'android'
+    ? new Share(
+        {
+          invoke: core.invoke,
+          copy: (text) => core.invoke('plugin:clipboard-manager|write_text', { text }),
+          draw,
+        },
+        locale,
+      )
+    : null;
 
 const invite = () => localStorage.getItem(INVITE) ?? '';
 
@@ -84,6 +99,9 @@ function form() {
       </button>
     `;
   }
+  if (share?.on) {
+    return share.panel();
+  }
   return html`
     <p>${t(locale, 'mobile.lead')}</p>
     <button type="button" class="primary" data-testid="mobile-scan" @click=${() => void scan()}>
@@ -115,6 +133,7 @@ function form() {
       </label>
       <button type="submit" data-testid="mobile-connect">${t(locale, 'invite.connect')}</button>
     </form>
+    ${share?.offer() ?? nothing}
   `;
 }
 
@@ -137,6 +156,7 @@ const phone: Place = {
   invite: () => invite() || null,
   ask: form,
   again: form,
+  heading: () => (share?.on ? 'share.heading' : null),
   connect: (code, features) =>
     connect(
       { invoke: core.invoke, channel: (hear) => new core.Channel(hear) },
@@ -150,7 +170,7 @@ const phone: Place = {
     readClipboard: () => core.invoke('plugin:clipboard-manager|read_text'),
     writeClipboard: (text) => core.invoke('plugin:clipboard-manager|write_text', { text }),
     grabKeys,
-    device: deviceOf(navigator.userAgent),
+    device,
     relay: null,
   },
   noDecoder: 'mobile.noDecoder',
@@ -181,6 +201,7 @@ async function start(): Promise<void> {
     // A window on a computer, where no link leads here.
   }
   open(phone);
+  void share?.look();
   // A link that arrives later fills the form in. One that arrives during a
   // session does not end it.
   await event.listen<string[]>('deep-link://new-url', ({ payload }) => {

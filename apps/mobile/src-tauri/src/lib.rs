@@ -1,5 +1,5 @@
-//! Lumepeer for a phone or a tablet: the guest, and nothing of a host
-//! (ADR 0202).
+//! Lumepeer for a phone or a tablet: the guest (ADR 0202), and on Android the
+//! phone itself for a guest at a computer (ADR 0212).
 //!
 //! What a guest does is in `lumepeer_guest::session`; what a person sees is
 //! the page of the browser viewer (`apps/desktop/src/web`, ADR 0203). This is
@@ -11,6 +11,14 @@
 mod device;
 mod files;
 mod guest;
+#[cfg(target_os = "android")]
+#[allow(
+    unsafe_code,
+    reason = "the functions `Phone.kt` calls are C functions. See ADR 0212."
+)]
+mod host;
+#[cfg(any(target_os = "android", test))]
+mod orders;
 
 /// Runs the application until it is closed.
 ///
@@ -38,6 +46,8 @@ pub fn run() {
         .manage(guest::Guests::default());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.manage(host::Host::default());
     builder
         .invoke_handler(tauri::generate_handler![
             guest::connect,
@@ -56,6 +66,20 @@ pub fn run() {
             guest::network_changed,
             device::keep_awake,
             device::fullscreen,
+            #[cfg(target_os = "android")]
+            device::share_stop,
+            #[cfg(target_os = "android")]
+            device::touch_settings,
+            #[cfg(target_os = "android")]
+            device::send_link,
+            #[cfg(target_os = "android")]
+            host::share,
+            #[cfg(target_os = "android")]
+            host::share_state,
+            #[cfg(target_os = "android")]
+            host::share_answer,
+            #[cfg(target_os = "android")]
+            host::share_renew,
         ])
         .run(tauri::generate_context!())
         .expect("the application window");

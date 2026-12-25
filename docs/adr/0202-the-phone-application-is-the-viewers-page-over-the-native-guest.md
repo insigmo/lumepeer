@@ -1,6 +1,7 @@
 # ADR 0202 — The phone application is the viewer's page over the native guest
 
-Status: accepted
+Status: accepted; since [ADR 0212](0212-a-phone-is-a-host.md) the application is
+a host as well
 Date: 2026-12-24
 
 Plan batch 12. Builds on [ADR 0201](0201-the-guest-is-a-crate-of-its-own.md)

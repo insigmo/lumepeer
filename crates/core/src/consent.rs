@@ -238,18 +238,23 @@ impl Grants {
     #[must_use]
     pub const fn from_role(role: Role) -> Self {
         let full = matches!(role, Role::FullControl);
+        // What reaches past the screen of a computer. A phone has none of it to
+        // give (ADR 0212): the files and the shell within reach of this
+        // process are the application's own, its keys included, and Android
+        // lets nobody in the background read the clipboard.
+        let computer = full && !cfg!(target_os = "android");
         Self {
             view: true,
             input: full,
-            clipboard_read: full,
+            clipboard_read: computer,
             clipboard_write: full,
-            file_transfer: full,
-            file_browse: full,
-            recording: full,
-            display_mode: full,
+            file_transfer: computer,
+            file_browse: computer,
+            recording: computer,
+            display_mode: computer,
             // Full control and nothing below it (ADR 0197): it moves windows
             // on the host's desktop, which watching never does.
-            virtual_display: full,
+            virtual_display: computer,
             // No role, full control included (ADR 0078, amendment of
             // 2026-11-28): no screen lets the host name a tunnel address, so
             // the grant would promise something nothing can deliver. Giving
@@ -258,7 +263,7 @@ impl Grants {
             // Full control and nothing below it (ADR 0079). It carries no
             // privileges with it either way: the shell is the interactive
             // user's, or there is no shell.
-            terminal: full,
+            terminal: computer,
             // On for every role, like `view` (ADR 0056), not just full
             // control — a view-only guest is the case that needs to see the
             // prompt instead of a frozen picture.
@@ -268,13 +273,13 @@ impl Grants {
             // window can type an administrator password there; refusing it
             // the click on the prompt was a switch the host had to hunt for,
             // not a boundary. Still independent, so it is revocable on its own.
-            secure_desktop_input: full,
+            secure_desktop_input: computer,
             // Full control and nothing below it (ADR 0084). A guest that holds
             // the keyboard can reach the same result by typing, so withholding
             // the message would not be a boundary — what the flag buys is a
             // permission the host can withdraw without taking the keyboard
             // back, and a name for the thing in the audit log.
-            reboot: full,
+            reboot: computer,
         }
     }
 

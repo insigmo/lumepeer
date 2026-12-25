@@ -2,21 +2,29 @@ package io.insigmo.lumepeer
 
 import android.Manifest
 import android.app.Activity
+import android.app.Activity.RESULT_OK
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore.Downloads
 import android.provider.MediaStore.MediaColumns
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
+import androidx.activity.result.ActivityResult
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -41,7 +49,18 @@ class SwitchArgs {
 
 @InvokeArg
 class IdentityArgs {
+  lateinit var name: String
   var key: String? = null
+}
+
+@InvokeArg
+class ShareArgs {
+  lateinit var texts: Map<String, String>
+}
+
+@InvokeArg
+class LinkArgs {
+  lateinit var link: String
 }
 
 @InvokeArg
@@ -54,6 +73,7 @@ class KeepArgs {
 @TauriPlugin(
   permissions = [
     Permission(strings = [Manifest.permission.ACCESS_LOCAL_NETWORK], alias = Device.LOCAL_NETWORK),
+    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = Device.NOTIFICATIONS),
   ],
 )
 class Device(private val activity: Activity) : Plugin(activity) {
@@ -77,6 +97,95 @@ class Device(private val activity: Activity) : Plugin(activity) {
   fun localNetworkAnswered(invoke: Invoke) {
     val allowed = getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED
     invoke.resolve(JSObject().apply { put("allowed", allowed) })
+  }
+
+  // --- this phone's screen for somebody else (ADR 0212) ---------------------
+
+  /**
+   * Asks for the screen and shows it. Notifications first: with another
+   * application in front, a guest can be answered nowhere else.
+   */
+  @Command
+  fun share(invoke: Invoke) {
+    ScreenService.texts = invoke.parseArgs(ShareArgs::class.java).texts
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      getPermissionState(NOTIFICATIONS) == PermissionState.GRANTED
+    ) {
+      askForScreen(invoke)
+    } else {
+      requestPermissionForAlias(NOTIFICATIONS, invoke, "notificationsAnswered")
+    }
+  }
+
+  /** A no leaves the page to answer guests in. */
+  @PermissionCallback
+  fun notificationsAnswered(invoke: Invoke) = askForScreen(invoke)
+
+  private fun askForScreen(invoke: Invoke) {
+    val screens = activity.getSystemService(MediaProjectionManager::class.java)
+    // All of it, and not one application: a guest's finger goes anywhere.
+    val question = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      screens.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+    } else {
+      screens.createScreenCaptureIntent()
+    }
+    startActivityForResult(invoke, question, "screenAnswered")
+  }
+
+  @ActivityCallback
+  fun screenAnswered(invoke: Invoke, result: ActivityResult) {
+    val yes = result.data
+    if (result.resultCode != RESULT_OK || yes == null) {
+      invoke.resolve(JSObject().apply { put("allowed", false) })
+      return
+    }
+    ScreenService.asked = { shown ->
+      invoke.resolve(JSObject().apply { put("allowed", shown) })
+    }
+    activity.startForegroundService(
+      Intent(activity, ScreenService::class.java)
+        .setAction(ScreenService.SHOW)
+        .putExtra(ScreenService.CONSENT, yes),
+    )
+  }
+
+  @Command
+  fun stopSharing(invoke: Invoke) {
+    ScreenService.stop(activity)
+    invoke.resolve()
+  }
+
+  /** Whether the person switched [Touch] on. */
+  @Command
+  fun touchable(invoke: Invoke) {
+    invoke.resolve(JSObject().apply { put("allowed", Touch.current != null) })
+  }
+
+  @Command
+  fun openTouchSettings(invoke: Invoke) {
+    activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    invoke.resolve()
+  }
+
+  /** Where Android 13 and later hide "Allow restricted settings". */
+  @Command
+  fun openAppSettings(invoke: Invoke) {
+    activity.startActivity(
+      Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", activity.packageName, null),
+      ),
+    )
+    invoke.resolve()
+  }
+
+  @Command
+  fun sendLink(invoke: Invoke) {
+    val send = Intent(Intent.ACTION_SEND)
+      .setType("text/plain")
+      .putExtra(Intent.EXTRA_TEXT, invoke.parseArgs(LinkArgs::class.java).link)
+    activity.startActivity(Intent.createChooser(send, null))
+    invoke.resolve()
   }
 
   @Command
@@ -151,7 +260,8 @@ class Device(private val activity: Activity) : Plugin(activity) {
   // --- the key hosts know this device by -----------------------------------
   //
   // iroh signs with it, so it cannot stay in the keystore itself. It lies in
-  // the application's own storage, sealed by a key that does.
+  // the application's own storage, sealed by a key that does. There are two:
+  // the guest's, whose name is empty, and the host's.
 
   private val kept = activity.getSharedPreferences("identity", Context.MODE_PRIVATE)
 
@@ -160,8 +270,9 @@ class Device(private val activity: Activity) : Plugin(activity) {
   @Command
   fun loadIdentity(invoke: Invoke) {
     try {
-      val sealed = kept.getString("sealed", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
-      val seal = keystore().getKey(SEAL, null) as SecretKey?
+      val name = invoke.parseArgs(IdentityArgs::class.java).name
+      val sealed = kept.getString("sealed$name", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+      val seal = keystore().getKey(SEAL + name, null) as SecretKey?
       val key = if (sealed == null || seal == null) null else {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.DECRYPT_MODE, seal, GCMParameterSpec(TAG_BITS, sealed, 0, NONCE_BYTES))
@@ -176,11 +287,12 @@ class Device(private val activity: Activity) : Plugin(activity) {
   @Command
   fun storeIdentity(invoke: Invoke) {
     try {
-      val key = requireNotNull(invoke.parseArgs(IdentityArgs::class.java).key)
+      val args = invoke.parseArgs(IdentityArgs::class.java)
+      val key = requireNotNull(args.key)
       val seal = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
         init(
           KeyGenParameterSpec.Builder(
-            SEAL,
+            SEAL + args.name,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
           )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -192,7 +304,7 @@ class Device(private val activity: Activity) : Plugin(activity) {
       val cipher = Cipher.getInstance(CIPHER)
       cipher.init(Cipher.ENCRYPT_MODE, seal)
       val sealed = cipher.iv + cipher.doFinal(key.toByteArray(Charsets.US_ASCII))
-      if (!kept.edit().putString("sealed", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()) {
+      if (!kept.edit().putString("sealed${args.name}", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()) {
         throw IOException("not written")
       }
       invoke.resolve()
@@ -203,6 +315,7 @@ class Device(private val activity: Activity) : Plugin(activity) {
 
   internal companion object {
     const val LOCAL_NETWORK = "localNetwork"
+    const val NOTIFICATIONS = "notifications"
     private const val LOCAL_NETWORK_SINCE = 37
     private const val SEAL = "lumepeer-identity"
     private const val CIPHER = "AES/GCM/NoPadding"

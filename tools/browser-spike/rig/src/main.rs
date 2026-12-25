@@ -573,22 +573,153 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
     Ok(())
 }
 
-/// The timestamps in one `view_chunk` answer, laid out as
+/// A guest that does what standard input says, a line at a time, and writes the
+/// host's picture to `out` as it comes: for trying a phone as a host (ADR
+/// 0212), which has no other guest that can be told what to do. Places are in
+/// thousandths of the screen.
+///
+/// `move x y` | `down` | `up` | `right` | `middle` | `wheel dy` | `type text` |
+/// `key logical scancode modifiers`, the numbers in hexadecimal | `wait ms`
+async fn drive(code: String, out: PathBuf) -> Outcome<()> {
+    use std::io::{BufRead as _, Write as _};
+
+    let windows = Arc::new(Rig::default());
+    let guest = actor(
+        Arc::clone(&windows) as Arc<dyn ViewWindows>,
+        nothing_to_show(),
+        // The direct transport too: a phone often stands on this very network,
+        // which may let no relay through (ADR 0208).
+        ActorPolicy::not_hosting(true),
+        None,
+        iroh::SecretKey::generate(),
+    )
+    .await?;
+    let asked = Instant::now();
+    guest.invite_connect(code).await?;
+    let label = loop {
+        if let Some(label) = windows.watching.lock().ok().and_then(|w| w.clone()) {
+            break label;
+        }
+        if asked.elapsed() > Duration::from_secs(60) {
+            return Err(format!("no session: {:?}", guest.connect_state().await?.phase).into());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    eprintln!("in after {} ms", asked.elapsed().as_millis());
+    guest
+        .set_stream_scale(label.clone(), 100, FPS as u8, false, None)
+        .await?;
+    let picture = tokio::spawn({
+        let (guest, label) = (guest.clone(), label.clone());
+        async move {
+            let Ok(mut file) = std::fs::File::create(out) else {
+                return;
+            };
+            let mut second = Instant::now();
+            while let Ok(chunk) = guest.view_chunk(&label, false).await {
+                for frame in frames(&chunk) {
+                    let _ = file.write_all(frame);
+                }
+                if second.elapsed() >= Duration::from_secs(1) {
+                    second = Instant::now();
+                    if let Ok(stats) = guest.view_media_stats(&label) {
+                        eprintln!("{:.0} fps, {} kbit/s", stats.fps, stats.kbps);
+                    }
+                }
+            }
+        }
+    });
+    // Read off the runtime: the picture has to go on meanwhile.
+    let (lines, mut orders) = tokio::sync::mpsc::channel(16);
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if lines.blocking_send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let button = lumepeer_core::protocol::POINTER_BUTTON_LOGICAL_BASE;
+    while let Some(line) = orders.recv().await {
+        let (verb, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        let numbers = |radix| -> Vec<u32> {
+            rest.split(' ')
+                .filter_map(|word| u32::from_str_radix(word, radix).ok())
+                .collect()
+        };
+        let press = |logical, scancode, modifiers, detail| InputEventPayload {
+            logical,
+            scancode,
+            modifiers,
+            detail,
+        };
+        let click = |logical, scancode, modifiers| {
+            [InputDetail::Press, InputDetail::Release]
+                .map(|detail| press(logical, scancode, modifiers, detail))
+        };
+        let events: Vec<InputEventPayload> = match (verb, numbers(10).as_slice()) {
+            ("move", &[x, y]) => {
+                let of = |part: u32| u16::try_from(part * 65_535 / 1_000).unwrap_or(u16::MAX);
+                let (x, y) = (of(x), of(y));
+                vec![press(0, 0, 0, InputDetail::PointerMove { x, y })]
+            }
+            ("down", _) => vec![press(button, 0, 0, InputDetail::Press)],
+            ("up", _) => vec![press(button, 0, 0, InputDetail::Release)],
+            ("middle", _) => click(button + 1, 0, 0).to_vec(),
+            ("right", _) => click(button + 2, 0, 0).to_vec(),
+            ("wheel", _) => {
+                let dy = rest.parse().unwrap_or(0);
+                vec![press(0, 0, 0, InputDetail::Wheel { dx: 0, dy })]
+            }
+            ("type", _) => rest
+                .chars()
+                .flat_map(|typed| click(u32::from(typed), 0, 0))
+                .collect(),
+            ("key", _) => match numbers(16).as_slice() {
+                &[logical, scancode, modifiers] => click(logical, scancode, modifiers).to_vec(),
+                _ => Vec::new(),
+            },
+            ("wait", &[ms]) => {
+                tokio::time::sleep(Duration::from_millis(ms.into())).await;
+                Vec::new()
+            }
+            _ => {
+                eprintln!("not an order: {line}");
+                Vec::new()
+            }
+        };
+        for event in events {
+            guest.input(label.clone(), event).await?;
+        }
+    }
+    picture.abort();
+    guest.leave_view(label).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
+/// The timestamps in one `view_chunk` answer.
+fn stamps(chunk: &[u8]) -> Vec<u64> {
+    parts(chunk).map(|(stamp, _)| stamp).collect()
+}
+
+/// The pictures in one `view_chunk` answer.
+fn frames(chunk: &[u8]) -> impl Iterator<Item = &[u8]> {
+    parts(chunk).map(|(_, frame)| frame)
+}
+
+/// The timestamps and pictures in one `view_chunk` answer, laid out as
 /// `encode_chunk_response` documents: nine bytes of header, then frames of
 /// `flags u8 | timestamp u64 | length u32 | bitstream`.
-fn stamps(chunk: &[u8]) -> Vec<u64> {
+fn parts(chunk: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
     let mut rest = chunk.get(9..).unwrap_or_default();
-    let mut out = Vec::new();
-    while let Some((head, tail)) = rest.split_at_checked(13) {
-        let stamp = head[1..9].try_into().map(u64::from_le_bytes);
-        let length = head[9..13].try_into().map(u32::from_le_bytes);
-        let (Ok(stamp), Ok(length)) = (stamp, length) else {
-            break;
-        };
-        out.push(stamp);
-        rest = tail.get(length as usize..).unwrap_or_default();
-    }
-    out
+    std::iter::from_fn(move || {
+        let (head, tail) = rest.split_at_checked(13)?;
+        let stamp = u64::from_le_bytes(head[1..9].try_into().ok()?);
+        let length = u32::from_le_bytes(head[9..13].try_into().ok()?);
+        let (frame, after) = tail.split_at_checked(length as usize)?;
+        rest = after;
+        Some((stamp, frame))
+    })
 }
 
 #[tokio::main]
@@ -633,8 +764,13 @@ async fn run() -> Outcome<()> {
             let secs = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(40);
             guest(code, secs, rest.iter().any(|a| a == "--saver")).await
         }
+        Some("drive") => {
+            let code = args.next().ok_or("which invite code?")?;
+            let out = args.next().ok_or("where does the picture go?")?;
+            drive(code, out.into()).await
+        }
         _ => Err(
-            "host [--busy | --film | --screen] [--talk] [--direct] [secs] | guest <code> [secs] [--saver]"
+            "drive <code> <picture.h264> < orders | host [--busy | --film | --screen] [--talk] [--direct] [secs] | guest <code> [secs] [--saver]"
                 .into(),
         ),
     }

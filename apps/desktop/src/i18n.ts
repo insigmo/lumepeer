@@ -660,7 +660,30 @@ export type TranslationKey =
   | 'mobile.scan.aim'
   | 'mobile.scan.denied'
   | 'mobile.noDecoder'
-  | 'mobile.noSound';
+  | 'mobile.noSound'
+  | 'share.offer'
+  | 'share.lead'
+  | 'share.heading'
+  | 'share.preparing'
+  | 'share.hint'
+  | 'share.send'
+  | 'share.copy'
+  | 'share.copied'
+  | 'share.renew'
+  | 'share.somebody'
+  | 'share.watching'
+  | 'share.controlling'
+  | 'share.disconnect'
+  | 'share.stop'
+  | 'share.touch.off'
+  | 'share.touch.open'
+  | 'share.touch.restricted'
+  | 'share.touch.app'
+  | 'share.failed'
+  | 'share.asked'
+  | 'toolbar.phone.back'
+  | 'toolbar.phone.home'
+  | 'toolbar.phone.recents';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

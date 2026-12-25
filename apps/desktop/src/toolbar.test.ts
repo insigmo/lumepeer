@@ -124,6 +124,7 @@ function fakeHooks(overrides: Partial<ToolbarHooks> = {}): FakeHooks {
     toggleKeys: () => {},
     typing: () => false,
     toggleKeyboard: () => {},
+    phone: () => null,
     windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},
@@ -909,6 +910,19 @@ describe('the floating session toolbar', () => {
     container.querySelector<HTMLButtonElement>('[data-testid="toolbar-keys"]')?.click();
     expect(toggleTouchMode).toHaveBeenCalledTimes(1);
     expect(toggleKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('has the buttons of a phone while it shows one', () => {
+    draw(stateWith({}));
+    expect(container.querySelector('[data-testid="toolbar-phone-back"]')).toBeNull();
+    const press = vi.fn();
+    draw(stateWith({}), fakeCommands(), fakeHooks({ phone: () => press }));
+    for (const button of ['back', 'home', 'recents']) {
+      container
+        .querySelector<HTMLButtonElement>(`[data-testid="toolbar-phone-${button}"]`)
+        ?.click();
+      expect(press).toHaveBeenLastCalledWith(button);
+    }
   });
 
   it('offers a phone its keyboard while folded', () => {

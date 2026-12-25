@@ -58,6 +58,7 @@ The real page, after `ci/build-web.sh` in the repository's root:
 
 ```sh
 browser-spike-rig host --talk 60         # also writes, copies and takes files
+browser-spike-rig drive "$CODE" out.h264 # a guest that does what stdin says (ADR 0212)
 node page.mjs ../../apps/desktop/dist-web "$CODE" 10
 ```
 

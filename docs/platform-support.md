@@ -26,11 +26,11 @@ A number in brackets is the ADR with the reasons and the details.
 | Linux x86-64 (deb, rpm, AppImage) | yes | yes | released |
 | Linux Arm64, Raspberry Pi included | see [Raspberry Pi](#raspberry-pi-45-arm64-raspberry-pi-os-64-bit) | unproven | released |
 | Web browser | never | unproven | published (0203); tried in Chrome and Firefox against a test host, not against a real one |
-| Android 10 and later, arm64 | never | unproven | an APK in every release (0202); tried on an emulator, not on a phone |
+| Android 10 and later, arm64 | yes, typing from Android 13 on ([0212](adr/0212-a-phone-is-a-host.md)) | yes | an APK in every release (0202); tried on a Pixel 9 Pro XL with Android 17 |
 | iPhone and iPad | never | through Safari (0203), unproven | the application builds and is tried in a simulator (0204); installing it needs an Apple Developer Program account |
 | FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
 
-Phones, tablets and browsers are planned as guests only.
+iPhones, iPads and browsers are guests only.
 
 ## What a host can do
 

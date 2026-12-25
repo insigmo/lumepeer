@@ -29,6 +29,13 @@ pub use pipewire_stream::DmaBuf;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod macos;
 
+#[cfg(target_os = "android")]
+#[allow(
+    unsafe_code,
+    reason = "saying that the NDK's handles may change threads. See ADR 0212."
+)]
+pub mod android;
+
 #[cfg(all(target_os = "macos", feature = "capture-screencapturekit"))]
 pub mod macos_permissions;
 

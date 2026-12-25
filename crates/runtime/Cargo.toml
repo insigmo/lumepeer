@@ -32,7 +32,6 @@ encode-vaapi-zero-copy = ["lumepeer-media/encode-vaapi-zero-copy"]
 encode-videotoolbox = ["lumepeer-media/encode-videotoolbox"]
 
 [dependencies]
-arboard.workspace = true
 lumepeer-core.workspace = true
 # The guest half of a session that every front end shares (ADR 0201).
 lumepeer-guest.workspace = true
@@ -63,6 +62,10 @@ fs4 = "1.1"
 whoami = "2.1"
 thiserror.workspace = true
 tracing.workspace = true
+
+# A phone's clipboard is reached through the application (ADR 0212).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # CF_HDROP clipboard file lists (docs/bugs/14-clipboard-files.md #1, #3;

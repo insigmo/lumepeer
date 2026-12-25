@@ -15,6 +15,8 @@ on:
       - "apps/desktop/view.html"
       - "crates/core/**"
       - "crates/guest/**"
+      - "crates/media/src/capture/android.rs"
+      - "crates/media/src/encode/android_mediacodec.rs"
       - "crates/net/**"
       - "crates/webguest/**"
       - "tools/browser-spike/rig/**"
@@ -61,6 +63,8 @@ jobs:
       - name: The application
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          # What cmake builds the sound codec with, which looks for it by another name.
+          export ANDROID_NDK_ROOT="${NDK_HOME}" ANDROID_NDK_HOME="${NDK_HOME}"
           npm install --prefix apps/desktop
           cd apps/mobile
           npm install
@@ -107,6 +111,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          # What cmake builds the sound codec with, which looks for it by another name.
+          export ANDROID_NDK_ROOT="${NDK_HOME}" ANDROID_NDK_HOME="${NDK_HOME}"
           "${JAVA_HOME}/bin/keytool" -genkeypair -keystore "${RUNNER_TEMP}/test.p12" -storetype PKCS12 \
             -storepass for-this-run -alias lumepeer -keyalg RSA -keysize 2048 -dname CN=test
           printf 'storeFile=%s\npassword=for-this-run\nkeyAlias=lumepeer\n' "${RUNNER_TEMP}/test.p12" \

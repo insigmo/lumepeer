@@ -25,6 +25,7 @@ const OS_NAME: Partial<Record<string, string>> = {
   windows: 'Windows',
   macos: 'macOS',
   linux: 'Linux',
+  android: 'Android',
 };
 
 const WINDOWS_ICON = html`<svg viewBox="0 0 16 16" aria-hidden="true">
@@ -53,10 +54,16 @@ const OTHER_ICON = html`<svg viewBox="0 0 16 16" aria-hidden="true">
   <path d="M5.5 13.6h5M8 11.4v2.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
 </svg>`;
 
+const PHONE_ICON = html`<svg viewBox="0 0 16 16" aria-hidden="true">
+  <rect x="4" y="1.2" width="8" height="13.6" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="none" />
+  <path d="M7 12.6h2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+</svg>`;
+
 const OS_ICON: Partial<Record<string, TemplateResult>> = {
   windows: WINDOWS_ICON,
   macos: MACOS_ICON,
   linux: LINUX_ICON,
+  android: PHONE_ICON,
 };
 
 /** The name to show for a peer: its machine name, or its label without one. */

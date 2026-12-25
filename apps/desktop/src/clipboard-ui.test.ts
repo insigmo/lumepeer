@@ -48,6 +48,7 @@ function toolbarHooks(): ToolbarHooks {
     toggleKeys: () => {},
     typing: () => false,
     toggleKeyboard: () => {},
+    phone: () => null,
     windowSize: () => ({ width: 1280, height: 720, scalePercent: 100 }),
     openingQuality: () => 'quality',
     qualityChanged: () => {},

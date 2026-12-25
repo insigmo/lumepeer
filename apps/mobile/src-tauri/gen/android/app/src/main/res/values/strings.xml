@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"Lumepeer"</string>
     <string name="main_activity_title">"Lumepeer"</string>
+    <string name="touch_description">Lets the person at the computer you allowed in touch the screen and type. Works only while you are showing this phone in Lumepeer.</string>
 </resources>

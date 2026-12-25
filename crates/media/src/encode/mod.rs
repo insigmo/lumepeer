@@ -142,7 +142,8 @@ pub trait VideoEncoder: Send {
 /// has an AV1 hardware encoder at all — Apple silicon decodes AV1 from M3
 /// onwards and encodes none of it.
 ///
-/// `MediaCodec` remains phase 4 work (§19), so this is `None` on Android.
+/// On Android [`android_mediacodec`] pushes one picture through the phone's
+/// H.264 encoder and answers for no other codec (ADR 0212).
 #[must_use]
 pub fn probe_hardware(config: EncoderConfig) -> Option<EncoderKind> {
     #[cfg(all(target_os = "windows", feature = "encode-mf"))]
@@ -164,6 +165,12 @@ pub fn probe_hardware(config: EncoderConfig) -> Option<EncoderKind> {
     #[cfg(all(target_os = "macos", feature = "encode-videotoolbox"))]
     {
         if macos_videotoolbox::hardware_available(config) {
+            return Some(EncoderKind::Hardware);
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        if android_mediacodec::hardware_available(config) {
             return Some(EncoderKind::Hardware);
         }
     }
@@ -239,6 +246,12 @@ pub fn select_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEncoder>> {
                 }
             }
         }
+        #[cfg(target_os = "android")]
+        {
+            tracing::info!("hardware H.264 encoder available, using MediaCodec (ADR 0212)");
+            return android_mediacodec::MediaCodecEncoder::new(config)
+                .map(|e| Box::new(e) as Box<dyn VideoEncoder>);
+        }
         // A platform whose `probe_hardware` above can return `Hardware` but
         // that has no constructor wired up here would report hardware it is
         // not using. This arm exists so that mistake is an error instead.
@@ -250,6 +263,7 @@ pub fn select_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEncoder>> {
                 feature = "encode-vaapi"
             ),
             all(target_os = "macos", feature = "encode-videotoolbox"),
+            target_os = "android",
         )))]
         {
             return Err(MediaError::EncoderUnavailable(
@@ -305,9 +319,18 @@ pub fn select_software_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEnc
         feature = "encode-vaapi"
     ),
     all(target_os = "macos", feature = "encode-videotoolbox"),
+    target_os = "android",
     feature = "encode-aom",
 ))]
 mod nv12;
+
+/// The phone's H.264 encoder (ADR 0212).
+#[cfg(target_os = "android")]
+#[allow(
+    unsafe_code,
+    reason = "saying that the NDK's codec may change threads. See ADR 0212."
+)]
+pub mod android_mediacodec;
 
 /// Telling a decoder an H.264 stream never reorders, where its encoder did
 /// not (ADR 0154). Pure byte work, for every platform's encoders.

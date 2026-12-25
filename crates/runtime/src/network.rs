@@ -847,7 +847,17 @@ impl PeerDevice {
     pub fn local() -> Option<Self> {
         // The host name when there is no "pretty" device name, which on Linux
         // means no `/etc/machine-info`: the fallback whoami 1.x did itself.
+        #[cfg(not(target_os = "android"))]
         let name = whoami::devicename().or_else(|_| whoami::hostname()).ok()?;
+        // A phone calls itself "localhost"; its model is what a person knows.
+        #[cfg(target_os = "android")]
+        let name = {
+            let model = std::process::Command::new("/system/bin/getprop")
+                .arg("ro.product.model")
+                .output()
+                .ok()?;
+            String::from_utf8(model.stdout).ok()?.trim().to_owned()
+        };
         Self::from_wire(&name, std::env::consts::OS)
     }
 }

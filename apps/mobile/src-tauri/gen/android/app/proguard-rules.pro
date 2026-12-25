@@ -25,3 +25,8 @@
 -keep class * implements com.google.firebase.components.ComponentRegistrar {
     <init>();
 }
+
+# The functions host.rs has for these are looked up by name (ADR 0212).
+-keep class io.insigmo.lumepeer.Phone {
+    native <methods>;
+}

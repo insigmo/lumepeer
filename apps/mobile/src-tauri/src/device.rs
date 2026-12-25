@@ -59,6 +59,42 @@ pub(crate) async fn fullscreen(device: State<'_, Device>, on: bool) -> Result<()
     device.switch("fullscreen", Switch { on }).await
 }
 
+/// Stops showing this phone's screen.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn share_stop(device: State<'_, Device>) -> Result<(), String> {
+    device.tell("stopSharing", ()).await
+}
+
+/// Opens the system's list of accessibility services, or with `restricted`
+/// this application's own page, where Android keeps the permission to use one.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn touch_settings(
+    device: State<'_, Device>,
+    restricted: bool,
+) -> Result<(), String> {
+    device
+        .tell(
+            if restricted {
+                "openAppSettings"
+            } else {
+                "openTouchSettings"
+            },
+            (),
+        )
+        .await
+}
+
+/// Hands a link to an application the person picks.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn send_link(device: State<'_, Device>, link: String) -> Result<(), String> {
+    device
+        .tell("sendLink", serde_json::json!({ "link": link }))
+        .await
+}
+
 impl Device {
     #[cfg(target_os = "android")]
     async fn call<T: serde::de::DeserializeOwned>(
@@ -73,28 +109,55 @@ impl Device {
     }
 
     #[cfg(target_os = "android")]
-    async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
-        self.call::<serde_json::Value>(command, to)
+    async fn tell(&self, command: &str, with: impl Serialize) -> Result<(), String> {
+        self.call::<serde_json::Value>(command, with)
             .await
             .map(drop)
             .map_err(|error| error.to_string())
+    }
+
+    #[cfg(target_os = "android")]
+    async fn switch(&self, command: &str, to: Switch) -> Result<(), String> {
+        self.tell(command, to).await
     }
 
     /// Has the system ask the person whether computers on this network may be
     /// reached. A no still leaves the way over the internet.
     #[cfg(target_os = "android")]
     pub(crate) async fn local_network(&self) {
-        #[derive(serde::Deserialize)]
-        struct Answer {
-            allowed: bool,
-        }
-        match self.call::<Answer>("localNetwork", ()).await {
-            Ok(Answer { allowed: true }) => {}
-            Ok(Answer { allowed: false }) => {
+        match self.allowed("localNetwork", ()).await {
+            Ok(true) => {}
+            Ok(false) => {
                 tracing::warn!("not allowed on the local network: a computer there may not answer");
             }
             Err(error) => tracing::warn!(%error, "could not ask about the local network"),
         }
+    }
+
+    /// A question with yes or no for an answer.
+    #[cfg(target_os = "android")]
+    async fn allowed(&self, command: &str, with: impl Serialize) -> io::Result<bool> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            allowed: bool,
+        }
+        self.call::<Answer>(command, with)
+            .await
+            .map(|answer| answer.allowed)
+    }
+
+    /// Has the system ask the person for the screen, and shows it if they say
+    /// yes. `texts` is for the notification.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn share(&self, texts: serde_json::Value) -> io::Result<bool> {
+        self.allowed("share", serde_json::json!({ "texts": texts }))
+            .await
+    }
+
+    /// Whether the accessibility service that performs a guest's input is on.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn touch(&self) -> bool {
+        self.allowed("touchable", ()).await.unwrap_or(false)
     }
 
     /// An iPhone keeps its status bar: the page takes what is under it.
@@ -129,7 +192,7 @@ impl Device {
 /// [`NetError::Keystore`] if the system does not keep keys.
 pub(crate) async fn identity(app: &AppHandle) -> Result<iroh::SecretKey, NetError> {
     #[cfg(target_os = "android")]
-    let mut store = AndroidKeystore(app.clone());
+    let mut store = AndroidKeystore(app.clone(), "");
     #[cfg(target_os = "ios")]
     let mut store = lumepeer_net::keystore::open()?;
     // In a window on a computer: nobody's device.
@@ -140,13 +203,26 @@ pub(crate) async fn identity(app: &AppHandle) -> Result<iroh::SecretKey, NetErro
     load_or_create(&mut store as &mut dyn IdentityStore).await
 }
 
-/// The key, sealed by one that never leaves Android's keystore.
+/// The key this phone is known by as a host, made the first time it is one.
+///
+/// # Errors
+/// [`NetError::Keystore`] if the system does not keep keys.
 #[cfg(target_os = "android")]
-struct AndroidKeystore(AppHandle);
+pub(crate) async fn host_identity(app: &AppHandle) -> Result<iroh::SecretKey, NetError> {
+    let mut store = AndroidKeystore(app.clone(), "-host");
+    load_or_create(&mut store as &mut dyn IdentityStore).await
+}
+
+/// The key of this name, sealed by one that never leaves Android's keystore.
+#[cfg(target_os = "android")]
+struct AndroidKeystore(AppHandle, &'static str);
 
 #[cfg(target_os = "android")]
-#[derive(Serialize, serde::Deserialize)]
+#[derive(Default, Serialize, serde::Deserialize)]
 struct Identity {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
     key: Option<String>,
 }
 
@@ -154,7 +230,11 @@ struct Identity {
 impl IdentityStore for AndroidKeystore {
     fn load(&mut self) -> Pending<'_, io::Result<Option<[u8; 32]>>> {
         Box::pin(async move {
-            let kept: Identity = self.0.state::<Device>().call("loadIdentity", ()).await?;
+            let which = Identity {
+                name: self.1.to_owned(),
+                key: None,
+            };
+            let kept: Identity = self.0.state::<Device>().call("loadIdentity", which).await?;
             kept.key
                 .map(|key| {
                     data_encoding::BASE64
@@ -170,9 +250,10 @@ impl IdentityStore for AndroidKeystore {
     fn store(&mut self, key: [u8; 32]) -> Pending<'_, io::Result<()>> {
         Box::pin(async move {
             let key = Some(data_encoding::BASE64.encode(&key));
+            let name = self.1.to_owned();
             self.0
                 .state::<Device>()
-                .call::<serde_json::Value>("storeIdentity", Identity { key })
+                .call::<serde_json::Value>("storeIdentity", Identity { name, key })
                 .await
                 .map(drop)
         })

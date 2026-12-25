@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "The guest as an application for phones and tablets (ADR 0202)"
+description = "Lumepeer for phones and tablets: the guest (ADR 0202) and, on Android, a host (ADR 0212)"
 
 [lints]
 workspace = true
@@ -42,6 +42,14 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"
+
+# This phone as a host (ADR 0212): the computer's own.
+[target.'cfg(target_os = "android")'.dependencies]
+lumepeer-media.workspace = true
+lumepeer-runtime.workspace = true
+ed25519-dalek.workspace = true
+# The version Tauri has.
+jni = "0.21"
 
 # Keeping the screen lit. Tauri's window for iOS is built on both already.
 [target.'cfg(target_os = "ios")'.dependencies]

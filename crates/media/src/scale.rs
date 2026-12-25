@@ -342,7 +342,10 @@ fn spans(source: usize, target: usize) -> Vec<(usize, usize)> {
 /// reduction here, the NV12 conversion of the hardware encoders (ADR 0157).
 pub(crate) fn workers(pixels: usize) -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
-    if pixels < PARALLEL_MIN_PIXELS {
+    // A phone's cores are of three speeds, and the parts are as late as the one
+    // that landed on the slowest: 5 to 11 ms for a conversion that is one
+    // vector loop (ADR 0212).
+    if pixels < PARALLEL_MIN_PIXELS || cfg!(target_os = "android") {
         return 1;
     }
     let cores = *CORES.get_or_init(|| {

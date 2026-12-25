@@ -46,6 +46,8 @@ export interface Place {
   ask(): TemplateResult;
   /** What can be done once there is no session, `why` being said above it. */
   again(why: TranslationKey): TemplateResult | typeof nothing;
+  /** The heading while the form is something else than one for connecting. */
+  heading?(): TranslationKey | null;
   /** Another way to the same host, offered at every stage. */
   aside?(): TemplateResult | typeof nothing;
   /** Rejects with an {@link EndReason} or `relay`. */
@@ -96,7 +98,7 @@ function go(next: Stage): void {
 export function draw(): void {
   render(
     html`
-      <h1>${t(locale, 'panel.heading')}</h1>
+      <h1>${t(locale, place.heading?.() ?? 'panel.heading')}</h1>
       ${body()}
       ${stage.name === 'over' && stage.why === 'invite.badTicket' ? nothing : place.aside?.()}
     `,

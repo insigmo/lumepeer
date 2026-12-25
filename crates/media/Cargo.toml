@@ -255,6 +255,14 @@ cros-libva = { version = "0.0.13", optional = true }
 # decoder sandbox's seccomp filter.
 libc = { workspace = true, optional = true }
 
+# The phone's own encoder and the surface its screen is drawn into (ADR 0212).
+# The version tao and wry already bring in.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = [
+    "api-level-29",
+    "media",
+] }
+
 # The vendored libaom behind `encode-aom` and `decode-aom` (ADR 0141, ADR
 # 0162). Only where libaom is built — the build of libaom itself refuses
 # every other target.
