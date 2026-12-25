@@ -4912,6 +4912,29 @@ async fn host_updates(state: &AppState) -> Option<crate::host_panel::HostUpdate>
     (snapshot.update != crate::host_panel::HostUpdate::Off).then_some(snapshot.update)
 }
 
+/// The release the session host has found, or `None` when it knows of none.
+///
+/// None is not "there is none": the host looks every few hours, and somebody
+/// who presses the button asks about now. The window then asks the channel
+/// itself, which only reads; installing is still the host's.
+fn host_offer(update: crate::host_panel::HostUpdate, current: String) -> Option<UpdateDto> {
+    use crate::host_panel::HostUpdate;
+
+    let (version, notes) = match update {
+        HostUpdate::Available { version, notes } => (version, notes),
+        HostUpdate::Downloading { version } | HostUpdate::Installing { version } => {
+            (version, String::new())
+        }
+        HostUpdate::Current | HostUpdate::Unknown | HostUpdate::Off => return None,
+    };
+    Some(UpdateDto {
+        version,
+        current,
+        notes,
+        by_service: true,
+    })
+}
+
 /// Turns an updater failure into an IPC error without leaking a URL.
 ///
 /// The manifest URL is configuration, not a secret, but an error string that
@@ -5023,36 +5046,13 @@ pub async fn update_check(
     check_window(&window)?;
     // The session host installs this machine's updates: what it found is
     // what this window shows (ADR 0169 §8).
-    let by_service = match host_updates(&state).await {
-        Some(update) => {
-            use crate::host_panel::HostUpdate;
-
-            let current = app.package_info().version.to_string();
-            match update {
-                HostUpdate::Available { version, notes } => {
-                    return Ok(Some(UpdateDto {
-                        version,
-                        current,
-                        notes,
-                        by_service: true,
-                    }));
-                }
-                HostUpdate::Downloading { version } | HostUpdate::Installing { version } => {
-                    return Ok(Some(UpdateDto {
-                        version,
-                        current,
-                        notes: String::new(),
-                        by_service: true,
-                    }));
-                }
-                HostUpdate::Current => return Ok(None),
-                // Not asked yet: this window asks the channel itself, which
-                // only reads; installing is still the host's.
-                HostUpdate::Unknown | HostUpdate::Off => true,
-            }
-        }
-        None => false,
-    };
+    let host = host_updates(&state).await;
+    let by_service = host.is_some();
+    if let Some(offer) =
+        host.and_then(|update| host_offer(update, app.package_info().version.to_string()))
+    {
+        return Ok(Some(offer));
+    }
     let found = check_channel(&app, &state).await?;
     Ok(found.map(|update| UpdateDto {
         version: update.version.clone(),
@@ -5748,6 +5748,37 @@ mod tests {
     )]
 
     use super::*;
+
+    /// ADR 0169 §8: what the service has found is shown as it is, and a last
+    /// check that found nothing leaves the question to the channel: it may be
+    /// hours old, and "Check for updates" asks about now.
+    #[test]
+    fn only_a_release_the_service_has_found_answers_for_the_channel() {
+        use crate::host_panel::HostUpdate;
+
+        let offer = |update| host_offer(update, "0.0.202".to_owned());
+        for nothing in [HostUpdate::Current, HostUpdate::Unknown, HostUpdate::Off] {
+            assert!(offer(nothing).is_none());
+        }
+        let version = "0.0.203".to_owned();
+        for found in [
+            HostUpdate::Available {
+                version: version.clone(),
+                notes: "notes".to_owned(),
+            },
+            HostUpdate::Downloading {
+                version: version.clone(),
+            },
+            HostUpdate::Installing {
+                version: version.clone(),
+            },
+        ] {
+            let shown = offer(found).expect("a release the service knows of");
+            assert_eq!(shown.version, version);
+            assert_eq!(shown.current, "0.0.202");
+            assert!(shown.by_service);
+        }
+    }
 
     /// Every IPC command asks which window called it before it does anything
     /// (§2.3, §13): the capability files are one half of that rule, a

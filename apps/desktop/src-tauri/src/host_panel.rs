@@ -738,8 +738,8 @@ mod served {
         }
 
         /// A client's "install now" (ADR 0169 §8): the host checks and
-        /// installs what it finds itself; refused when it knows there is
-        /// nothing, or installs nothing at all.
+        /// installs what it finds itself; refused when it installs nothing at
+        /// all.
         fn install_update(&self) -> Reply {
             if self.updates.ask_to_install() {
                 tracing::info!("a client asked for the update to be installed now");

@@ -226,6 +226,12 @@ silently. ADR 0148's restart close code is kept. The client shows the state
 and may ask "install now". That is not a widening request: the caller does
 not choose the package.
 
+Amended 2026-12-25: the session host looks every six hours, and "Check for
+updates" used to repeat what it had found last, so a release an hour old was
+"You are on the newest release". When the host knows of no newer release, the
+client now reads the channel itself, and "install now" makes the host check
+again whatever it found before.
+
 ### 9. Autostart
 
 The client's tray goes back to the per-user `Run` key, which works for an

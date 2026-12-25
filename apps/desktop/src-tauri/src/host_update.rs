@@ -295,11 +295,12 @@ impl Updates {
         }
     }
 
-    /// A client's "install now". `true` when there may be something to
-    /// install: the host checks again, and installs what it finds and
-    /// verifies — never anything the caller names.
+    /// A client's "install now". `true` unless this host installs nothing:
+    /// the host checks again, and installs what it finds and verifies — never
+    /// anything the caller names. Having found nothing at its last check is no
+    /// reason to refuse: that may be hours old.
     pub fn ask_to_install(&self) -> bool {
-        let worth_it = !matches!(self.state(), HostUpdate::Off | HostUpdate::Current);
+        let worth_it = self.state() != HostUpdate::Off;
         if worth_it {
             self.asked.store(true, Ordering::SeqCst);
         }
@@ -870,16 +871,16 @@ mod tests {
         assert_eq!(platform_key(), Some("windows-x86_64-nsis"));
     }
 
-    /// A client's request is taken unless the host knows there is nothing to
-    /// install, and it carries no package.
+    /// A client's request is taken unless the host installs nothing, and it
+    /// carries no package. A last check that found nothing refuses nobody.
     #[test]
-    fn install_now_is_taken_unless_there_is_nothing_to_install() {
+    fn install_now_is_taken_unless_the_host_installs_nothing() {
         let updates = Updates::default();
         assert!(updates.ask_to_install(), "not checked yet: the host checks");
         updates.set(HostUpdate::Off);
         assert!(!updates.ask_to_install());
         updates.set(HostUpdate::Current);
-        assert!(!updates.ask_to_install());
+        assert!(updates.ask_to_install(), "the last check may be hours old");
         updates.set(HostUpdate::Available {
             version: "0.0.166".to_owned(),
             notes: String::new(),
