@@ -29,7 +29,7 @@ final class Screen: NSObject, ObservableObject {
             CVPixelBufferLockBaseAddress(image, [])
             memset(CVPixelBufferGetBaseAddressOfPlane(image, 0), Int32(count % 200), 886 * 400)
             CVPixelBufferUnlockBaseAddress(image, [])
-            if count == 300 { encoder.invalidateBehindItsBack() }
+            if count == 30 { encoder.invalidateBehindItsBack() }
             Recorder.shared.frame(lag: 0)
             encoder.take(image, at: CMClockGetTime(CMClockGetHostTimeClock()))
         }

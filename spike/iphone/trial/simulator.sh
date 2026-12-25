@@ -23,7 +23,11 @@ xcrun simctl install "$udid" out/Release-iphonesimulator/Trial.app
 seen="$(xcrun simctl get_app_container "$udid" "$app" data)/Documents"
 at launch
 xcrun simctl launch --stdout="$PWD/seen/out.txt" --stderr="$PWD/seen/err.txt" "$udid" "$app"
-for _ in $(seq 90); do grep -qs "| нагрев" "$seen"/trial-*.txt && break; sleep 1; done
+# The virtual Mac takes a minute and a half to start it.
+for _ in $(seq 240); do
+  grep -qs "| нагрев" "$seen"/trial-*.txt && grep -qs "открыт заново" "$seen"/trial-*.txt && break
+  sleep 1
+done
 at seen
 pgrep -fl Trial.app/Trial || echo "the application is not running"
 cp ~/Library/Logs/DiagnosticReports/Trial* seen/ 2>/dev/null || true
