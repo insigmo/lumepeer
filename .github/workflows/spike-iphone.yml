@@ -1,7 +1,7 @@
 name: Spike iPhone host
 
 # Throwaway, for the decision on batch 18, step 3. Lives on spike/iphone-host
-# only and is never merged.
+# only and is never merged. The recon's jobs are in this file's history.
 on:
   push:
     branches: ["spike/iphone-host"]
@@ -13,73 +13,24 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CMAKE_POLICY_VERSION_MINIMUM: 3.5
-
 jobs:
-  # The SDK's answers came from the first run; only the Rust half is left.
-  device:
-    runs-on: macos-26
-    timeout-minutes: 60
-    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+  trial:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults: { run: { working-directory: spike/iphone/trial } }
     steps:
       - uses: actions/checkout@v7
-      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tools/browser-spike/rig -> target
-          cache-on-failure: true
-      - run: command -v ninja || brew install ninja
-      - name: The runtime for a real iPhone
-        working-directory: tools/browser-spike/rig
+      - name: For a real iPhone, not signed
         run: |
-          cargo build --release --target aarch64-apple-ios
-          bin=target/aarch64-apple-ios/release/browser-spike-rig
-          strip -x -o /tmp/rig "$bin"; ls -l "$bin" /tmp/rig; size -m /tmp/rig | head -20; otool -L /tmp/rig
-
-  memory:
-    runs-on: macos-26
-    timeout-minutes: 60
-    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tools/browser-spike/rig -> target
-          cache-on-failure: true
-      - run: command -v ninja || brew install ninja
-      - run: cargo build --release --target aarch64-apple-ios-sim
-        working-directory: tools/browser-spike/rig
-      - name: The guest and a relay
-        run: |
-          cargo build --release --manifest-path tools/browser-spike/rig/Cargo.toml
-          command -v iroh-relay || cargo install iroh-relay --version 1.3.0 --locked --features server
-          mkdir phone mac
-          cp tools/browser-spike/rig/target/aarch64-apple-ios-sim/release/browser-spike-rig phone/
-          cp tools/browser-spike/rig/target/release/browser-spike-rig mac/
-      - run: bash spike/iphone/memory.sh
+          xcodebuild -version
+          xcodebuild -project Trial.xcodeproj -target Trial -sdk iphoneos -configuration Release \
+            SYMROOT="$PWD/out" CODE_SIGNING_ALLOWED=NO build | grep -E "error|warning|BUILD"
+          plutil -p out/Release-iphoneos/Trial.app/Info.plist
+          mkdir Payload && cp -R out/Release-iphoneos/Trial.app Payload/ && zip -qry Trial.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with: { name: Trial-ipa, path: spike/iphone/trial/Trial.ipa }
+      - name: On a simulated iPhone, with a made-up picture and an encoder taken away
+        run: bash simulator.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
-        with: { name: memory, path: e2e-out, if-no-files-found: ignore }
-
-  application:
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: '24' }
-      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-      - name: Tauri's own build with this SDK, the two keys in Info.ios.plist
-        run: |
-          plutil -insert UIBackgroundModes -json '["screen-capture","audio"]' apps/mobile/src-tauri/Info.ios.plist
-          plutil -insert NSScreenCaptureUsageDescription -string 'Lumepeer shows this screen to the person you let in.' apps/mobile/src-tauri/Info.ios.plist
-          npm install --prefix apps/desktop
-          cd apps/mobile
-          npm install
-          npx tauri ios init --ci
-          find src-tauri/gen/apple -maxdepth 2 | head -40
-          npx tauri ios build --debug --target aarch64-sim --ci
-          app="$(find src-tauri/gen/apple/build -name '*.app' -maxdepth 3 | head -1)"
-          plutil -p "$app/Info.plist" | grep -A4 'Background\|ScreenCapture\|MinimumOS\|DTPlatformVersion'
+        with: { name: simulator, path: spike/iphone/trial/seen, if-no-files-found: ignore }
