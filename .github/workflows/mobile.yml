@@ -31,6 +31,29 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
 
 jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: rustup target add aarch64-linux-android
+      - run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          "${JAVA_HOME}/bin/keytool" -genkeypair -keystore "${RUNNER_TEMP}/test.p12" -storetype PKCS12 \
+            -storepass for-this-run -alias lumepeer -keyalg RSA -keysize 2048 -dname CN=test
+          printf 'storeFile=%s\npassword=for-this-run\nkeyAlias=lumepeer\n' "${RUNNER_TEMP}/test.p12" \
+            > apps/mobile/src-tauri/gen/android/keystore.properties
+          npm install --prefix apps/desktop
+          cd apps/mobile
+          npm install
+          npx tauri android build --apk --target aarch64 --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arm64
+          path: apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
