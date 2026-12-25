@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the application that lets a guest touch this phone (ADR 0212);
+     app/build.gradle.kts says which one that is. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only the system may bind to it, and only the person switches it on. -->
+        <service
+            android:name="io.insigmo.lumepeer.Touch"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/touch" />
+        </service>
+    </application>
+</manifest>

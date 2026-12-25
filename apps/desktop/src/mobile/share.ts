@@ -9,7 +9,9 @@ import { type Locale, t } from '../i18n';
 /** `Sharing` of `host.rs`. */
 export interface Sharing {
   shown: boolean;
-  /** Whether the service that performs the guest's input is switched on. */
+  /** Whether this application has the service that performs a guest's input. */
+  hands: boolean;
+  /** Whether it is switched on. */
   touch: boolean;
   code: string | null;
   /** `control` is what the person allowed, which without `touch` waits. */
@@ -71,9 +73,6 @@ export class Share {
     if (this.on !== was) {
       this.#ended = was && !this.#stopping;
       this.#stopping = false;
-      // A screen that turns itself off would end it. While a guest is there
-      // `ScreenService.kt` sees to that, whatever is in front.
-      await this.host.invoke('keep_awake', { on: this.on }).catch(() => undefined);
     }
     await this.#draw(this.#state?.code ?? null);
     if (this.on && this.#timer === null) {
@@ -183,12 +182,17 @@ export class Share {
 
   /** The page while the screen is shown. */
   panel(): TemplateResult {
-    const { guest, code, touch } = this.#state ?? { guest: null, code: null, touch: true };
+    const { guest, code, hands, touch } = this.#state ?? {
+      guest: null,
+      code: null,
+      hands: true,
+      touch: true,
+    };
     // Whoever was let in to look needs nothing switched on.
     const looks = guest !== null && !guest.waiting && !guest.control;
     return html`
-      ${guest === null ? this.#invite(code) : this.#guest(guest, touch)}
-      ${touch || looks ? nothing : this.#noTouch()}
+      ${guest === null ? this.#invite(code) : this.#guest(guest, hands, touch)}
+      ${touch || looks ? nothing : this.#noTouch(hands)}
       ${this.#button('share.stop', 'stop', () => void this.#stop())}
     `;
   }
@@ -225,6 +229,7 @@ export class Share {
 
   #guest(
     { label, name, waiting, control }: NonNullable<Sharing['guest']>,
+    hands: boolean,
     touch: boolean,
   ): TemplateResult {
     const who = name === '' ? t(this.locale, 'share.somebody') : name;
@@ -233,13 +238,20 @@ export class Share {
         <p role="alert" data-testid="share-asked">
           ${t(this.locale, 'consent.request.title', who)}
         </p>
+        ${hands
+          ? this.#button(
+              'consent.action.allowFull',
+              'allow',
+              () => this.#answer(label, 'control'),
+              true,
+            )
+          : nothing}
         ${this.#button(
-          'consent.action.allowFull',
-          'allow',
-          () => this.#answer(label, 'control'),
-          true,
+          'consent.action.allowView',
+          'view',
+          () => this.#answer(label, 'view'),
+          !hands,
         )}
-        ${this.#button('consent.action.allowView', 'view', () => this.#answer(label, 'view'))}
         ${this.#button('consent.action.deny', 'deny', () => this.#answer(label, 'no'))}
       `;
     }
@@ -251,7 +263,10 @@ export class Share {
     `;
   }
 
-  #noTouch(): TemplateResult {
+  #noTouch(hands: boolean): TemplateResult {
+    if (!hands) {
+      return html`<p data-testid="share-no-hands">${t(this.locale, 'share.touch.none')}</p>`;
+    }
     return html`
       <p data-testid="share-no-touch">${t(this.locale, 'share.touch.off')}</p>
       ${this.#button(

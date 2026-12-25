@@ -25,7 +25,7 @@ const invoke = async (command: string, args?: Record<string, unknown>): Promise<
     return true;
   }
   if (command === 'share_stop') {
-    state = { shown: false, touch: true, code: null, guest: null };
+    state = { shown: false, hands: true, touch: true, code: null, guest: null };
   }
   if (command === 'share_qr') {
     const { code } = args as { code: string };
@@ -49,7 +49,7 @@ async function tap(id: string): Promise<void> {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  state = { shown: false, touch: true, code: null, guest: null };
+  state = { shown: false, hands: true, touch: true, code: null, guest: null };
   asked = [];
   refuse = null;
   copy.mockClear();
@@ -125,21 +125,12 @@ describe('showing this phone', () => {
     expect(find('ended')).toBeNull();
     await tap('start');
     // The phone was locked, or Android's own button pressed.
-    state = { shown: false, touch: true, code: null, guest: null };
+    state = { shown: false, hands: true, touch: true, code: null, guest: null };
     await vi.advanceTimersByTimeAsync(700);
     expect(find('ended')?.textContent).toContain(t('en', 'share.ended'));
     await tap('start');
     await tap('stop');
     expect(find('ended')).toBeNull();
-  });
-
-  it('keeps the screen lit for as long as it is shown', async () => {
-    const lit = () => asked.filter(([command]) => command === 'keep_awake').map(([, args]) => args);
-    await tap('start');
-    await vi.advanceTimersByTimeAsync(2100);
-    expect(lit()).toEqual([{ on: true }]);
-    await tap('stop');
-    expect(lit()).toEqual([{ on: true }, { on: false }]);
   });
 
   it('stops looking once it is over', async () => {
@@ -211,4 +202,17 @@ it('leads to the settings while the guest could only look', async () => {
   expect(asked).toContainEqual(['touch_settings', { restricted: false }]);
   await tap('app');
   expect(asked).toContainEqual(['touch_settings', { restricted: true }]);
+});
+
+it('offers no control where nothing could perform it, and says where to get it', async () => {
+  await tap('start');
+  state.hands = false;
+  state.touch = false;
+  await vi.advanceTimersByTimeAsync(700);
+  expect(find('no-hands')?.textContent).toBe(t('en', 'share.touch.none'));
+  expect(find('no-touch')).toBeNull();
+  state.guest = { label: 'a1b2', name: 'Desk', waiting: true, control: false };
+  await vi.advanceTimersByTimeAsync(700);
+  expect(find('allow')).toBeNull();
+  expect(find('view')).not.toBeNull();
 });

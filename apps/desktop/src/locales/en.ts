@@ -637,6 +637,8 @@ export const en: Dictionary = {
   'share.stop': 'Stop showing',
   'share.touch.off':
     'The computer can only look for now. To let it touch the screen and type, turn Lumepeer on in the accessibility settings.',
+  'share.touch.none':
+    'This version only shows the screen. To let others touch and type, install Lumepeer with control from the releases page; Android takes it only from a computer, through adb.',
   'share.touch.open': 'Open accessibility settings',
   'share.touch.restricted':
     'If Android says the setting is restricted, open the app’s page, tap ⋮ and choose “Allow restricted settings”.',

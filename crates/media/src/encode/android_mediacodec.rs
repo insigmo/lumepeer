@@ -122,7 +122,9 @@ impl Open {
     fn new(width: u32, height: u32, config: EncoderConfig) -> Result<Self> {
         let codec = MediaCodec::from_encoder_type(H264)
             .ok_or_else(|| MediaError::EncoderUnavailable("no H.264 encoder".to_owned()))?;
-        let name = codec.name().map_err(|error| refused("has no name", error))?;
+        let name = codec
+            .name()
+            .map_err(|error| refused("has no name", error))?;
         // The best one comes first. A build for trying things out takes any,
         // because an emulator has no other.
         if !cfg!(debug_assertions) && SOFTWARE.iter().any(|prefix| name.starts_with(prefix)) {
@@ -166,7 +168,14 @@ impl Open {
         };
         let stride = rows("stride", width);
         let slice_height = rows("slice-height", height);
-        tracing::info!(name, width, height, stride, slice_height, "H.264 encoder opened");
+        tracing::info!(
+            name,
+            width,
+            height,
+            stride,
+            slice_height,
+            "H.264 encoder opened"
+        );
         Ok(Self {
             codec,
             width,

@@ -612,6 +612,8 @@ export const fr: Dictionary = {
   'share.stop': 'Ne plus montrer',
   'share.touch.off':
     'Pour l’instant, l’ordinateur peut seulement regarder. Pour qu’il puisse toucher l’écran et écrire, activez Lumepeer dans les réglages d’accessibilité.',
+  'share.touch.none':
+    'Cette version montre seulement l’écran. Pour laisser toucher et écrire, installez Lumepeer avec contrôle depuis la page des versions ; Android ne l’accepte que depuis un ordinateur, par adb.',
   'share.touch.open': 'Ouvrir l’accessibilité',
   'share.touch.restricted':
     'Si Android indique que le réglage est restreint, ouvrez la page de l’application, touchez ⋮ et choisissez « Autoriser les paramètres restreints ».',

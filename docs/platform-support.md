@@ -26,12 +26,27 @@ A number in brackets is the ADR with the reasons and the details.
 | Linux x86-64 (deb, rpm, AppImage) | yes | yes | released |
 | Linux Arm64, Raspberry Pi included | see [Raspberry Pi](#raspberry-pi-45-arm64-raspberry-pi-os-64-bit) | unproven | released |
 | Web browser | never | unproven | published (0203); tried in Chrome and Firefox against a test host, not against a real one |
-| Android 10 and later, arm64 | yes, typing before Android 13 unproven ([0212](adr/0212-a-phone-is-a-host.md)) | yes | an APK in every release (0202); tried on a Pixel 9 Pro XL with Android 17 |
+| Android 10 and later, arm64 | yes, [to look at or to use](#an-android-phone-that-can-be-used-from-a-computer); typing before Android 13 unproven ([0212](adr/0212-a-phone-is-a-host.md)) | yes | an APK in every release (0202); tried on a Pixel 9 Pro XL with Android 17 |
 | iPhone and iPad | never | through Safari (0203), unproven | the application builds and is tried in a simulator (0204); installing it needs an Apple Developer Program account |
 | FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
 
 iPhones, iPads and browsers are guests only. An iPhone could show its screen, to
 look at, from iOS 27 on: [ADR 0213](adr/0213-an-iphone-can-show-its-screen-from-ios-27.md), not decided yet.
+
+### An Android phone that can be used from a computer
+
+`Lumepeer_…_arm64.apk` connects to others and shows the phone's screen to look at.
+To let a guest touch the phone and type on it, install
+`Lumepeer_…_arm64_control.apk` over it. Google Play Protect refuses that file when
+it is opened on the phone, because it holds an accessibility service
+([0212](adr/0212-a-phone-is-a-host.md)), so it goes there from a computer:
+
+1. On the phone, switch on developer options and in them "USB debugging".
+2. Connect the phone with a cable and run
+   `adb install -r Lumepeer_…_arm64_control.apk`.
+3. In Lumepeer press "Show this phone" and follow what it says about the
+   accessibility settings. If Android calls the setting restricted, open the
+   application's page, tap ⋮ and choose "Allow restricted settings".
 
 ## What a host can do
 

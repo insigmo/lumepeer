@@ -9,9 +9,11 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
@@ -40,10 +42,30 @@ class ScreenService : Service() {
   private var projection: MediaProjection? = null
   private var picture: VirtualDisplay? = null
   private var drawn = 0L
-  private var awake: PowerManager.WakeLock? = null
+
+  /**
+   * A phone nobody touches with a finger turns itself off, and the showing
+   * ends with it.
+   */
+  @Suppress("DEPRECATION")
+  private val awake by lazy {
+    getSystemService(PowerManager::class.java)
+      .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "lumepeer:guest")
+      .apply { setReferenceCounted(false) }
+  }
 
   /** Who is looking, for the notification. */
   private var watcher: String? = null
+
+  /** Whether [Touch] is in this application: the ordinary one is without. */
+  private val hands by lazy {
+    try {
+      packageManager.getServiceInfo(ComponentName(this, Touch::class.java), 0)
+      true
+    } catch (_: PackageManager.NameNotFoundException) {
+      false
+    }
+  }
 
   @Volatile private var showing = false
 
@@ -111,7 +133,8 @@ class ScreenService : Service() {
       return
     }
     showing = true
-    Phone.shown(true)
+    Phone.shown(true, hands)
+    awake.acquire(ALONE_MS)
     registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
     getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
       NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
@@ -194,21 +217,7 @@ class ScreenService : Service() {
     }
     watcher = called.takeIf { here }
     notes().notify(NOTE, shownNote())
-    if (here && awake == null) {
-      // A phone nobody touches with a finger turns itself off, and the picture
-      // with it.
-      @Suppress("DEPRECATION")
-      awake = getSystemService(PowerManager::class.java)
-        .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "lumepeer:guest")
-        .apply { acquire(LONGEST_SESSION_MS) }
-    } else if (!here) {
-      sleepAgain()
-    }
-  }
-
-  private fun sleepAgain() {
-    awake?.takeIf { it.isHeld }?.release()
-    awake = null
+    awake.acquire(if (here) LONGEST_SESSION_MS else ALONE_MS)
   }
 
   private fun notes() = getSystemService(NotificationManager::class.java)
@@ -225,7 +234,7 @@ class ScreenService : Service() {
     note(ASKED, NotificationManager.IMPORTANCE_HIGH, name, text("asked"))
       .addAction(answer("deny", label, Phone.NO))
       .addAction(answer("view", label, Phone.VIEW))
-      .addAction(answer("allow", label, Phone.CONTROL))
+      .apply { if (hands) addAction(answer("allow", label, Phone.CONTROL)) }
       .build()
 
   private fun note(channel: String, loud: Int, title: String, more: String?): Notification.Builder {
@@ -268,9 +277,11 @@ class ScreenService : Service() {
     }
     showing = false
     notes().cancel(QUESTION)
-    Phone.shown(false)
+    Phone.shown(false, hands)
     Touch.current?.letGo()
-    sleepAgain()
+    if (awake.isHeld) {
+      awake.release()
+    }
     picture?.release()
     projection?.stop()
     super.onDestroy()
@@ -295,6 +306,12 @@ class ScreenService : Service() {
     private const val SHOWN = "shown"
     private const val ASKED = "asked"
     private const val LONGEST_SESSION_MS = 12L * 60 * 60 * 1000
+
+    /**
+     * How long the phone stays lit without a guest: for as long as one whose
+     * link dropped may come back to its session (`RECONNECT_WINDOW_SECS`).
+     */
+    private const val ALONE_MS = 5L * 60 * 1000
 
     /** What the notification says, in the page's language. */
     var texts: Map<String, String> = emptyMap()

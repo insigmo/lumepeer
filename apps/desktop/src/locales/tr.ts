@@ -610,6 +610,8 @@ export const tr: Dictionary = {
   'share.stop': 'Göstermeyi durdur',
   'share.touch.off':
     'Bilgisayar şimdilik yalnızca izleyebilir. Ekrana dokunup yazabilmesi için erişilebilirlik ayarlarında Lumepeer’i açın.',
+  'share.touch.none':
+    'Bu sürüm yalnızca ekranı gösterir. Başkalarının dokunup yazabilmesi için sürümler sayfasından kontrollü Lumepeer’i kurun; Android onu yalnızca bir bilgisayardan, adb ile kabul eder.',
   'share.touch.open': 'Erişilebilirlik ayarlarını aç',
   'share.touch.restricted':
     'Android ayarın kısıtlı olduğunu söylerse uygulamanın sayfasını açın, ⋮ simgesine dokunun ve “Kısıtlı ayarlara izin ver”i seçin.',

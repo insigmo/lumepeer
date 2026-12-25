@@ -676,6 +676,7 @@ export type TranslationKey =
   | 'share.disconnect'
   | 'share.stop'
   | 'share.touch.off'
+  | 'share.touch.none'
   | 'share.touch.open'
   | 'share.touch.restricted'
   | 'share.touch.app'

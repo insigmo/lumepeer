@@ -42,6 +42,14 @@ android {
             keyPassword = signing.getProperty("password")
         }
     }
+    // The service that performs a guest's input. Play Protect refuses an APK that
+    // declares one when it comes from a browser or a file manager, so a release
+    // is without it unless it is asked for (ADR 0212).
+    val touch = "src/touch/AndroidManifest.xml"
+    sourceSets.getByName("debug").manifest.srcFile(touch)
+    if (providers.environmentVariable("LUMEPEER_TOUCH").orNull == "1") {
+        sourceSets.getByName("release").manifest.srcFile(touch)
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"

@@ -76,6 +76,18 @@ service off a guest that was allowed full control gets the picture and no input,
 and is given the input the moment the service is switched on. The guest's side is
 told by the grant it always had, so the protocol did not change.
 
+**There are two applications in a release, and the ordinary one has no finger.**
+Play Protect refuses to install an APK that declares an accessibility service when
+it comes from a browser, a messenger or a file manager. It gives no way past, and
+it does not look at who made it: v0.0.209 was refused on the owner's phone as an
+update of v0.0.206, which had been installed the same way. So with v0.0.207 to
+v0.0.209 nobody there could install the application even to look at a computer.
+`Lumepeer_…_arm64.apk` is without the service: it connects to others and shows
+this phone to look at. `Lumepeer_…_arm64_control.apk` has it and is installed from
+a computer, through `adb`. They are one application under one key, so either is
+installed over the other. The page offers full control only where there is
+something to perform it.
+
 **Showing ends with the screen.** Android 15 and later end the mirror when the
 phone is locked. Before that nothing would, and a guest would look at the last
 picture, so the service ends it when the screen turns off. Wiping the application
@@ -83,6 +95,13 @@ away ends it too. The guest is told each time.
 
 **The host is told that the phone changed networks,** by the networks themselves:
 with a VPN on, "the" network stays the same one when the phone leaves its Wi-Fi.
+
+**A guest next door is told the address next door.** ADR 0208 has a host name its
+address on the network it shares with a guest, and took the way out for it. With a
+VPN on, that is the tunnel, which nobody else is in. Phones have one on more often
+than computers: the owner's filters advertisements that way, and connecting to it
+over the same Wi-Fi took 20 seconds to two minutes. Now the address on the Wi-Fi is
+named.
 
 **No hardware encoder, no showing.** The phone says so before Android asks for
 the screen. Encoding on the processor would make it hot and slow. Android's own
@@ -106,8 +125,10 @@ the clipboard.
   the application's page. The page says so and leads there.
 - The screen of a banking application, and any other that forbids capture, is
   black for the guest.
-- A phone has to stay unlocked while it waits for its guest. The page says so.
-  While a guest is there it is kept lit.
+- A phone has to stay unlocked. It is kept lit while a guest is there, and for
+  five minutes without one: that is how long a guest whose link dropped may come
+  back. After that it turns itself off as it always does, and showing ends. The
+  page says so, before and after.
 - The release APK grows by the host: about 10 MB.
 - Building it takes cmake and an NDK that cmake finds, for the sound codec the
   runtime links.
@@ -116,6 +137,10 @@ the clipboard.
 
 - **A small host written for the phone.** It would be a second place that decides
   who may do what.
+- **One APK, and advice to switch Play Protect off for the installation.** It
+  protects the person from more than this application.
+- **Google Play,** which installs the service without that refusal. The owner has
+  no account there (ADR 0202). It would make the second APK unnecessary.
 - **Injecting input through `adb` or a system signature.** Neither is there on a
   phone somebody just installed the application on.
 - **Sound.** Android can capture it on the same consent. Nobody asked for it, and
@@ -135,7 +160,41 @@ from Windows with the scripted guest of `tools/browser-spike` (`rig drive`):
 - Letting the guest in from the application and from the notification while
   another application is in front; sending it away; stopping.
 
-Not yet: the desktop's own window as the guest, view only, locking the phone and
-a call in the middle of a session, a change of network, Android before 13, the
-"restricted settings" step on a phone where the file was not installed by `adb`,
-battery and heat, and a phone watching a phone.
+The same day and phone, with an application built for release and the same guest:
+
+- The invite read from the QR code on the screen. A guest nobody answered was
+  refused after 60 seconds, on both sides. One that knocked while the screen was
+  not shown was refused at once.
+- "View only": the picture came, a click was not sent. The same with full control
+  while the accessibility service was off. When it was switched on the guest got
+  the input in the middle of the session.
+- "Restricted settings": Android refused the service at first, for an application
+  installed through `adb` too, and the owner got past it by what the page says.
+- Two fingers made a page larger and smaller. The notification with "Stop" came
+  back after it was wiped away.
+- The screen turned off by its button: the guest was told at once, and no
+  notification was left.
+- From Wi-Fi to mobile data and back after 75 seconds: the guest was kept waiting
+  with the session, and had the picture 10 seconds after the Wi-Fi was back,
+  without a question. The first try found the phone asleep by then, which is why
+  it is kept lit for five minutes.
+- Ten minutes of a page scrolling over the whole screen, on battery: 14 to 18
+  pictures a second, about 105 mAh or 2 to 3 %, and the battery went from 29.3 to
+  32.0 °C. That is half of the rate measured above: reading a picture took 20 ms
+  and encoding it 28, at low clocks and an almost empty battery. From a click to
+  the first changed picture 30 to 90 ms, about 60 in the middle.
+- Play Protect refused v0.0.209 and a build of ours, both opened as files.
+
+Not yet:
+
+- That Play Protect lets the application without the service in.
+- The address next door with a VPN on, on the phone itself: it is only tested as
+  a function.
+- A session over mobile data. During the 75 seconds without Wi-Fi the guest did
+  not get through.
+- A call with a guest there. One came while the screen was shown to nobody, and
+  the showing went on.
+- A screen that forbids capture, wiping the application away in a session, and a
+  phone without a hardware encoder.
+- Android before 13, the desktop's own window as the guest, and a phone watching
+  a phone.

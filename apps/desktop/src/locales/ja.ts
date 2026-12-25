@@ -598,6 +598,8 @@ export const ja: Dictionary = {
   'share.disconnect': '切断',
   'share.stop': '表示をやめる',
   'share.touch.off': '今はパソコンから見ることしかできません。画面のタッチと文字入力を許可するには、ユーザー補助の設定で Lumepeer をオンにしてください。',
+  'share.touch.none':
+    'このバージョンは画面を見せるだけです。操作や入力を許可するには、リリースページから操作対応版の Lumepeer をインストールしてください。Android はパソコンからの adb 経由でのみ受け付けます。',
   'share.touch.open': 'ユーザー補助の設定を開く',
   'share.touch.restricted': '制限付きの設定と表示される場合は、アプリ情報を開き、⋮ をタップして「制限付き設定を許可」を選んでください。',
   'share.touch.app': 'アプリ情報を開く',

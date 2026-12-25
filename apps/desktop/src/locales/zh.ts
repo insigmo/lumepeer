@@ -588,6 +588,8 @@ export const zh: Dictionary = {
   'share.disconnect': '断开连接',
   'share.stop': '停止展示',
   'share.touch.off': '目前电脑只能查看。若要让它触摸屏幕和输入文字，请在无障碍设置中开启 Lumepeer。',
+  'share.touch.none':
+    '此版本只能展示屏幕。若要允许他人触控和输入，请从发布页面安装带控制功能的 Lumepeer；Android 只接受从电脑通过 adb 安装。',
   'share.touch.open': '打开无障碍设置',
   'share.touch.restricted': '如果 Android 提示该设置受限，请打开应用信息页，点按 ⋮ 并选择“允许受限制的设置”。',
   'share.touch.app': '打开应用信息页',

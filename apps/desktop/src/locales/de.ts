@@ -611,6 +611,8 @@ export const de: Dictionary = {
   'share.stop': 'Nicht mehr zeigen',
   'share.touch.off':
     'Der Computer kann im Moment nur zusehen. Damit er den Bildschirm berühren und tippen kann, schalte Lumepeer in den Bedienungshilfen ein.',
+  'share.touch.none':
+    'Diese Version zeigt nur den Bildschirm. Damit andere tippen und schreiben können, installiere Lumepeer mit Steuerung von der Release-Seite; Android nimmt es nur von einem Computer über adb an.',
   'share.touch.open': 'Bedienungshilfen öffnen',
   'share.touch.restricted':
     'Wenn Android die Einstellung als eingeschränkt meldet, öffne die Seite der App, tippe auf ⋮ und wähle „Eingeschränkte Einstellungen zulassen“.',

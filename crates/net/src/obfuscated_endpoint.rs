@@ -34,7 +34,7 @@
 //! push, so a host punches back within a second of the knock instead of at
 //! its next DHT poll.
 
-use std::net::{SocketAddr, ToSocketAddrs as _, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs as _, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -805,8 +805,36 @@ fn addr_inside(socket: &UdpSocket, towards: SocketAddr) -> Option<SocketAddr> {
     // Connecting a UDP socket sends nothing; it picks the way out.
     let probe = UdpSocket::bind("0.0.0.0:0").ok()?;
     probe.connect(towards).ok()?;
-    let ip = probe.local_addr().ok()?.ip();
-    Some(SocketAddr::new(ip, socket.local_addr().ok()?.port()))
+    let IpAddr::V4(way_out) = probe.local_addr().ok()?.ip() else {
+        return None;
+    };
+    let nets: Vec<_> = netdev::get_interfaces()
+        .iter()
+        .filter(|card| card.is_up() && !card.is_loopback())
+        .flat_map(|card| {
+            let tunnel = card.is_point_to_point() || card.is_tun();
+            card.ipv4
+                .iter()
+                .map(move |net| (net.addr(), tunnel || net.prefix_len() > LEAST_NEIGHBOURS))
+        })
+        .collect();
+    let ip = beside_a_tunnel(way_out, &nets);
+    Some(SocketAddr::new(ip.into(), socket.local_addr().ok()?.port()))
+}
+
+/// The longest prefix of a network that has room for somebody else.
+const LEAST_NEIGHBOURS: u8 = 30;
+
+/// `way_out`, or where this machine is on its local network if that way leads
+/// into a tunnel: with a VPN on it does, and the guest next door is not in
+/// there. `nets` are the addresses there are and whether each is a tunnel's.
+fn beside_a_tunnel(way_out: Ipv4Addr, nets: &[(Ipv4Addr, bool)]) -> Ipv4Addr {
+    if !nets.contains(&(way_out, true)) {
+        return way_out;
+    }
+    nets.iter()
+        .find(|(ip, tunnel)| !tunnel && !ip.is_link_local() && crate::lan::is_lan_ip((*ip).into()))
+        .map_or(way_out, |(ip, _)| *ip)
 }
 
 /// The DHT half of hearing knocks (ADR 0113): polls for a guest's knock,
@@ -2794,6 +2822,25 @@ mod tests {
             "the punch came {punched:?} after the knock: it waited for the DHT poll"
         );
         host.abort();
+    }
+
+    /// A phone with a VPN on: its way out is the tunnel, and a guest on the same
+    /// Wi-Fi was told an address nobody but the phone can reach.
+    #[test]
+    fn the_address_inside_is_not_the_tunnels() {
+        let ip = |ip: &str| ip.parse::<Ipv4Addr>().unwrap();
+        let (tunnel, mobile, wifi) = (ip("172.18.11.218"), ip("10.56.11.165"), ip("10.20.0.27"));
+        let phone = [
+            (mobile, true),
+            (ip("169.254.1.1"), false),
+            (wifi, false),
+            (tunnel, true),
+        ];
+        assert_eq!(beside_a_tunnel(tunnel, &phone), wifi);
+        assert_eq!(beside_a_tunnel(wifi, &phone), wifi);
+        // Without a network of its own there is nothing better to say.
+        assert_eq!(beside_a_tunnel(tunnel, &phone[3..]), tunnel);
+        assert_eq!(beside_a_tunnel(tunnel, &[]), tunnel);
     }
 
     /// ADR 0208: a guest behind the same router is told where the host is on

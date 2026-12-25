@@ -64,6 +64,8 @@ const NO_ENCODER: &str = "no encoder";
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Whether the accessibility service is on: without it a guest only looks.
 static TOUCH: AtomicBool = AtomicBool::new(false);
+/// Whether there is such a service in this application at all.
+static HANDS: AtomicBool = AtomicBool::new(false);
 /// The phone went from one network to another.
 static MOVED: Notify = Notify::const_new();
 static DOOR: Mutex<Door> = Mutex::new(Door::new());
@@ -109,6 +111,7 @@ struct Guest {
 #[derive(Debug, Serialize)]
 pub(crate) struct Sharing {
     shown: bool,
+    hands: bool,
     touch: bool,
     #[serde(flatten)]
     seen: Seen,
@@ -436,6 +439,7 @@ pub(crate) async fn share(
 pub(crate) fn share_state(host: State<'_, Host>) -> Sharing {
     Sharing {
         shown: SHOWN.load(Ordering::Relaxed),
+        hands: HANDS.load(Ordering::Relaxed),
         touch: TOUCH.load(Ordering::Relaxed),
         seen: lock(&host.seen).clone(),
     }
@@ -527,7 +531,9 @@ extern "system" fn Java_io_insigmo_lumepeer_Phone_shown(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
     on: jboolean,
+    hands: jboolean,
 ) {
+    HANDS.store(hands != 0, Ordering::Relaxed);
     if on == 0 {
         SHOWN.store(false, Ordering::Relaxed);
         android::close();

@@ -14,8 +14,11 @@ object Phone {
   /** Where to draw the screen, or null if there is no such place. */
   @JvmStatic external fun surface(width: Int, height: Int): Surface?
 
-  /** Says that the screen is being drawn, or is not any more. */
-  @JvmStatic external fun shown(on: Boolean)
+  /**
+   * Says that the screen is being drawn, or is not any more. [hands] is whether
+   * this application has a [Touch] that could be switched on.
+   */
+  @JvmStatic external fun shown(on: Boolean, hands: Boolean)
 
   /** Says that this phone is on another network. */
   @JvmStatic external fun moved()

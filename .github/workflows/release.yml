@@ -303,9 +303,11 @@ jobs:
       version: ${{ needs.plan.outputs.bump == 'true' && needs.plan.outputs.version || '' }}
     secrets: inherit
 
-  # The application for Android phones and tablets (ADR 0202): one APK for
-  # arm64, signed with the key that every release has to share, because Android
-  # installs an update only over an application of the same key.
+  # The application for Android phones and tablets (ADR 0202), for arm64, signed
+  # with the key that every release has to share, because Android installs an
+  # update only over an application of the same key. Two APKs of one
+  # application: with the service that lets a guest touch the phone, Play
+  # Protect refuses it to everybody who downloads it (ADR 0212).
   android:
     needs: [guard, plan]
     if: needs.guard.outputs.proceed == 'true'
@@ -339,32 +341,46 @@ jobs:
           printf 'storeFile=%s\npassword=%s\nkeyAlias=lumepeer\n' \
             "${RUNNER_TEMP}/release.p12" "${P12_PASSWORD}" \
             > apps/mobile/src-tauri/gen/android/keystore.properties
-      - name: Build the APK
+      - name: Build the APKs
         working-directory: apps/mobile
         run: |
           export JAVA_HOME="${JAVA_HOME_21_X64}" NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
           # What cmake builds the sound codec with, which looks for it by another name.
           export ANDROID_NDK_ROOT="${NDK_HOME}" ANDROID_NDK_HOME="${NDK_HOME}"
+          BUILT=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           npx tauri android build --apk --target aarch64 --ci
+          cp "${BUILT}" "${RUNNER_TEMP}/look.apk"
+          LUMEPEER_TOUCH=1 npx tauri android build --apk --target aarch64 --ci
+          cp "${BUILT}" "${RUNNER_TEMP}/control.apk"
       - name: Remove the signing key
         if: always()
         run: rm -f "${RUNNER_TEMP}/release.p12" apps/mobile/src-tauri/gen/android/keystore.properties
       # An APK of any other key would refuse to install over the last release.
-      - name: Check the signature and stage the APK
+      - name: Check the signatures and stage the APKs
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           KEY_SHA256: 70e6aad8b2a08386665c31bf4d43c1303719e294f7cb47a93b5b6f4ab24a8f64
         run: |
           set -euo pipefail
-          APK=apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
           TOOLS="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -1)"
-          "${TOOLS}/apksigner" verify --print-certs "${APK}" > certs.txt
-          "${TOOLS}/aapt2" dump badging "${APK}" > badging.txt
-          cat certs.txt; head -3 badging.txt
-          grep -q "SHA-256 digest: ${KEY_SHA256}" certs.txt
-          grep -q "versionName='${VERSION}'" badging.txt
           mkdir release-upload
-          cp "${APK}" "release-upload/Lumepeer_${VERSION}_arm64.apk"
+          for which in look control; do
+            APK="${RUNNER_TEMP}/${which}.apk"
+            "${TOOLS}/apksigner" verify --print-certs "${APK}" > certs.txt
+            "${TOOLS}/aapt2" dump badging "${APK}" > badging.txt
+            "${TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${APK}" > manifest.txt
+            cat certs.txt; head -3 badging.txt
+            grep -q "SHA-256 digest: ${KEY_SHA256}" certs.txt
+            grep -q "versionName='${VERSION}'" badging.txt
+            # The one everybody downloads must be without the service.
+            if [ "${which}" = look ]; then
+              ! grep -q BIND_ACCESSIBILITY_SERVICE manifest.txt || exit 1
+              cp "${APK}" "release-upload/Lumepeer_${VERSION}_arm64.apk"
+            else
+              grep -q BIND_ACCESSIBILITY_SERVICE manifest.txt
+              cp "${APK}" "release-upload/Lumepeer_${VERSION}_arm64_control.apk"
+            fi
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: bundles-aarch64-linux-android
@@ -553,7 +569,8 @@ jobs:
             echo "| macOS (.dmg) | The links appear here once the Mac build is done${LAST_MAC:+; until then: [${LAST_MAC}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${LAST_MAC})} |"
             echo "| [Lumepeer_${VERSION}_x64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_x64-setup.exe) | Windows x86_64 (installer) |"
             echo "| [Lumepeer_${VERSION}_arm64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_arm64-setup.exe) | Windows ARM64 (installer) |"
-            echo "| [Lumepeer_${VERSION}_arm64.apk](${BASE_URL}/Lumepeer_${VERSION}_arm64.apk) | Android 10 or later, arm64 (.apk), connecting only |"
+            echo "| [Lumepeer_${VERSION}_arm64.apk](${BASE_URL}/Lumepeer_${VERSION}_arm64.apk) | Android 10 or later, arm64 (.apk): connecting, and showing the phone to look at |"
+            echo "| [Lumepeer_${VERSION}_arm64_control.apk](${BASE_URL}/Lumepeer_${VERSION}_arm64_control.apk) | The same, and the phone can be used by whoever it is shown to. Android takes it only from a computer: [how](https://github.com/${GITHUB_REPOSITORY}/blob/master/docs/platform-support.md#an-android-phone-that-can-be-used-from-a-computer) |"
           } >> "${NOTES_FILE}"
 
           gh release edit "${TAG}" --notes-file "${NOTES_FILE}"
