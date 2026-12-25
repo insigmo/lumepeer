@@ -22,11 +22,11 @@ RuDesktop). Клиент собирается `asInvoker`, хостом не б�
    заворачивает работу», «Проверка перед завершением любой пачки» и
    «Известные ловушки прогона» — они действуют и здесь.
 3. Создаёт ветку `unelev/NN-<slug>` в отдельном worktree и сразу запускает
-   `tools/worktree-setup.sh <worktree>` (сайдкары, NASM, свой хэш крейтов при
-   общем `CARGO_TARGET_DIR`, откат `package-lock.json`), затем
+   `tools/worktree-setup.sh <worktree>` (сайдкары, NASM, сборка в общий `target/` главного
+   чекаута, ADR 0209, откат `package-lock.json`), затем
    `source <worktree>/.worktree-env` в каждой оболочке сборки.
 4. **Сразу, до чтения кода,** запускает в фоне базовый прогон на чистом дереве
-   (`cargo test --workspace $LUMEPEER_CARGO_ISOLATE` + `npm test` в
+   (`cargo test --workspace` + `npm test` в
    `apps/desktop`): пока идёт чтение, он успевает собраться, и первая правка не
    ждёт его. Дальше сравнивает с ним, а не с нулём.
 5. Читает **весь код по путям, названным в пачке**, до первой правки. Пути и

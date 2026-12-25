@@ -130,7 +130,7 @@
 Осталось (нужен владелец: UAC, маркер, второй узел):
 
 - повышенный прогон: из повышенного PowerShell в корне worktree
-  `$env:CARGO_TARGET_DIR='C:\Users\beta_win\git\lumepeer\target'; $env:CARGO_INCREMENTAL='0'; cargo test -p lumepeer-service`
+  `cargo test -p lumepeer-service`
   и `$env:__COMPAT_LAYER='RunAsInvoker'; cargo test -p lumepeer-desktop --features capture-windows,encode-mf`;
 - все пункты DoD ниже, кроме «клиентский канал не умеет (тест)».
 

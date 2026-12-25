@@ -2,6 +2,10 @@ version: "3"
 
 vars:
   DESKTOP_DIR: apps/desktop
+  # Where cargo puts builds: target/ here, the main checkout's in a linked
+  # worktree (tools/worktree-setup.sh).
+  TARGET_DIR:
+    sh: node ci/target-dir.mjs
   # Where `task build` leaves the finished installers: one directory holding
   # all eight of them, regardless of which machine each was built on.
   INSTALLERS_DIR: installers
@@ -176,21 +180,21 @@ tasks:
       - rustup target add {{.TARGET}}
       - cargo build --release -p lumepeer-decoder-worker --target {{.TARGET}}
       - mkdir -p {{.DESKTOP_DIR}}/src-tauri/binaries
-      - cp target/{{.TARGET}}/release/lumepeer-decoder-worker{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-decoder-worker-{{.TARGET}}{{.EXT}}
+      - cp "{{.TARGET_DIR}}/{{.TARGET}}/release/lumepeer-decoder-worker{{.EXT}}" {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-decoder-worker-{{.TARGET}}{{.EXT}}
       # The privileged helper of ADR 0043. Staged for every target because
       # `externalBin` is not per-platform; off Windows it exits with an
       # explanation rather than holding privileges for nothing.
       - cargo build --release -p lumepeer-service --target {{.TARGET}}
-      - cp target/{{.TARGET}}/release/lumepeer-service{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-service-{{.TARGET}}{{.EXT}}
+      - cp "{{.TARGET_DIR}}/{{.TARGET}}/release/lumepeer-service{{.EXT}}" {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-service-{{.TARGET}}{{.EXT}}
       # The unelevated pseudo-console of ADR 0102. Staged the same way and for
       # the same reason as the two above: without it an installed Windows
       # client finds no worker beside itself and refuses every shell a guest
       # asks for, while a `cargo build` tree happens to work.
       - cargo build --release -p lumepeer-terminal-worker --target {{.TARGET}}
-      - cp target/{{.TARGET}}/release/lumepeer-terminal-worker{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-terminal-worker-{{.TARGET}}{{.EXT}}
+      - cp "{{.TARGET_DIR}}/{{.TARGET}}/release/lumepeer-terminal-worker{{.EXT}}" {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-terminal-worker-{{.TARGET}}{{.EXT}}
       # The command line of ADR 0194.
       - cargo build --release -p lumepeer-cli --target {{.TARGET}}
-      - cp target/{{.TARGET}}/release/lumepeer-cli{{.EXT}} {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-cli-{{.TARGET}}{{.EXT}}
+      - cp "{{.TARGET_DIR}}/{{.TARGET}}/release/lumepeer-cli{{.EXT}}" {{.DESKTOP_DIR}}/src-tauri/binaries/lumepeer-cli-{{.TARGET}}{{.EXT}}
 
   build:client:linux-amd64:
     desc: Build the Linux amd64 client (.deb + .rpm)
@@ -332,7 +336,7 @@ tasks:
     # No `dir:` — unlike the build tasks this one runs from the repo root,
     # since the paths below are into the workspace-wide target/ directory.
     vars:
-      BUNDLE_DIR: target/{{.TARGET}}/release/bundle
+      BUNDLE_DIR: "{{.TARGET_DIR}}/{{.TARGET}}/release/bundle"
     cmds:
       # Image a staging directory holding just the .app rather than the
       # bundle's macos/ directory itself: hdiutil sizes the image from the
@@ -349,12 +353,12 @@ tasks:
       - |
         set -e
         version=$(node -p "require('./{{.DESKTOP_DIR}}/src-tauri/tauri.conf.json').version")
-        stage={{.BUNDLE_DIR}}/dmg/stage
-        rm -rf {{.BUNDLE_DIR}}/dmg
+        stage="{{.BUNDLE_DIR}}/dmg/stage"
+        rm -rf "{{.BUNDLE_DIR}}/dmg"
         mkdir -p "$stage"
-        cp -R {{.BUNDLE_DIR}}/macos/Lumepeer.app "$stage"/
+        cp -R "{{.BUNDLE_DIR}}/macos/Lumepeer.app" "$stage"/
         hdiutil create -volname Lumepeer -srcfolder "$stage" -ov -format UDZO \
-          {{.BUNDLE_DIR}}/dmg/Lumepeer_${version}_{{.ARCH_SUFFIX}}.dmg
+          "{{.BUNDLE_DIR}}/dmg/Lumepeer_${version}_{{.ARCH_SUFFIX}}.dmg"
         rm -rf "$stage"
 
   package:dmg:macos-amd64:
@@ -553,8 +557,8 @@ tasks:
         rm -rf {{.INSTALLERS_DIR}}
         mkdir -p {{.INSTALLERS_DIR}}
 
-        cp target/x86_64-pc-windows-msvc/release/bundle/nsis/Lumepeer_${version}_x64-setup.exe {{.INSTALLERS_DIR}}/
-        cp target/aarch64-pc-windows-msvc/release/bundle/nsis/Lumepeer_${version}_arm64-setup.exe {{.INSTALLERS_DIR}}/
+        cp "{{.TARGET_DIR}}/x86_64-pc-windows-msvc/release/bundle/nsis/Lumepeer_${version}_x64-setup.exe" {{.INSTALLERS_DIR}}/
+        cp "{{.TARGET_DIR}}/aarch64-pc-windows-msvc/release/bundle/nsis/Lumepeer_${version}_arm64-setup.exe" {{.INSTALLERS_DIR}}/
 
         scp -q {{.LINUX_HOST}}:{{.REMOTE_DIR}}/target/x86_64-unknown-linux-gnu/release/bundle/deb/Lumepeer_${version}_amd64.deb {{.INSTALLERS_DIR}}/
         scp -q {{.LINUX_HOST}}:{{.REMOTE_DIR}}/target/aarch64-unknown-linux-gnu/release/bundle/deb/Lumepeer_${version}_arm64.deb {{.INSTALLERS_DIR}}/
@@ -618,9 +622,9 @@ tasks:
       - |
         set -e
         taskkill /IM lumepeer-desktop.exe /F >/dev/null 2>&1 || true
-        nsis=$(ls target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe 2>/dev/null | head -1)
+        nsis=$(ls "{{.TARGET_DIR}}"/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe 2>/dev/null | head -1)
         if [ -z "$nsis" ]; then
-          echo "no installer under target/x86_64-pc-windows-msvc/release/bundle/nsis - run 'task build:client:windows-amd64' first" >&2
+          echo "no installer under {{.TARGET_DIR}}/x86_64-pc-windows-msvc/release/bundle/nsis - run 'task build:client:windows-amd64' first" >&2
           exit 1
         fi
         echo "$nsis /S"

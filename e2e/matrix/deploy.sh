@@ -47,12 +47,13 @@ win() {
   if ! command -v cmake >/dev/null && [ -x "$venv_cmake" ]; then export CMAKE=$venv_cmake; fi
   export CMAKE_POLICY_VERSION_MINIMUM=3.5
   cargo build $(printf -- '-p %s ' $SIDECARS)
+  local built; built=$(node ci/target-dir.mjs)/debug
   mkdir -p apps/desktop/src-tauri/binaries target/e2e/win
   for bin in $SIDECARS; do
-    cp "target/debug/$bin.exe" "apps/desktop/src-tauri/binaries/$bin-x86_64-pc-windows-msvc.exe"
+    cp "$built/$bin.exe" "apps/desktop/src-tauri/binaries/$bin-x86_64-pc-windows-msvc.exe"
   done
   (cd apps/desktop && npx tauri build --debug --no-bundle --features "$WIN_FEATURES" --config ../../target/e2e/pilot.conf.json)
-  for bin in lumepeer-desktop $SIDECARS; do cp "target/debug/$bin.exe" target/e2e/win/; done
+  for bin in lumepeer-desktop $SIDECARS; do cp "$built/$bin.exe" target/e2e/win/; done
   echo "   target/e2e/win/lumepeer-desktop.exe"
 }
 

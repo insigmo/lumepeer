@@ -83,3 +83,4 @@ deploy/relay.local.toml
 
 # tools/worktree-setup.sh output
 .worktree-env
+/.cargo/config.toml

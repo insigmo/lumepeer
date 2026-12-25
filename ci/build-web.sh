@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
 export RUSTFLAGS="${RUSTFLAGS:-} --cfg getrandom_backend=\"wasm_js\""
-target="${CARGO_TARGET_DIR:-target}"
+target="$(node ci/target-dir.mjs)"
 
 # Not `--locked`: a release raises the version in Cargo.toml and leaves the
 # workspace's own entries in Cargo.lock behind.
