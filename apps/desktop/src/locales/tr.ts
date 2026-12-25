@@ -623,4 +623,6 @@ export const tr: Dictionary = {
   'toolbar.phone.back': 'Geri',
   'toolbar.phone.home': 'Ana ekran',
   'toolbar.phone.recents': 'Son uygulamalar',
+  'view.watchOnly.phone':
+    'Bu telefonu yalnızca izleyebilirsiniz. Ya size yalnızca izleme izni verildi ya da Lumepeer telefonun erişilebilirlik ayarlarında kapalı.',
 };

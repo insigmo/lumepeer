@@ -625,4 +625,6 @@ export const de: Dictionary = {
   'toolbar.phone.back': 'Zurück',
   'toolbar.phone.home': 'Startbildschirm',
   'toolbar.phone.recents': 'Letzte Apps',
+  'view.watchOnly.phone':
+    'Du kannst dieses Smartphone nur ansehen. Entweder wurde dir nur das Zusehen erlaubt, oder Lumepeer ist in den Bedienungshilfen des Smartphones ausgeschaltet.',
 };

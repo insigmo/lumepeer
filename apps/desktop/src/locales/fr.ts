@@ -625,4 +625,6 @@ export const fr: Dictionary = {
   'toolbar.phone.back': 'Retour',
   'toolbar.phone.home': 'Accueil',
   'toolbar.phone.recents': 'Applications récentes',
+  'view.watchOnly.phone':
+    'Vous pouvez seulement regarder ce téléphone. Soit on vous a autorisé uniquement à regarder, soit Lumepeer est désactivé dans les réglages d’accessibilité du téléphone.',
 };

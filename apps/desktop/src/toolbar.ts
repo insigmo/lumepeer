@@ -1019,9 +1019,10 @@ export function renderToolbar(
              away, and a chat opened from here needs a way to close again.
              A file the host offered is the same kind of thing waiting.
              A phone has no keyboard until one is asked for, and starts with
-             the toolbar folded (ADR 0211). -->
+             the toolbar folded (ADR 0211). Nor has it a way back on another
+             phone's screen (ADR 0214). -->
         ${chatUnread || chatOn ? chatButton : ''} ${filesPending ? filesButton : ''}
-        ${touchMode === null ? '' : keyboardButton}
+        ${touchMode === null ? '' : [phoneButtons(hooks, locale), keyboardButton]}
         <button
           type="button"
           class="toolbar-btn"

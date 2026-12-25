@@ -609,4 +609,5 @@ export const ja: Dictionary = {
   'toolbar.phone.back': '戻る',
   'toolbar.phone.home': 'ホーム',
   'toolbar.phone.recents': '最近使ったアプリ',
+  'view.watchOnly.phone': 'このスマートフォンは見ることしかできません。表示のみが許可されたか、スマートフォンのユーザー補助の設定で Lumepeer がオフになっています。',
 };

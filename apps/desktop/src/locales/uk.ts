@@ -622,4 +622,6 @@ export const uk: Dictionary = {
   'toolbar.phone.back': 'Назад',
   'toolbar.phone.home': 'Додому',
   'toolbar.phone.recents': 'Нещодавні застосунки',
+  'view.watchOnly.phone':
+    'На цей телефон можна лише дивитися: вам дозволили тільки перегляд або Lumepeer вимкнено в спеціальних можливостях телефона.',
 };

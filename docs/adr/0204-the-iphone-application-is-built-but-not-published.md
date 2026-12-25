@@ -1,6 +1,7 @@
 # ADR 0204 — The application for iPhone and iPad is built, but not published
 
-Status: accepted
+Status: accepted; whether an iPhone becomes a host is
+[ADR 0213](0213-an-iphone-can-show-its-screen-from-ios-27.md), not decided yet
 Date: 2026-12-24
 
 Plan batch 14. Builds on

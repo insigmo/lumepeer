@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-window-fit"
+description = "Enables the view_window_fit command without any pre-configured scope."
+commands.allow = ["view_window_fit"]
+
+[[permission]]
+identifier = "deny-view-window-fit"
+description = "Denies the view_window_fit command without any pre-configured scope."
+commands.deny = ["view_window_fit"]

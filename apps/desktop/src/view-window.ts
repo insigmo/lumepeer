@@ -421,6 +421,28 @@ export function zoomBy(
 }
 
 /**
+ * How much the sides of a picture may shift against each other before it is
+ * one of another shape. The host rounds each size it sends to even pixels,
+ * which on a small picture is over a hundredth.
+ */
+const SHAPE_TOLERANCE = 0.05;
+
+/**
+ * Whether a picture of `next` has another shape than one of `before`: the
+ * phone was turned or unfolded. The same picture in another size has not.
+ */
+export function shapeChanged(
+  before: { width: number; height: number } | null,
+  next: { width: number; height: number },
+): boolean {
+  if (before === null) {
+    return true;
+  }
+  const ratio = (before.width * next.height) / (before.height * next.width);
+  return Math.abs(ratio - 1) > SHAPE_TOLERANCE;
+}
+
+/**
  * The layout for a frame of a new size that keeps the picture as large on
  * screen as it was.
  *
@@ -437,7 +459,10 @@ export function keepPictureSize(
   if (layout.mode !== 'scaled' || previous.width <= 0 || next.width <= 0) {
     return layout;
   }
-  const scale = clamp((layout.scale * previous.width) / next.width, MIN_SCALE, MAX_SCALE);
+  // By the longer side, which is the same one unless the host was turned: its
+  // width is then another side, and nothing about the zoom has changed.
+  const longer = Math.max(previous.width, previous.height) / Math.max(next.width, next.height);
+  const scale = clamp(layout.scale * longer, MIN_SCALE, MAX_SCALE);
   return { ...layout, scale };
 }
 
@@ -619,6 +644,37 @@ export function paintCursor(canvas: HTMLCanvasElement, cursor: CursorShape): boo
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.putImageData(new ImageData(rgba, cursor.width, cursor.height), 0, 0);
   return true;
+}
+
+/** Across the dot of {@link pointerDot}, in the host's pixels. */
+const POINTER_DOT_PX = 48;
+
+/**
+ * A light dot with a dark rim: the cursor of a host that has none of its own.
+ *
+ * A phone draws no cursor and announces none, so a finger that moves one as on
+ * a trackpad would move something nobody sees (ADR 0214).
+ */
+export function pointerDot(): CursorShape {
+  const middle = (POINTER_DOT_PX - 1) / 2;
+  const pixels = new Uint8ClampedArray(POINTER_DOT_PX * POINTER_DOT_PX * 4);
+  for (let at = 0; at < POINTER_DOT_PX * POINTER_DOT_PX; at += 1) {
+    const away = Math.hypot((at % POINTER_DOT_PX) - middle, Math.floor(at / POINTER_DOT_PX) - middle);
+    if (away <= middle) {
+      const alpha = 200;
+      const light = away > middle * 0.75 ? 0 : alpha;
+      pixels.set([light, light, light, alpha], at * 4);
+    }
+  }
+  const half = POINTER_DOT_PX / 2;
+  return {
+    seq: 0,
+    width: POINTER_DOT_PX,
+    height: POINTER_DOT_PX,
+    hotspotX: half,
+    hotspotY: half,
+    pixels,
+  };
 }
 
 /**

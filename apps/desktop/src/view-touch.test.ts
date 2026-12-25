@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 
 import {
   HOLD_MS,
-  loadTouchMode,
+  hostKindOf,
   onMobileData,
   panToShow,
   pinchZoom,
-  saveTouchMode,
   TAP_MAX_MS,
   TouchInput,
+  TouchModePick,
   trackpadGain,
   type TouchHost,
   type TouchMode,
@@ -47,6 +47,7 @@ let host: TouchHost & {
 let touch: TouchInput;
 let detach: () => void;
 let now: number;
+let picture: Box;
 
 const sink = {
   pointerMove(x: number, y: number): void {
@@ -86,6 +87,7 @@ const buttons = (): string[] => sent.filter((entry) => /^(left|right)/.test(entr
 beforeEach(() => {
   vi.useFakeTimers();
   now = 1000;
+  picture = PICTURE;
   sent = [];
   moves = [];
   wheels = [];
@@ -99,7 +101,7 @@ beforeEach(() => {
     mode: () => host.touchMode,
     owns: (target) => target === surface,
     live: () => host.isLive,
-    picture: () => PICTURE,
+    picture: () => picture,
     viewport: () => PICTURE,
     overflows: () => host.larger,
     modifiers: () => host.held,
@@ -362,6 +364,31 @@ it('carries the held modifiers with a click', () => {
   expect(buttons()).toEqual(['left+:2', 'left-:2']);
 });
 
+it('points at the same place of the host after its screen was turned', () => {
+  host.touchMode = 'direct';
+  const window: Box = { left: 0, top: 0, width: 400, height: 900 };
+  const tap = (x: number, y: number): void => {
+    fire('pointerdown', 1, x, y);
+    wait(60);
+    fire('pointerup', 1, x, y);
+  };
+  for (const frame of [
+    { width: 862, height: 1920 },
+    { width: 1920, height: 862 },
+  ]) {
+    picture = pictureBox(defaultLayout(), frame, window, 3);
+    moves = [];
+    tap(picture.left + picture.width * 0.25, picture.top + picture.height * 0.75);
+    // `clientX` is whole here, so the place is only as exact as one pixel.
+    expect((moves.at(-1)?.x ?? 0) / 65535).toBeCloseTo(0.25, 1);
+    expect((moves.at(-1)?.y ?? 0) / 65535).toBeCloseTo(0.75, 1);
+  }
+  // Above the picture that now lies across: the upright one was there.
+  sent = [];
+  tap(200, 40);
+  expect(sent).toEqual([]);
+});
+
 describe('the layout', () => {
   const frame = { width: 1920, height: 1080 };
   const phone: Box = { left: 0, top: 0, width: 390, height: 800 };
@@ -399,6 +426,12 @@ describe('the layout', () => {
     );
   });
 
+  it('keeps the zoom when the host is turned', () => {
+    const layout = { ...defaultLayout(), mode: 'scaled' as const, scale: 1.5 };
+    const upright = { width: 862, height: 1920 };
+    expect(keepPictureSize(layout, upright, { width: 1920, height: 862 }).scale).toBe(1.5);
+  });
+
   it('pans only for a point near the edge', () => {
     expect(panToShow({ x: 195, y: 400 }, phone)).toEqual({ dx: 0, dy: 0 });
     expect(panToShow({ x: 390, y: 400 }, phone).dx).toBeLessThan(0);
@@ -409,11 +442,56 @@ describe('the layout', () => {
 describe('the defaults', () => {
   it('is a trackpad on a phone and direct beside a mouse, until picked otherwise', () => {
     localStorage.clear();
-    expect(loadTouchMode(localStorage, true)).toBe('trackpad');
-    expect(loadTouchMode(localStorage, false)).toBe('direct');
-    saveTouchMode(localStorage, 'direct');
-    expect(loadTouchMode(localStorage, true)).toBe('direct');
+    expect(new TouchModePick(localStorage, true).mode).toBe('trackpad');
+    expect(new TouchModePick(localStorage, false).mode).toBe('direct');
+    const pick = new TouchModePick(localStorage, true);
+    pick.learned('computer');
+    pick.toggle();
+    expect(new TouchModePick(localStorage, true).mode).toBe('direct');
     localStorage.clear();
+  });
+
+  it('is direct for a host that is a phone, whatever was picked for computers', () => {
+    localStorage.clear();
+    const phone = (): TouchModePick => {
+      const pick = new TouchModePick(localStorage, true);
+      pick.learned('phone');
+      return pick;
+    };
+    expect(phone().mode).toBe('direct');
+    phone().toggle();
+    expect(phone().mode).toBe('trackpad');
+    // Neither pick is the other's: the computers' is still the default one.
+    const computer = new TouchModePick(localStorage, true);
+    computer.learned('computer');
+    expect(computer.mode).toBe('trackpad');
+    computer.toggle();
+    expect(computer.mode).toBe('direct');
+    expect(phone().mode).toBe('trackpad');
+    localStorage.clear();
+  });
+
+  it('keeps a pick made before the host said what it is for what it turns out to be', () => {
+    localStorage.clear();
+    const early = new TouchModePick(localStorage, false);
+    early.toggle();
+    early.learned('phone');
+    expect(early.mode).toBe('trackpad');
+    const phone = new TouchModePick(localStorage, false);
+    phone.learned('phone');
+    expect(phone.mode).toBe('trackpad');
+    expect(new TouchModePick(localStorage, false).mode).toBe('direct');
+    localStorage.clear();
+  });
+
+  it('knows a phone by the system it names', () => {
+    expect(['android', 'ios'].map(hostKindOf)).toEqual(['phone', 'phone']);
+    expect(['windows', 'macos', 'linux', null].map(hostKindOf)).toEqual([
+      'computer',
+      'computer',
+      'computer',
+      'computer',
+    ]);
   });
 
   it('takes only the connection’s own word for being metered', () => {

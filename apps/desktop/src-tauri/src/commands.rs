@@ -2787,6 +2787,35 @@ pub async fn view_host_os(
     Ok(state.network.host_os(args.peer).await?)
 }
 
+/// Argument of [`view_window_fit`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct ViewWindowFitArgs {
+    /// Pseudonymized label of the host being watched.
+    pub peer: String,
+    /// Width of the host's picture. Only its proportion to the height counts.
+    pub width: u32,
+    /// Height of the host's picture.
+    pub height: u32,
+}
+
+/// Makes this view window the shape of the host's picture (ADR 0214), unless
+/// a person has given it a size of their own.
+///
+/// `false` means not now: the window is full screen, maximized or minimized,
+/// and the page asks again once it is not.
+///
+/// # Errors
+/// Rejects calls from anything but this peer's own view window.
+#[tauri::command]
+pub async fn view_window_fit(
+    window: Window,
+    sizes: tauri::State<'_, crate::view_windows::GivenSizes>,
+    args: ViewWindowFitArgs,
+) -> Result<bool, IpcError> {
+    check_view_window(&window, &args.peer)?;
+    Ok(sizes.fit(&window, (args.width, args.height)))
+}
+
 /// Forwards absolute pointer motion to the host being watched (§11).
 ///
 /// # Errors

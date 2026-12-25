@@ -622,4 +622,6 @@ export const pt: Dictionary = {
   'toolbar.phone.back': 'Voltar',
   'toolbar.phone.home': 'Início',
   'toolbar.phone.recents': 'Aplicações recentes',
+  'view.watchOnly.phone':
+    'Só pode ver este telefone. Ou só lhe foi permitido ver, ou o Lumepeer está desligado nas definições de acessibilidade do telefone.',
 };
