@@ -45,7 +45,7 @@ use lumepeer_core::constants::{
     OBFUSCATED_PUNCH_ATTEMPT_TIMEOUT_MS, OBFUSCATED_SILENCE_REKNOCK_MS,
     RENDEZVOUS_KNOCK_FRESH_SECS, RENDEZVOUS_POLL_SECS, RENDEZVOUS_PUNCH_INTERVAL_MS,
     RENDEZVOUS_PUNCH_PACKETS, RENDEZVOUS_PUNCHES_PER_MINUTE, RENDEZVOUS_REPUBLISH_SECS,
-    RENDEZVOUS_REPUNCH_SECS, STUN_QUERY_TIMEOUT_MS,
+    RENDEZVOUS_REPUNCH_SECS, STUN_QUERY_TIMEOUT_MS, STUN_REPEAT_MS, STUN_ROUNDS,
 };
 use noq::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -714,6 +714,10 @@ fn spawn_keepalive(socket: UdpSocket, server: SocketAddr) -> tokio::task::JoinHa
 /// `stun_server` again: a host whose uplink changed since the last keep-alive
 /// learns it now, and the moved address goes out on the relays a round trip
 /// later instead of at the next keep-alive.
+///
+/// A guest that knocks from this host's own public address is behind the same
+/// router, and few routers lead that address back inside. It is told the
+/// address on their common network instead (ADR 0208).
 async fn serve_rendezvous(
     rendezvous: Rendezvous,
     identity: SigningKey,
@@ -736,6 +740,7 @@ async fn serve_rendezvous(
         Arc::clone(&budget),
     ));
     let mut signals = rendezvous.host_signals(&invite_id, &identity);
+    let mut said_inside = false;
     loop {
         tokio::select! {
             _ = republish.tick() => {}
@@ -760,7 +765,13 @@ async fn serve_rendezvous(
                     let _ = stun::send_binding_request(&punch_socket, server);
                 }
                 if let (Some(signals), Some(current)) = (&signals, *addr.borrow()) {
-                    signals.say(current);
+                    // Every other time: one public address may also be a
+                    // provider's, with two homes behind it.
+                    let inside = (knock.addr.ip() == current.ip() && !said_inside)
+                        .then(|| addr_inside(&punch_socket, knock.addr))
+                        .flatten();
+                    said_inside = inside.is_some();
+                    signals.say(inside.unwrap_or(current));
                 }
                 continue;
             }
@@ -786,6 +797,16 @@ async fn serve_rendezvous(
             }
         });
     }
+}
+
+/// Where `socket` is on the network this machine reaches `towards` through:
+/// for a guest on that same network (ADR 0208).
+fn addr_inside(socket: &UdpSocket, towards: SocketAddr) -> Option<SocketAddr> {
+    // Connecting a UDP socket sends nothing; it picks the way out.
+    let probe = UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect(towards).ok()?;
+    let ip = probe.local_addr().ok()?.ip();
+    Some(SocketAddr::new(ip, socket.local_addr().ok()?.port()))
 }
 
 /// The DHT half of hearing knocks (ADR 0113): polls for a guest's knock,
@@ -1357,9 +1378,11 @@ impl Drop for GuestObfuscatedEndpoint {
 /// The public address of a guest endpoint's socket, for its knock (ADR 0113).
 ///
 /// Known after the first attempt of a dial — the socket and its mapping stay
-/// the same for the whole dial — and otherwise asked of each reflector in turn
+/// the same for the whole dial — and otherwise asked of every reflector at once
 /// through `socket`, with the answer arriving by the socket's STUN tap because
-/// `noq` owns the reads.
+/// `noq` owns the reads. Asked again every [`STUN_REPEAT_MS`]: a network that
+/// loses the first packets of a new flow would otherwise cost the dial a whole
+/// timeout for each reflector (ADR 0208).
 async fn own_reflexive_addr(
     socket: &UdpSocket,
     tap: &StunTap,
@@ -1373,12 +1396,12 @@ async fn own_reflexive_addr(
         .await
         .ok()?;
     tap.set_servers(resolved.clone());
-    for server in resolved {
-        if stun::send_binding_request(socket, server).is_err() {
-            continue;
+    for _ in 0..STUN_ROUNDS {
+        for server in &resolved {
+            let _ = stun::send_binding_request(socket, *server);
         }
         let answered = tokio::time::timeout(
-            Duration::from_millis(STUN_QUERY_TIMEOUT_MS),
+            Duration::from_millis(STUN_REPEAT_MS),
             reflexive.wait_for(Option::is_some),
         )
         .await;
@@ -2770,6 +2793,55 @@ mod tests {
             punched < Duration::from_millis(400),
             "the punch came {punched:?} after the knock: it waited for the DHT poll"
         );
+        host.abort();
+    }
+
+    /// ADR 0208: a guest behind the same router is told where the host is on
+    /// their common network, and the public address in turn with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_behind_the_same_router_is_told_the_address_inside() {
+        let relay = Relay::start().await;
+        let public: SocketAddr = "203.0.113.7:4115".parse().unwrap();
+        let (_moves, addr) = tokio::sync::watch::channel(Some(public));
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let host = tokio::spawn(serve_rendezvous(
+            signalling_through(&relay),
+            identity(1),
+            INVITE,
+            addr,
+            socket,
+            None,
+        ));
+        let mut guest = signalling_through(&relay)
+            .guest_signals(
+                &INVITE,
+                NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap(),
+            )
+            .unwrap();
+        relay
+            .wait_for("both subscriptions", |seen| seen.filters.len() == 2)
+            .await;
+        let mut answer = async |knock: &str| {
+            guest.say(knock.parse().unwrap());
+            tokio::time::timeout(Duration::from_secs(10), guest.heard())
+                .await
+                .expect("the host never answered")
+                .unwrap()
+                .addr
+        };
+
+        let inside = answer("203.0.113.7:50000").await;
+        assert_eq!(
+            inside.port(),
+            port,
+            "the socket's own port, not the router's"
+        );
+        assert_ne!(inside.ip(), public.ip());
+        assert!(!inside.ip().is_unspecified());
+        assert_eq!(answer("203.0.113.7:50001").await, public);
+        assert_eq!(answer("203.0.113.7:50002").await, inside);
+        assert_eq!(answer("198.51.100.9:50000").await, public);
         host.abort();
     }
 

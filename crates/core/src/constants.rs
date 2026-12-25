@@ -551,6 +551,11 @@ pub const OBFUSCATE_PADDING_MAX_BYTES: usize = 128;
 /// to move past, not to wait on; the caller walks a list of servers and the
 /// mapping it wants is the same for all of them.
 pub const STUN_QUERY_TIMEOUT_MS: u64 = 3_000;
+/// How often a guest that is dialing asks every reflector again until one
+/// answers (ADR 0208).
+pub const STUN_REPEAT_MS: u64 = 1_000;
+/// How many times it asks before the dial goes on without a knock.
+pub const STUN_ROUNDS: u32 = 10;
 /// Keep-alive interval on the obfuscated QUIC transport (task 17, ADR 0052).
 /// Mandatory: without a keep-alive the QUIC idle timeout closes an otherwise
 /// healthy path at ~30 s, which was once mistaken for a DPI drop

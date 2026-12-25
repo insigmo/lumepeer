@@ -40,6 +40,19 @@ and whoever holds it is waiting.
 
 A browser has no sockets and keeps the one way.
 
+**A guest behind the host's own router is told the address inside.** With
+v0.0.201 the owner's phone still did not connect. It was on the computer's own
+Wi-Fi: its knock came from the host's public address, the host answered with that
+address, and the router does not lead it back inside. The invite was an old one,
+whose addresses on the network had gone with an earlier run. The host now answers
+such a knock with where its socket is on their common network. Every second
+answer still names the public address, because a provider may have two homes
+behind one. Only the host decides this, so guests released before it profit too.
+
+**A dialing guest asks every STUN reflector at once**, each second until one
+answers. One after another cost up to fifteen seconds where a network loses the
+first packets, and without an answer there is nothing to knock with.
+
 **The rule R8 needs for ML Kit is ours.** ML Kit makes its parts by name, with a
 constructor its own rules forget to keep, and R8 took it out of the release
 build. `proguard-rules.pro` keeps it.
@@ -70,4 +83,8 @@ open.
 - The application and a host on one network, no relay answering: every step.
 - `e2e-scan.sh` fails on v0.0.200 with the owner's crash and passes on the
   repaired build.
-- Not tried on a real phone.
+- The owner's case repeated on the owner's network, with an invite naming only the
+  public address: nothing before, and with the answer from inside a connection in
+  under a second, 31 fps, input to picture 58 ms in the middle, files, a second
+  session. The phone's part was its application in a window.
+- A real phone: only the scanner so far.
