@@ -436,6 +436,10 @@ pub(crate) async fn share(
 
 /// How it stands.
 #[tauri::command]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a command is handed its state by value"
+)]
 pub(crate) fn share_state(host: State<'_, Host>) -> Sharing {
     Sharing {
         shown: SHOWN.load(Ordering::Relaxed),

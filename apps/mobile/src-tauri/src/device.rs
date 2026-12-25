@@ -30,10 +30,12 @@ pub(crate) struct Device {
 /// Registers [`Device`].
 pub(crate) fn init() -> TauriPlugin<tauri::Wry> {
     Builder::new("device")
-        .setup(|app, _api| {
+        .setup(|app, api| {
+            #[cfg(not(target_os = "android"))]
+            let _ = api;
             app.manage(Device {
                 #[cfg(target_os = "android")]
-                kotlin: _api.register_android_plugin("io.insigmo.lumepeer", "Device")?,
+                kotlin: api.register_android_plugin("io.insigmo.lumepeer", "Device")?,
                 #[cfg(target_os = "ios")]
                 app: app.clone(),
             });

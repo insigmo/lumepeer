@@ -50,7 +50,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     #[cfg(target_os = "android")]
     let builder = builder.manage(host::Host::default());
-    builder
+    let application = builder
         .invoke_handler(tauri::generate_handler![
             guest::connect,
             guest::next_event,
@@ -86,11 +86,13 @@ pub fn run() {
             host::share_renew,
         ])
         .build(tauri::generate_context!())
-        .expect("the application window")
-        .run(|_app, _event| {
-            #[cfg(target_os = "android")]
-            if let tauri::RunEvent::Exit = _event {
-                host::goodbye(_app);
-            }
-        });
+        .expect("the application window");
+    #[cfg(target_os = "android")]
+    application.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            host::goodbye(app);
+        }
+    });
+    #[cfg(not(target_os = "android"))]
+    application.run(|_, _| {});
 }
