@@ -1,0 +1,131 @@
+name: release-macos
+
+# The Mac half of a release (ADR 0210). release.yml publishes Windows, Linux
+# and Android without waiting for GitHub's Mac runners, then starts this on
+# the tag it published. Once the Mac is tested and built, its files join that
+# release, the updater manifests and the downloads table.
+#
+# A Mac build that fails leaves the release as it was: no Mac files, no Mac
+# entry in the manifest. After a fix the next release brings the Mac back; for
+# a failure of the runner, re-run the failed jobs or start this by hand on the
+# same tag. Every step may run twice.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release to add the Mac build to, e.g. v0.0.203"
+        type: string
+        required: true
+
+run-name: macOS for ${{ inputs.tag }}
+
+# Per tag, so a release that follows quickly neither waits for the Mac build of
+# the one before nor cancels it.
+concurrency:
+  group: release-macos-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      platforms: macos
+      ref: ${{ inputs.tag }}
+
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      # What `features` and `nasm` mean, and why every row carries
+      # `encode-aom`, is written above the matrix in release.yml.
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
+          - name: macos-amd64
+            os: macos-15
+            target: x86_64-apple-darwin
+            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
+            nasm: true
+    uses: ./.github/workflows/bundle.yml
+    with:
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      features: ${{ matrix.features }}
+      nasm: ${{ matrix.nasm || false }}
+      ref: ${{ inputs.tag }}
+    secrets: inherit
+
+  publish:
+    needs: [ci, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundles-*
+          path: release-upload
+          merge-multiple: true
+      - name: Upload the bundles
+        run: bash ci/upload-release-assets.sh "${TAG}" release-upload/*
+      # Added to the manifest as it is on the release now, so whatever else it
+      # says — the H.265 word of ADR 0190 above all — stays.
+      - name: Add the Mac to the updater manifests
+        run: |
+          set -euo pipefail
+          PLATFORMS="$(bash ci/manifest-platforms.sh "${TAG}" \
+            "darwin-x86_64=Lumepeer_x64.app.tar.gz" \
+            "darwin-x86_64-app=Lumepeer_x64.app.tar.gz" \
+            "darwin-aarch64=Lumepeer_aarch64.app.tar.gz" \
+            "darwin-aarch64-app=Lumepeer_aarch64.app.tar.gz")"
+          gh release download "${TAG}" --pattern latest.json --output published.json
+          jq --argjson mac "${PLATFORMS}" '.platforms += $mac' published.json > latest.json
+          gh release upload "${TAG}" latest.json --clobber
+          echo "the manifest now covers $(jq '.platforms | length' latest.json) platform keys"
+
+          # The beta channel's copy, unless a newer release has replaced it
+          # while the Mac was building.
+          gh release download beta --pattern beta.json --output published-beta.json
+          if [[ "$(jq -r .version published-beta.json)" == "$(jq -r .version latest.json)" ]]; then
+            cp latest.json beta.json
+            gh release upload beta beta.json --clobber
+          else
+            echo "the beta channel already points at $(jq -r .version published-beta.json)"
+          fi
+      - name: Put the links into the downloads table
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          INTEL="| [Lumepeer_${VERSION}_x64.dmg](${BASE_URL}/Lumepeer_${VERSION}_x64.dmg) | macOS Intel (.dmg) |"
+          APPLE="| [Lumepeer_${VERSION}_aarch64.dmg](${BASE_URL}/Lumepeer_${VERSION}_aarch64.dmg) | macOS Apple Silicon (.dmg) |"
+          gh release view "${TAG}" --json body -q .body > published.md
+          # On a second run the row is gone and the links are there already.
+          awk -v intel="${INTEL}" -v apple="${APPLE}" \
+            '/^\| macOS \(\.dmg\) \|/ { print intel; print apple; next } { print }' published.md > notes.md
+          gh release edit "${TAG}" --notes-file notes.md
+
+  # release.yml prunes before the Mac's caches of the same release are saved.
+  prune-caches:
+    needs: [ci, build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/prune-caches.sh

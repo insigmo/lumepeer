@@ -152,6 +152,21 @@ install_macos() {
   ver="$(resolve_version)"
   release_json="$(fetch_release_json "${ver}")"
   url="$(printf '%s' "${release_json}" | asset_url "${dmg_pat}")"
+  # The Mac build joins a release some time after the rest (ADR 0210). Until
+  # then the newest stable release that has one is installed, unless a version
+  # was asked for by name.
+  if [ -z "${url}" ] && [ -z "${VERSION}" ]; then
+    url="$(
+      curl -fsSL -H "Accept: application/vnd.github+json" -H "Cache-Control: no-cache" \
+        "https://api.github.com/repos/${REPO}/releases?per_page=30" \
+        | awk '/"prerelease":/ { beta = /true/ } !beta' \
+        | asset_url "${dmg_pat}"
+    )"
+    if [ -n "${url}" ]; then
+      echo "The Mac build of ${ver} is not out yet; installing the one before it."
+      ver="$(basename "$(dirname "${url}")")"
+    fi
+  fi
   if [ -z "${url}" ]; then
     echo "No .dmg asset found for ${ver} in ${REPO} releases." >&2
     exit 1

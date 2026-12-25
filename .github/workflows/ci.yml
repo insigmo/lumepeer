@@ -5,11 +5,25 @@ name: ci
 # it here as well would build the whole matrix twice per push, so `master` is
 # left out of `push`; every other branch, every pull request and a manual run
 # still get it on their own.
+#
+# A release tests the Mac apart from the rest, so that it does not wait for
+# GitHub's Mac runners (ADR 0210): release.yml asks for `without-macos`, and
+# release-macos.yml for `macos` on the tag that came out of it. Every other
+# run has no such input and gets all the jobs.
 on:
   push:
     branches-ignore: [master]
   pull_request:
   workflow_call:
+    inputs:
+      platforms:
+        description: "all, without-macos or macos"
+        type: string
+        default: all
+      ref:
+        description: What the Mac jobs check out; the run's own commit when empty.
+        type: string
+        default: ""
   workflow_dispatch:
 
 env:
@@ -26,6 +40,7 @@ env:
 jobs:
   fmt:
     name: rustfmt
+    if: inputs.platforms != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +71,7 @@ jobs:
   # plain `cargo build` gives, and what a release would go back to.
   build:
     name: build (${{ matrix.os }}, ${{ matrix.part }}${{ matrix.features && ', h265' || '' }})
+    if: inputs.platforms != 'macos'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -69,10 +85,10 @@ jobs:
           - { os: windows-latest, part: test }
           - { os: windows-latest, part: clippy, features: lumepeer-desktop/h265 }
           - { os: windows-latest, part: test, features: lumepeer-desktop/h265 }
-          - { os: macos-latest, part: clippy, features: lumepeer-desktop/h265 }
-          - { os: macos-latest, part: test, features: lumepeer-desktop/h265 }
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -203,11 +219,27 @@ jobs:
         if: ${{ !cancelled() && runner.os != 'macOS' && matrix.part != 'clippy' }}
         run: 'cargo test --workspace --tests --features "${{ matrix.features }}" -- --ignored --test-threads=1 view::tests::'
 
+  # The same steps on a Mac, a job of its own so that a release can leave it to
+  # release-macos.yml.
+  build-macos:
+    name: build (${{ matrix.os }}, ${{ matrix.part }}${{ matrix.features && ', h265' || '' }})
+    if: inputs.platforms != 'without-macos'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, part: clippy, features: lumepeer-desktop/h265 }
+          - { os: macos-latest, part: test, features: lumepeer-desktop/h265 }
+    steps: *build-steps
+
   # The guest without a desktop under it (ADR 0201): what the browser and the
   # phone apps are built on has to keep compiling for them, and nothing else
   # here would notice a socket or a file slipping back in.
   guest:
     name: guest core (${{ matrix.target }})
+    if: inputs.platforms != 'macos'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -215,9 +247,10 @@ jobs:
         include:
           - { os: ubuntu-latest, target: wasm32-unknown-unknown }
           - { os: ubuntu-latest, target: aarch64-linux-android }
-          - { os: macos-latest, target: aarch64-apple-ios }
-    steps:
+    steps: &guest-steps
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       # By rustup, not by the toolchain action: `rust-toolchain.toml` picks the
       # toolchain these commands use, and the target has to be that one's.
       - run: rustup target add ${{ matrix.target }}
@@ -254,8 +287,19 @@ jobs:
       - if: matrix.target == 'wasm32-unknown-unknown'
         run: bash ci/build-web.sh
 
+  guest-ios:
+    name: guest core (${{ matrix.target }})
+    if: inputs.platforms != 'without-macos'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-ios }
+    steps: *guest-steps
+
   ui:
     name: ui (i18n + accessibility)
+    if: inputs.platforms != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -278,6 +322,7 @@ jobs:
 
   media:
     name: media backends (linux)
+    if: inputs.platforms != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -358,6 +403,7 @@ jobs:
 
   fuzz:
     name: fuzz targets build
+    if: inputs.platforms != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -369,6 +415,7 @@ jobs:
 
   supply-chain:
     name: audit, deny and SBOM
+    if: inputs.platforms != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

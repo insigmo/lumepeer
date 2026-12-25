@@ -16,6 +16,11 @@ name: release
 # release takes as long as the slower of the two rather than their sum. A
 # build whose `ci` goes red is simply thrown away.
 #
+# macOS is not part of this run (ADR 0210). GitHub's Mac runners are few, and a
+# release used to wait for them longer than for everything else together. The
+# `macos` job starts `release-macos.yml` on the published tag, which tests and
+# builds the Mac and adds it to the release, the manifest and the notes.
+#
 # A push that touches only documentation releases nothing: an update that
 # changes no byte of the app is still downloaded and installed by every
 # client. GitHub does not evaluate `paths-ignore` for tag pushes, so a `v*`
@@ -85,14 +90,17 @@ jobs:
           fi
           echo "proceed=true" >> "$GITHUB_OUTPUT"
 
-  # The whole of ci.yml — rustfmt, the three-OS clippy and test matrix, the
-  # Linux media backends, the UI suite, cargo audit/deny — on this commit.
+  # The whole of ci.yml but its Mac jobs — rustfmt, clippy and the tests on
+  # Windows and Linux, the Linux media backends, the UI suite, cargo
+  # audit/deny — on this commit. The Mac jobs run in release-macos.yml.
   # Until 2026-11-08 nothing here waited for it, and release after release went
   # out from a commit whose CI was red (v0.0.170 from 79887e6, for one).
   ci:
     needs: [guard]
     if: needs.guard.outputs.proceed == 'true'
     uses: ./.github/workflows/ci.yml
+    with:
+      platforms: without-macos
     permissions:
       contents: read
 
@@ -285,258 +293,15 @@ jobs:
             os: windows-11-arm
             target: aarch64-pc-windows-msvc
             features: capture-windows,encode-mf,encode-mf-zero-copy,encode-aom,h265
-          - name: macos-arm64
-            os: macos-15
-            target: aarch64-apple-darwin
-            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
-          - name: macos-amd64
-            os: macos-15
-            target: x86_64-apple-darwin
-            features: capture-screencapturekit,encode-videotoolbox,encode-aom,audio-capture-screencapturekit,audio-playout-coreaudio,h265
-            nasm: true
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          # libpipewire/libclang are what the capture-portal feature needs:
-          # `pipewire-sys` links libpipewire-0.3 and generates its bindings
-          # with bindgen, so both the library and libclang have to be here or
-          # the Linux rows of this matrix fail to build (ADR 0039). libva-dev
-          # is for encode-vaapi-zero-copy: `cros-libva` links libva and libva-drm.
-          # nasm assembles libaom's x86 kernels (encode-aom; ADR 0141), whose
-          # build fails without it.
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev rpm libpipewire-0.3-dev libclang-dev libva-dev nasm
-      # The Windows image has no nasm. libaom's build refuses to go on
-      # without one (ADR 0141).
-      - name: Install nasm
-        if: matrix.nasm && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm --no-progress -y
-            "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-      # Nor has the Mac image, and the x86-64 Mac row assembles libaom's x86
-      # kernels on an Apple silicon runner (ADR 0162): Homebrew's nasm writes
-      # x86-64 Mach-O wherever it runs.
-      - name: Install nasm
-        if: matrix.nasm && runner.os == 'macOS'
-        run: brew install nasm
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-      # The tag does not exist yet (`version` pushes it once `ci` is green), so
-      # the row stamps the planned version into this commit itself — the edit
-      # `version` commits.
-      - name: Stamp the planned version
-        if: needs.plan.outputs.bump == 'true'
-        run: node ci/bump-version.mjs "${{ needs.plan.outputs.version }}"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      # rust-toolchain.toml pins a specific channel, which shadows the
-      # `stable` toolchain the action above installed as soon as cargo runs
-      # inside this repo — so its `targets:` add lands on the wrong
-      # toolchain for any job whose target isn't the runner's native arch
-      # (only macos-amd64 today). Adding it again here targets whichever
-      # toolchain actually resolves for this directory.
-      - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-      # libaom is built once per source and compiler, then copied from here
-      # (ADR 0184). `rust-cache` never keeps it: its crate is a workspace one.
-      - id: image
-        shell: bash
-        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cargo/lumepeer-libaom
-          key: libaom-${{ matrix.target }}-${{ steps.image.outputs.version }}-${{ hashFiles('crates/aom-sys/build.rs', 'crates/aom-sys/libaom/**') }}
-      - run: npm install
-        working-directory: apps/desktop
-      # tauri-build validates `externalBin` at compile time: the sidecar must
-      # exist as binaries/lumepeer-decoder-worker-<target-triple><exe> before
-      # lumepeer-desktop builds. The directory is gitignored (build artifact),
-      # so CI produces it here from the same source tree — same recipe as the
-      # ci.yml build job, except it stages from a --target release build so
-      # the macos-amd64 job on arm64 hardware bundles an x86_64 worker.
-      - name: Build the sidecars for this target
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            Windows) EXE=.exe ;;
-            *) EXE= ;;
-          esac
-          # `lumepeer-service` is the privileged helper of ADR 0043 and
-          # `lumepeer-terminal-worker` the unelevated pseudo-console of
-          # ADR 0102. Both are staged for every target because `externalBin`
-          # is not per-platform; off Windows each exits with an explanation,
-          # because there is no privileged action there for a daemon to hold
-          # and no drop there for a worker to be on the far side of.
-          # `lumepeer-cli` is the command line of ADR 0194, useful everywhere.
-          mkdir -p apps/desktop/src-tauri/binaries
-          # One invocation, so what they share is built once and in parallel.
-          cargo build --release --target ${{ matrix.target }} -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-cli
-          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
-            cp "target/${{ matrix.target }}/release/${BIN}${EXE}"                "apps/desktop/src-tauri/binaries/${BIN}-${{ matrix.target }}${EXE}"
-          done
-      # macOS files a Screen Recording or Accessibility grant against the
-      # bundle's designated requirement. An unsigned bundle (x86_64) or a
-      # linker-signed one (arm64) has none that outlives the build, so after
-      # every update "Lumepeer" stayed switched on in System Settings while
-      # macOS refused the new binary and asked again (ADR 0128). Every release
-      # is signed by the same self-signed certificate from the repository
-      # secrets instead; see ci/import-macos-signing-cert.sh. Once the owner
-      # holds an Apple Developer ID (docs/release-readiness/OWNER-TODO.md) its
-      # secrets take over, and with an App Store Connect key the bundle is
-      # notarized too (ADR 0176).
-      - name: Import the macOS signing certificate
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          P12: ${{ secrets.MACOS_SIGNING_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
-          DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
-          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
-          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: bash ci/import-macos-signing-cert.sh
-      # The legal texts (ADR 0175). `tauri build` renders them again in its
-      # beforeBuildCommand, notices included; this earlier pass is only so the
-      # copyright file `--config` names below exists before the CLI starts.
-      - name: Render the legal texts
-        shell: bash
-        run: node ci/render-legal.mjs --no-notices
-      # Authenticode (ADR 0176): with the secrets of one provider set, this
-      # adds a signCommand to the config above and Tauri signs the app, every
-      # sidecar and both installers; without them the row builds unsigned, as
-      # it always has. Which secrets, and where they come from:
-      # docs/release-readiness/OWNER-TODO.md.
-      - name: Set up Windows code signing
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          ES_USERNAME: ${{ secrets.ES_USERNAME }}
-          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
-          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
-          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
-        run: ./ci/setup-windows-signing.ps1
-      # Build only: with no `tagName` tauri-action uploads nothing. The bundles
-      # go to `publish` as a workflow artifact (the last step of this row),
-      # because the tag they belong to does not exist until `ci` is green.
-      - uses: tauri-apps/tauri-action@v0
-        id: bundle
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Our own relay, compiled in as the default every session falls back
-          # to instead of n0's public fleet (ADR 0177). A repository variable,
-          # not a secret: the URL is in every binary anyway. Unset, the build
-          # keeps n0's relays.
-          LUMEPEER_DEFAULT_RELAY_URL: ${{ vars.LUMEPEER_RELAY_URL }}
-          # The signCommand reads its credentials from the environment Tauri
-          # runs it in.
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ES_USERNAME: ${{ secrets.ES_USERNAME }}
-          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
-          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
-          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
-        with:
-          projectPath: apps/desktop
-          args: --target ${{ matrix.target }} --features ${{ matrix.features }} --config src-tauri/legal/tauri.legal.json
-      # ADR 0141: the build already refuses to go on without nasm, and
-      # checks libaom configured its x86 kernels. This is the other end: the
-      # machine code nasm assembled is in the executable that ships. Run
-      # whether or not the upload above needed its retry; it reads only what
-      # the build left on disk.
-      - name: Check the binary carries libaom's assembly
-        if: matrix.aom && !cancelled()
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            Windows) EXE=.exe ;;
-            *) EXE= ;;
-          esac
-          PYTHON="$(command -v python3 || command -v python)"
-          "${PYTHON}" ci/find-libaom-asm.py \
-            "target/${{ matrix.target }}/release/build/lumepeer-aom-sys-*/out/build" \
-            "target/${{ matrix.target }}/release/lumepeer-desktop${EXE}"
-      # ADR 0149: libopus comes out optimised on Windows only because the
-      # runner has ninja, and the build script stops a release build without
-      # it. This reads what the build left: the Release flags of every
-      # CMake-built library, libaom's included where it is built (ADR 0146).
-      - name: Check the CMake-built libraries are optimised
-        if: '!cancelled()'
-        shell: bash
-        run: |
-          BUILD="target/${{ matrix.target }}/release/build"
-          DIRS=("${BUILD}/opusic-sys-*/out/build" "${BUILD}/lumepeer-aom-sys-*/out/build")
-          PYTHON="$(command -v python3 || command -v python)"
-          "${PYTHON}" ci/check-cmake-optimised.py "${DIRS[@]}"
-      # ADR 0190: H.265 comes from the machine (Media Foundation, VideoToolbox, the
-      # GPU, the WebView), never from a codec this release carries. `deny.toml` bans
-      # the crates; this reads the executables and libraries that go into the
-      # installers, on every row.
-      - name: Check no H.265 codec library ships
-        if: '!cancelled()'
-        shell: bash
-        run: |
-          PYTHON="$(command -v python3 || command -v python)"
-          "${PYTHON}" ci/check-no-hevc-codec.py \
-            target/${{ matrix.target }}/release/lumepeer-* \
-            target/${{ matrix.target }}/release/*.dll \
-            target/${{ matrix.target }}/release/*.so* \
-            target/${{ matrix.target }}/release/*.dylib \
-            apps/desktop/src-tauri/binaries
-      # The Authenticode counterpart: every executable and installer of a
-      # signing row must verify under the default policy Windows applies.
-      - name: Check the Windows signatures
-        if: runner.os == 'Windows' && env.LUMEPEER_WINDOWS_SIGNING != '' && !cancelled()
-        shell: pwsh
-        run: |
-          $bundle = "target/${{ matrix.target }}/release/bundle"
-          $installers = @(Get-ChildItem "$bundle/nsis/*-setup.exe", "$bundle/msi/*.msi")
-          # What ships, not what the build left lying around: unpack the MSI
-          # (an administrative install only extracts) and check every program
-          # in it, the app and each sidecar.
-          $msi = $installers | Where-Object Extension -eq '.msi' | Select-Object -First 1
-          $unpacked = Join-Path $env:RUNNER_TEMP 'msi-contents'
-          Start-Process msiexec -Wait -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpacked`""
-          $programs = @(Get-ChildItem -Path $unpacked -Recurse -Filter *.exe)
-          if ($programs.Count -lt 5) { throw "the MSI holds $($programs.Count) programs; expected the app and four sidecars" }
-          ./ci/sign-windows.ps1 -Verify @($installers.FullName + $programs.FullName)
-      # The build signs silently or not at all, so the row says which it was:
-      # a bundle whose requirement names no certificate would lose every
-      # grant again on the next update (ADR 0128).
-      - name: Check the macOS signature
-        if: runner.os == 'macOS'
-        shell: bash
-        run: bash ci/check-macos-signature.sh "target/${{ matrix.target }}/release/bundle/macos/Lumepeer.app"
-      # Collects what goes on the release page under the names it is published
-      # with, for `publish` to upload once the tag exists.
-      - name: Stage the bundles
-        run: node ci/stage-bundles.mjs "${{ matrix.target }}" "target/${{ matrix.target }}/release/bundle"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bundles-${{ matrix.target }}
-          path: release-upload/*
-          if-no-files-found: error
-          # Installers are compressed already.
-          compression-level: 0
-          retention-days: 7
+    uses: ./.github/workflows/bundle.yml
+    with:
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      features: ${{ matrix.features }}
+      nasm: ${{ matrix.nasm || false }}
+      aom: ${{ matrix.aom || false }}
+      version: ${{ needs.plan.outputs.bump == 'true' && needs.plan.outputs.version || '' }}
+    secrets: inherit
 
   # The application for Android phones and tablets (ADR 0202): one APK for
   # arm64, signed with the key that every release has to share, because Android
@@ -617,6 +382,7 @@ jobs:
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: bundles-*
@@ -639,22 +405,7 @@ jobs:
               --title "Lumepeer ${TAG}" --notes "" ${PRERELEASE} || exit 1
           fi
 
-          for FILE in release-upload/*; do
-            NAME="$(basename "${FILE}")"
-            for ATTEMPT in 1 2 3 4 5; do
-              if gh release upload "${TAG}" "${FILE}" --repo "${GITHUB_REPOSITORY}" --clobber; then
-                echo "uploaded ${NAME}"
-                break
-              fi
-              if [[ "${ATTEMPT}" -eq 5 ]]; then
-                echo "::error::giving up on ${NAME} after ${ATTEMPT} attempts" >&2
-                exit 1
-              fi
-              DELAY=$((ATTEMPT * 30))
-              echo "attempt ${ATTEMPT} on ${NAME} failed, retrying in ${DELAY}s"
-              sleep "${DELAY}"
-            done
-          done
+          bash ci/upload-release-assets.sh "${TAG}" release-upload/*
 
   # The updater manifest of ADR 0042, written once by one job rather than
   # merged into by all six build rows — see the `includeUpdaterJson: false`
@@ -664,12 +415,15 @@ jobs:
   # failed to upload leaves its `.sig` missing and fails this job out loud. A
   # manifest that is quietly short one platform is worse than no manifest:
   # clients on that platform would simply never be offered the update, with
-  # nothing anywhere saying so.
+  # nothing anywhere saying so. The Mac's entries are the exception, and a
+  # short-lived one: release-macos.yml adds them. Until it has, a Mac client
+  # finds no entry for itself, which it reports as no update.
   manifest:
     needs: [guard, version, publish]
     if: needs.guard.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - name: Assemble and publish latest.json
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
@@ -677,10 +431,6 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          mkdir sigs && cd sigs
-          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern '*.sig'
-
           # <updater platform key>=<asset the updater downloads for it>. The
           # unsuffixed key is the bundle the plugin takes when the client does
           # not ask for a format by name: the AppImage on Linux and the .msi on
@@ -701,26 +451,9 @@ jobs:
             "windows-aarch64=Lumepeer_${VERSION}_arm64_en-US.msi"
             "windows-aarch64-msi=Lumepeer_${VERSION}_arm64_en-US.msi"
             "windows-aarch64-nsis=Lumepeer_${VERSION}_arm64-setup.exe"
-            "darwin-x86_64=Lumepeer_x64.app.tar.gz"
-            "darwin-x86_64-app=Lumepeer_x64.app.tar.gz"
-            "darwin-aarch64=Lumepeer_aarch64.app.tar.gz"
-            "darwin-aarch64-app=Lumepeer_aarch64.app.tar.gz"
           )
 
-          PLATFORMS=$(jq -n '{}')
-          for ENTRY in "${ENTRIES[@]}"; do
-            KEY="${ENTRY%%=*}"
-            ASSET="${ENTRY#*=}"
-            if [[ ! -f "${ASSET}.sig" ]]; then
-              echo "::error::${TAG} has no ${ASSET}.sig — the build row that produces ${ASSET} did not upload it, so ${KEY} would be missing from the manifest" >&2
-              exit 1
-            fi
-            PLATFORMS=$(jq \
-              --arg key "${KEY}" \
-              --arg signature "$(cat "${ASSET}.sig")" \
-              --arg url "${BASE}/${ASSET}" \
-              '.[$key] = {signature: $signature, url: $url}' <<<"${PLATFORMS}")
-          done
+          PLATFORMS="$(bash ci/manifest-platforms.sh "${TAG}" "${ENTRIES[@]}")"
 
           # ADR 0190: the update channel's word about H.265 outlives the
           # release it was given in. It is carried over from the manifest the
@@ -782,7 +515,7 @@ jobs:
   # notes. This appends a downloads table (mirrors sarca's release.yml) once
   # every matrix row has uploaded its assets, so the release page links
   # straight to the installer for each platform instead of making people
-  # scroll the raw asset list.
+  # scroll the raw asset list. The Mac's row is filled in by release-macos.yml.
   release-notes:
     needs: [guard, version, publish]
     if: needs.guard.outputs.proceed == 'true'
@@ -799,6 +532,9 @@ jobs:
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           NOTES_FILE="$(mktemp)"
           gh release view "${TAG}" --json body -q '.body' > "${NOTES_FILE}"
+          # The newest stable release that has its Mac build already.
+          LAST_MAC="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq \
+            '[.[] | select(.prerelease | not) | select(any(.assets[]; .name | endswith(".dmg")))][0].tag_name // ""')"
 
           {
             echo ""
@@ -810,14 +546,33 @@ jobs:
             echo "| --- | --- |"
             echo "| [Lumepeer_${VERSION}_amd64.deb](${BASE_URL}/Lumepeer_${VERSION}_amd64.deb) | Linux x86_64 (.deb) |"
             echo "| [Lumepeer_${VERSION}_arm64.deb](${BASE_URL}/Lumepeer_${VERSION}_arm64.deb) | Linux aarch64 (.deb) |"
-            echo "| [Lumepeer_${VERSION}_x64.dmg](${BASE_URL}/Lumepeer_${VERSION}_x64.dmg) | macOS Intel (.dmg) |"
-            echo "| [Lumepeer_${VERSION}_aarch64.dmg](${BASE_URL}/Lumepeer_${VERSION}_aarch64.dmg) | macOS Apple Silicon (.dmg) |"
+            # release-macos.yml finds this row by its first cell and puts the
+            # two links in its place.
+            echo "| macOS (.dmg) | The links appear here once the Mac build is done${LAST_MAC:+; until then: [${LAST_MAC}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${LAST_MAC})} |"
             echo "| [Lumepeer_${VERSION}_x64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_x64-setup.exe) | Windows x86_64 (installer) |"
             echo "| [Lumepeer_${VERSION}_arm64-setup.exe](${BASE_URL}/Lumepeer_${VERSION}_arm64-setup.exe) | Windows ARM64 (installer) |"
             echo "| [Lumepeer_${VERSION}_arm64.apk](${BASE_URL}/Lumepeer_${VERSION}_arm64.apk) | Android 10 or later, arm64 (.apk), connecting only |"
           } >> "${NOTES_FILE}"
 
           gh release edit "${TAG}" --notes-file "${NOTES_FILE}"
+
+  # Hands the published release to the Mac build. It comes last, so the two
+  # never edit the manifest or the notes at the same time. The run is on the
+  # default branch rather than the tag, because a cache saved by a run on a
+  # tag is one no other run can read.
+  macos:
+    needs: [guard, version, beta-manifest, release-notes]
+    if: needs.guard.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Mac build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run release-macos.yml --repo "${GITHUB_REPOSITORY}" --ref "${BRANCH}" -f tag="${TAG}"
 
   # Every Cargo.lock change gives each job a new cache key, and the entry it
   # replaces stays until GitHub evicts something to stay under the 10 GB the
@@ -833,24 +588,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@v7
       - name: Delete superseded caches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          declare -A NEWEST
-          while IFS=$'\t' read -r ID KEY; do
-            KIND="${KEY%-*}"
-            KIND="${KIND%-*}"
-            if [[ -z "${NEWEST[${KIND}]:-}" ]]; then
-              NEWEST[${KIND}]="${KEY}"
-              continue
-            fi
-            echo "deleting ${KEY} (superseded by ${NEWEST[${KIND}]})"
-            gh cache delete "${ID}" --repo "${GITHUB_REPOSITORY}" || echo "::warning::could not delete ${KEY}"
-          done < <(gh cache list --repo "${GITHUB_REPOSITORY}" --ref refs/heads/master \
-                     --sort created_at --order desc --limit 500 --json id,key \
-                   | jq -r '.[] | [.id, .key] | @tsv')
-          gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage" \
-            --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1048576 | floor) MB"'
+        run: bash ci/prune-caches.sh

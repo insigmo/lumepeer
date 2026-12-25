@@ -1,0 +1,292 @@
+name: bundle
+
+# Builds the desktop bundles of one target and hands them over as the workflow
+# artifact `bundles-<target>`. Called once per row by release.yml (Windows and
+# Linux) and release-macos.yml (macOS), whose matrices say what each row is.
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      features:
+        type: string
+        required: true
+      nasm:
+        type: boolean
+        default: false
+      aom:
+        type: boolean
+        default: false
+      ref:
+        description: What to build; the calling run's own commit when empty.
+        type: string
+        default: ""
+      version:
+        description: Stamped into the tree before the build; nothing when empty.
+        type: string
+        default: ""
+
+# The same as release.yml's, which a called workflow does not inherit; the
+# reasons are written there.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CMAKE_POLICY_VERSION_MINIMUM: 3.5
+
+permissions:
+  contents: read
+
+jobs:
+  # `rust-cache` puts this job's id into its key: renaming it drops every
+  # row's cache.
+  build:
+    name: bundle
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # libpipewire/libclang are what the capture-portal feature needs:
+          # `pipewire-sys` links libpipewire-0.3 and generates its bindings
+          # with bindgen, so both the library and libclang have to be here or
+          # the Linux rows of this matrix fail to build (ADR 0039). libva-dev
+          # is for encode-vaapi-zero-copy: `cros-libva` links libva and libva-drm.
+          # nasm assembles libaom's x86 kernels (encode-aom; ADR 0141), whose
+          # build fails without it.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev rpm libpipewire-0.3-dev libclang-dev libva-dev nasm
+      # The Windows image has no nasm. libaom's build refuses to go on
+      # without one (ADR 0141).
+      - name: Install nasm
+        if: inputs.nasm && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --no-progress -y
+            "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      # Nor has the Mac image, and the x86-64 Mac row assembles libaom's x86
+      # kernels on an Apple silicon runner (ADR 0162): Homebrew's nasm writes
+      # x86-64 Mach-O wherever it runs.
+      - name: Install nasm
+        if: inputs.nasm && runner.os == 'macOS'
+        run: brew install nasm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      # In release.yml the tag does not exist yet (`version` pushes it once
+      # `ci` is green), so the row stamps the planned version into the commit
+      # itself — the edit `version` commits. A tag already carries it.
+      - name: Stamp the planned version
+        if: inputs.version != ''
+        run: node ci/bump-version.mjs "${{ inputs.version }}"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+      # rust-toolchain.toml pins a specific channel, which shadows the
+      # `stable` toolchain the action above installed as soon as cargo runs
+      # inside this repo — so its `targets:` add lands on the wrong
+      # toolchain for any job whose target isn't the runner's native arch
+      # (only macos-amd64 today). Adding it again here targets whichever
+      # toolchain actually resolves for this directory.
+      - run: rustup target add ${{ inputs.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ inputs.target }}
+      # libaom is built once per source and compiler, then copied from here
+      # (ADR 0184). `rust-cache` never keeps it: its crate is a workspace one.
+      - id: image
+        shell: bash
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/lumepeer-libaom
+          key: libaom-${{ inputs.target }}-${{ steps.image.outputs.version }}-${{ hashFiles('crates/aom-sys/build.rs', 'crates/aom-sys/libaom/**') }}
+      - run: npm install
+        working-directory: apps/desktop
+      # tauri-build validates `externalBin` at compile time: the sidecar must
+      # exist as binaries/lumepeer-decoder-worker-<target-triple><exe> before
+      # lumepeer-desktop builds. The directory is gitignored (build artifact),
+      # so CI produces it here from the same source tree — same recipe as the
+      # ci.yml build job, except it stages from a --target release build so
+      # the macos-amd64 job on arm64 hardware bundles an x86_64 worker.
+      - name: Build the sidecars for this target
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) EXE=.exe ;;
+            *) EXE= ;;
+          esac
+          # `lumepeer-service` is the privileged helper of ADR 0043 and
+          # `lumepeer-terminal-worker` the unelevated pseudo-console of
+          # ADR 0102. Both are staged for every target because `externalBin`
+          # is not per-platform; off Windows each exits with an explanation,
+          # because there is no privileged action there for a daemon to hold
+          # and no drop there for a worker to be on the far side of.
+          # `lumepeer-cli` is the command line of ADR 0194, useful everywhere.
+          mkdir -p apps/desktop/src-tauri/binaries
+          # One invocation, so what they share is built once and in parallel.
+          cargo build --release --target ${{ inputs.target }} -p lumepeer-decoder-worker -p lumepeer-service -p lumepeer-terminal-worker -p lumepeer-cli
+          for BIN in lumepeer-decoder-worker lumepeer-service lumepeer-terminal-worker lumepeer-cli; do
+            cp "target/${{ inputs.target }}/release/${BIN}${EXE}"                "apps/desktop/src-tauri/binaries/${BIN}-${{ inputs.target }}${EXE}"
+          done
+      # macOS files a Screen Recording or Accessibility grant against the
+      # bundle's designated requirement. An unsigned bundle (x86_64) or a
+      # linker-signed one (arm64) has none that outlives the build, so after
+      # every update "Lumepeer" stayed switched on in System Settings while
+      # macOS refused the new binary and asked again (ADR 0128). Every release
+      # is signed by the same self-signed certificate from the repository
+      # secrets instead; see ci/import-macos-signing-cert.sh. Once the owner
+      # holds an Apple Developer ID (docs/release-readiness/OWNER-TODO.md) its
+      # secrets take over, and with an App Store Connect key the bundle is
+      # notarized too (ADR 0176).
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash ci/import-macos-signing-cert.sh
+      # The legal texts (ADR 0175). `tauri build` renders them again in its
+      # beforeBuildCommand, notices included; this earlier pass is only so the
+      # copyright file `--config` names below exists before the CLI starts.
+      - name: Render the legal texts
+        shell: bash
+        run: node ci/render-legal.mjs --no-notices
+      # Authenticode (ADR 0176): with the secrets of one provider set, this
+      # adds a signCommand to the config above and Tauri signs the app, every
+      # sidecar and both installers; without them the row builds unsigned, as
+      # it always has. Which secrets, and where they come from:
+      # docs/release-readiness/OWNER-TODO.md.
+      - name: Set up Windows code signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+        run: ./ci/setup-windows-signing.ps1
+      # Build only: with no `tagName` tauri-action uploads nothing. The bundles
+      # go to `publish` as a workflow artifact (the last step of this row),
+      # because the tag they belong to does not exist until `ci` is green.
+      - uses: tauri-apps/tauri-action@v0
+        id: bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Our own relay, compiled in as the default every session falls back
+          # to instead of n0's public fleet (ADR 0177). A repository variable,
+          # not a secret: the URL is in every binary anyway. Unset, the build
+          # keeps n0's relays.
+          LUMEPEER_DEFAULT_RELAY_URL: ${{ vars.LUMEPEER_RELAY_URL }}
+          # The signCommand reads its credentials from the environment Tauri
+          # runs it in.
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          ES_USERNAME: ${{ secrets.ES_USERNAME }}
+          ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+          ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+          ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+        with:
+          projectPath: apps/desktop
+          args: --target ${{ inputs.target }} --features ${{ inputs.features }} --config src-tauri/legal/tauri.legal.json
+      # ADR 0141: the build already refuses to go on without nasm, and
+      # checks libaom configured its x86 kernels. This is the other end: the
+      # machine code nasm assembled is in the executable that ships. Run
+      # whether or not the upload above needed its retry; it reads only what
+      # the build left on disk.
+      - name: Check the binary carries libaom's assembly
+        if: inputs.aom && !cancelled()
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) EXE=.exe ;;
+            *) EXE= ;;
+          esac
+          PYTHON="$(command -v python3 || command -v python)"
+          "${PYTHON}" ci/find-libaom-asm.py \
+            "target/${{ inputs.target }}/release/build/lumepeer-aom-sys-*/out/build" \
+            "target/${{ inputs.target }}/release/lumepeer-desktop${EXE}"
+      # ADR 0149: libopus comes out optimised on Windows only because the
+      # runner has ninja, and the build script stops a release build without
+      # it. This reads what the build left: the Release flags of every
+      # CMake-built library, libaom's included where it is built (ADR 0146).
+      - name: Check the CMake-built libraries are optimised
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          BUILD="target/${{ inputs.target }}/release/build"
+          DIRS=("${BUILD}/opusic-sys-*/out/build" "${BUILD}/lumepeer-aom-sys-*/out/build")
+          PYTHON="$(command -v python3 || command -v python)"
+          "${PYTHON}" ci/check-cmake-optimised.py "${DIRS[@]}"
+      # ADR 0190: H.265 comes from the machine (Media Foundation, VideoToolbox, the
+      # GPU, the WebView), never from a codec this release carries. `deny.toml` bans
+      # the crates; this reads the executables and libraries that go into the
+      # installers, on every row.
+      - name: Check no H.265 codec library ships
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          PYTHON="$(command -v python3 || command -v python)"
+          "${PYTHON}" ci/check-no-hevc-codec.py \
+            target/${{ inputs.target }}/release/lumepeer-* \
+            target/${{ inputs.target }}/release/*.dll \
+            target/${{ inputs.target }}/release/*.so* \
+            target/${{ inputs.target }}/release/*.dylib \
+            apps/desktop/src-tauri/binaries
+      # The Authenticode counterpart: every executable and installer of a
+      # signing row must verify under the default policy Windows applies.
+      - name: Check the Windows signatures
+        if: runner.os == 'Windows' && env.LUMEPEER_WINDOWS_SIGNING != '' && !cancelled()
+        shell: pwsh
+        run: |
+          $bundle = "target/${{ inputs.target }}/release/bundle"
+          $installers = @(Get-ChildItem "$bundle/nsis/*-setup.exe", "$bundle/msi/*.msi")
+          # What ships, not what the build left lying around: unpack the MSI
+          # (an administrative install only extracts) and check every program
+          # in it, the app and each sidecar.
+          $msi = $installers | Where-Object Extension -eq '.msi' | Select-Object -First 1
+          $unpacked = Join-Path $env:RUNNER_TEMP 'msi-contents'
+          Start-Process msiexec -Wait -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpacked`""
+          $programs = @(Get-ChildItem -Path $unpacked -Recurse -Filter *.exe)
+          if ($programs.Count -lt 5) { throw "the MSI holds $($programs.Count) programs; expected the app and four sidecars" }
+          ./ci/sign-windows.ps1 -Verify @($installers.FullName + $programs.FullName)
+      # The build signs silently or not at all, so the row says which it was:
+      # a bundle whose requirement names no certificate would lose every
+      # grant again on the next update (ADR 0128).
+      - name: Check the macOS signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash ci/check-macos-signature.sh "target/${{ inputs.target }}/release/bundle/macos/Lumepeer.app"
+      # Collects what goes on the release page under the names it is published
+      # with, for `publish` to upload once the tag exists.
+      - name: Stage the bundles
+        run: node ci/stage-bundles.mjs "${{ inputs.target }}" "target/${{ inputs.target }}/release/bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles-${{ inputs.target }}
+          path: release-upload/*
+          if-no-files-found: error
+          # Installers are compressed already.
+          compression-level: 0
+          retention-days: 7

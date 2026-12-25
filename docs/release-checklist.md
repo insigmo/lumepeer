@@ -34,16 +34,16 @@ release gate: it is tooling that runs the moment the hardware exists.
 
 `.github/workflows/release.yml` builds and publishes on every push to
 `master` that changes more than documentation, on a manual `v*` tag push and
-on `workflow_dispatch`. Its jobs run in this order, and each needs the one
-before it:
+on `workflow_dispatch`. It covers Windows, Linux and Android; the Mac follows
+in a run of its own (step 5; ADR 0210). Its jobs run in this order, and each
+needs the one before it:
 
 1. `guard` skips the workflow's own version-bump commit.
-2. `ci` runs the whole of `.github/workflows/ci.yml` on the same commit
-   (`workflow_call`): rustfmt; the `build` matrix, which runs
+2. `ci` runs `.github/workflows/ci.yml` without its Mac jobs on the same
+   commit (`workflow_call`): rustfmt; the `build` matrix, which runs
    `cargo clippy --workspace --all-targets -- -D warnings` and
-   `cargo test --workspace` on `ubuntu-26.04`, `windows-latest` and
-   `macos-latest`; the Linux media backends under Xvfb; the UI suite and IPC
-   contract; the fuzz targets build; and `cargo audit`, `cargo deny check`
+   `cargo test --workspace` on `ubuntu-26.04` and `windows-latest`; the Linux
+   media backends under Xvfb; the UI suite and IPC contract; the fuzz targets build; and `cargo audit`, `cargo deny check`
    and the SBOM.
 3. `version` needs `ci`, so a red or cancelled CI skips it, and with it
    everything below: no tag, no version commit, no release. It computes the
@@ -55,10 +55,19 @@ before it:
    `GITHUB_TOKEN` (no PAT needed — GitHub does not let that token's own
    pushes retrigger workflows, so this can't loop).
 4. `build` runs the platform matrix — Linux amd64/arm64 (`.deb` + `.rpm`,
-   `tauri.conf.json`'s `bundle.targets = "all"`), Windows amd64/arm64 (NSIS +
-   MSI) and macOS arm64/x86-64 (`.dmg`) — each publishing straight to that
-   tag's GitHub Release via `tauri-action`; `manifest`, `beta-manifest` and
+   `tauri.conf.json`'s `bundle.targets = "all"`) and Windows amd64/arm64 (NSIS +
+   MSI), through `.github/workflows/bundle.yml`; `publish` puts the files on
+   that tag's GitHub Release, and `manifest`, `beta-manifest` and
    `release-notes` follow it.
+5. `macos` starts `.github/workflows/release-macos.yml` on the published tag.
+   That run does the Mac half of `ci.yml`, builds arm64 and x86-64 (`.dmg`),
+   and only when both are green adds the files to the release, their entries
+   to `latest.json` and `beta.json`, and the links to the downloads table.
+
+A red Mac run leaves the release without a Mac build and stops nothing else:
+look at `gh run list --workflow release-macos.yml` after a release. To try
+again on the same tag, re-run its failed jobs or start it by hand:
+`gh workflow run release-macos.yml -f tag=vX.Y.Z`.
 
 `install.sh` / `install.ps1` at the repo root pull the matching asset from
 the latest (or a pinned) release and install it with the platform's native
@@ -74,7 +83,8 @@ a `v*` tag always releases.
 and manual runs. A push to `master` runs it only inside `release.yml`, so its
 results for a `master` commit are in that commit's `release` run
 (`gh run list --branch master --workflow release.yml`), as jobs named
-`ci / …`. A docs-only push to `master` runs neither.
+`ci / …`, and its Mac results in the `release-macos` run of the tag. A
+docs-only push to `master` runs neither.
 
 Windows/Linux ARM64 build **natively** on GitHub's `windows-11-arm` /
 `ubuntu-26.04-arm` hosted runners, not cross-compiled, so no extra linker
@@ -150,7 +160,8 @@ exist; `docs/release-readiness/OWNER-TODO.md` says how to get them.
 ### Every release
 
 - [ ] The release carries `latest.json` alongside the bundles, and its
-      `platforms` map holds an entry per built target with a `signature`.
+      `platforms` map holds an entry per built target with a `signature`: the
+      `darwin-*` ones once the `release-macos` run of the tag is green.
 - [ ] Install the **previous** version from its own release, then run
       "Check for updates" in the client: it offers the new version, installs
       it, and the restarted client reports the new version.
