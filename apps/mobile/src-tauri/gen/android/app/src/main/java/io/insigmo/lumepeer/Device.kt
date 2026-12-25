@@ -1,8 +1,10 @@
 package io.insigmo.lumepeer
 
+import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore.Downloads
 import android.provider.MediaStore.MediaColumns
@@ -14,8 +16,11 @@ import android.webkit.MimeTypeMap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -46,8 +51,34 @@ class KeepArgs {
 }
 
 /** The Android half of `device.rs`. */
-@TauriPlugin
+@TauriPlugin(
+  permissions = [
+    Permission(strings = [Manifest.permission.ACCESS_LOCAL_NETWORK], alias = Device.LOCAL_NETWORK),
+  ],
+)
 class Device(private val activity: Activity) : Plugin(activity) {
+  /**
+   * Asks whether computers on this network may be reached. Android 17 throws
+   * the packets away without a word until the person says yes; before it there
+   * is nothing to ask.
+   */
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT < LOCAL_NETWORK_SINCE ||
+      getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED
+    ) {
+      invoke.resolve(JSObject().apply { put("allowed", true) })
+    } else {
+      requestPermissionForAlias(LOCAL_NETWORK, invoke, "localNetworkAnswered")
+    }
+  }
+
+  @PermissionCallback
+  fun localNetworkAnswered(invoke: Invoke) {
+    val allowed = getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED
+    invoke.resolve(JSObject().apply { put("allowed", allowed) })
+  }
+
   @Command
   fun keepAwake(invoke: Invoke) {
     val on = invoke.parseArgs(SwitchArgs::class.java).on
@@ -170,10 +201,12 @@ class Device(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  private companion object {
-    const val SEAL = "lumepeer-identity"
-    const val CIPHER = "AES/GCM/NoPadding"
-    const val NONCE_BYTES = 12
-    const val TAG_BITS = 128
+  internal companion object {
+    const val LOCAL_NETWORK = "localNetwork"
+    private const val LOCAL_NETWORK_SINCE = 37
+    private const val SEAL = "lumepeer-identity"
+    private const val CIPHER = "AES/GCM/NoPadding"
+    private const val NONCE_BYTES = 12
+    private const val TAG_BITS = 128
   }
 }

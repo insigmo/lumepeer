@@ -23,6 +23,8 @@ code="$(head -1 "${out}/code.txt")"
 [ -n "${code}" ] || { echo "no host"; cat "${out}/host.log"; exit 1; }
 
 adb install -r "${apk}"
+# The system's question is the person's to answer; older ones have none.
+adb shell pm grant "${app}" android.permission.ACCESS_LOCAL_NETWORK || true
 adb logcat -c
 # As a link opens it: the invite is in the form before anything is touched.
 adb shell am start -W -a android.intent.action.VIEW -d "'lumepeer://c#${code}'" "${app}"

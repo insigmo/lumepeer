@@ -114,6 +114,9 @@ pub(crate) async fn connect(
     InviteTicket::from_code(&code)
         .and_then(|ticket| ticket.verify_issuer())
         .map_err(refused)?;
+    // iOS asks by itself, at the first packet (`Info.ios.plist`).
+    #[cfg(target_os = "android")]
+    app.state::<device::Device>().local_network().await;
     let (endpoint, direct) = guests.endpoint(&app).await.map_err(refused)?;
     let (session, events, Media { picture, audio }) = join(Join {
         endpoint,

@@ -80,6 +80,23 @@ impl Device {
             .map_err(|error| error.to_string())
     }
 
+    /// Has the system ask the person whether computers on this network may be
+    /// reached. A no still leaves the way over the internet.
+    #[cfg(target_os = "android")]
+    pub(crate) async fn local_network(&self) {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            allowed: bool,
+        }
+        match self.call::<Answer>("localNetwork", ()).await {
+            Ok(Answer { allowed: true }) => {}
+            Ok(Answer { allowed: false }) => {
+                tracing::warn!("not allowed on the local network: a computer there may not answer");
+            }
+            Err(error) => tracing::warn!(%error, "could not ask about the local network"),
+        }
+    }
+
     /// An iPhone keeps its status bar: the page takes what is under it.
     #[cfg(target_os = "ios")]
     #[allow(clippy::unused_async, reason = "Android waits for its answer")]
