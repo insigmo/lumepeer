@@ -70,6 +70,10 @@ final class Recorder {
             url = to
         }
         event("система \(ProcessInfo.processInfo.operatingSystemVersionString), \(Self.model())")
+        // Whoever signs the application again may drop it, and then the stream
+        // ends in the background for a reason that is not the phone's.
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        event(modes.contains("screen-capture") ? "показ в фоне разрешён" : "ОШИБКА УСТАНОВКИ: показ в фоне не разрешён, замер не годится")
         // A queue of its own: a beat that comes late means that the process did
         // not run, not that an encode was slow.
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "pulse", qos: .userInteractive))

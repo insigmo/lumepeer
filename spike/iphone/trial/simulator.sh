@@ -34,6 +34,7 @@ cp ~/Library/Logs/DiagnosticReports/Trial* seen/ 2>/dev/null || true
 cat seen/err.txt || true
 cp "$seen"/trial-*.txt seen/
 cat seen/trial-*.txt
+grep -q "показ в фоне разрешён" seen/trial-*.txt
 grep -q "кодировщик отказал" seen/trial-*.txt
 grep -q "открыт заново и работает" seen/trial-*.txt
 grep -q "закодировано [1-9]" seen/trial-*.txt
