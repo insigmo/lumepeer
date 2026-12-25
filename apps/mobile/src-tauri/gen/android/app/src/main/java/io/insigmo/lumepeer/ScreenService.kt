@@ -234,6 +234,9 @@ class ScreenService : Service() {
   /** The question whether to let a guest in, beside the other one. */
   private fun askedNote(label: String, name: String): Notification =
     note(ASKED, NotificationManager.IMPORTANCE_HIGH, name, text("asked"))
+      // While a screen is shown, Android 15 and later blank every notification
+      // but that of the showing itself and those that say they are public.
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
       .addAction(answer("deny", label, Phone.NO))
       .addAction(answer("view", label, Phone.VIEW))
       .apply { if (hands) addAction(answer("allow", label, Phone.CONTROL)) }

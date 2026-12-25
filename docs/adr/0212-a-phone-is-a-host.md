@@ -73,7 +73,9 @@ it.
 
 **The question has a notification of its own.** The other one, with "Stop", is
 there for as long as the screen is shown. Android 14 lets a person wipe it away;
-it then comes back.
+it then comes back. The question is marked public: Android 15 and later blank all
+other notifications while a screen is shown, its buttons included, and whoever
+looks at the screen is not in yet.
 
 **Control is given only while something performs it.** With the accessibility
 service off a guest that was allowed full control gets the picture and no input,
@@ -191,6 +193,8 @@ The same day and phone, with an application built for release and the same guest
 
 Not yet:
 
+- Answering from the question's own notification. On this phone, too, it was blank
+  before it was marked public, and guests were let in from the application.
 - That Play Protect lets the application without the service in.
 - The address next door with a VPN on, on the phone itself: it is only tested as
   a function.
