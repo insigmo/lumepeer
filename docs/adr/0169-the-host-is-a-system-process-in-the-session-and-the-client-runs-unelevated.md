@@ -264,6 +264,9 @@ effect of the client starting.
   device-password entry there re-trusts it.
 - The consent prompt is a plain system dialog, not the Braun window
   (ADR 0168), because nothing that only looks like it is safe in that place.
+  Since 2026-12-25 it offers "Allow" (full control), "View only" and "Deny" to
+  every guest, as the old window did. Before, full control was offered only to a
+  guest that asked for it, and every guest asks to watch.
 - Changing the access policy takes a UAC prompt at the moment of the change.
 - The ADR 0114 injector worker and `OP_INJECT_DESKTOP` lose their caller in a
   release build, where the client never hosts and the session host injects

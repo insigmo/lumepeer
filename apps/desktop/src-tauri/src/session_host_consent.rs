@@ -39,9 +39,9 @@ use lumepeer_runtime::network::{
 use lumepeer_service::consent_dialog::{self, Outcome, Question};
 use lumepeer_service::host_channel_protocol::Widening;
 
-/// The button that says yes: the role asked for, or the widening.
+/// The button that says yes: full control, the terminal, or the widening.
 const ID_ALLOW: i32 = 1001;
-/// The button that lets a guest that asked for control watch instead.
+/// The button that lets a guest watch and nothing more.
 const ID_VIEW_ONLY: i32 = 1002;
 /// The button that says no, and the one Enter presses.
 const ID_DENY: i32 = 1003;
@@ -87,17 +87,13 @@ struct Texts {
     id: &'static str,
     asks_for: &'static str,
     unknown: &'static str,
-    view_only: &'static str,
-    control_limited: &'static str,
-    full_control: &'static str,
     terminal: &'static str,
     about_full_control: &'static str,
     about_terminal: &'static str,
     about_secure_desktop_input: &'static str,
     about_trust: &'static str,
     allow: &'static str,
-    allow_view: &'static str,
-    allow_full: &'static str,
+    view_only: &'static str,
     allow_terminal: &'static str,
     deny: &'static str,
     remember: &'static str,
@@ -115,12 +111,9 @@ static EN: Texts = Texts {
     id: "ID",
     asks_for: "Asks for",
     unknown: "unknown",
-    view_only: "view only",
-    control_limited: "limited control",
-    full_control: "full control",
     terminal: "a terminal",
-    about_full_control: "Full control is the keyboard and mouse, the clipboard and files, \
-                         and answering administrator (UAC) prompts and the lock screen.",
+    about_full_control: "\"Allow\" is full control: the keyboard and mouse, the clipboard and \
+                         files, and answering administrator (UAC) prompts and the lock screen.",
     about_terminal: "A terminal is a command line on this computer, with no picture of the \
                      screen and no keyboard or mouse.",
     about_secure_desktop_input: "They will be able to approve programs that ask for \
@@ -128,8 +121,7 @@ static EN: Texts = Texts {
     about_trust: "A trusted device may sign in with this computer's device password without \
                   asking you. You can take this back in the address book.",
     allow: "Allow",
-    allow_view: "Allow view only",
-    allow_full: "Allow full control",
+    view_only: "View only",
     allow_terminal: "Allow terminal",
     deny: "Deny",
     remember: "Remember this device",
@@ -147,12 +139,10 @@ static RU: Texts = Texts {
     id: "ID",
     asks_for: "Просит",
     unknown: "неизвестно",
-    view_only: "только просмотр",
-    control_limited: "ограниченное управление",
-    full_control: "полный доступ",
     terminal: "терминал",
-    about_full_control: "Полный доступ — это клавиатура и мышь, буфер обмена и файлы, а также \
-                         ответы на запросы администратора (UAC) и экран блокировки.",
+    about_full_control: "«Разрешить» — это полный доступ: клавиатура и мышь, буфер обмена и \
+                         файлы, а также ответы на запросы администратора (UAC) и экран \
+                         блокировки.",
     about_terminal: "Терминал — это командная строка на этом компьютере, без изображения \
                      экрана, клавиатуры и мыши.",
     about_secure_desktop_input: "Он сможет одобрять программы, которые просят права \
@@ -160,8 +150,7 @@ static RU: Texts = Texts {
     about_trust: "Доверенное устройство может входить по паролю этого компьютера, не \
                   спрашивая вас. Отменить это можно в адресной книге.",
     allow: "Разрешить",
-    allow_view: "Разрешить только просмотр",
-    allow_full: "Разрешить полный доступ",
+    view_only: "Только просмотр",
     allow_terminal: "Разрешить терминал",
     deny: "Отклонить",
     remember: "Запомнить это устройство",
@@ -255,19 +244,17 @@ fn decide(subject: &Subject, outcome: Outcome) -> Decision {
         // Gone already: let in by its device password, or it left. Refusing
         // now could end the session the password just admitted.
         (_, Outcome::Withdrawn) => Decision::Nothing,
-        (Subject::Admission { role, kind, .. }, Outcome::Pressed { button, checked }) => {
+        (Subject::Admission { kind, .. }, Outcome::Pressed { button, checked }) => {
             match (button, kind) {
-                // A shell is let in or not (ADR 0131): full control is the
-                // only role that carries one, cut down to it by the host.
-                (ID_ALLOW, SessionKind::Terminal) => Decision::Admit {
+                // The person's choice, not the guest's: every guest asks to
+                // watch, whatever it came for. A shell is let in or not
+                // (ADR 0131): full control is the only role that carries one,
+                // cut down to it by the host.
+                (ID_ALLOW, _) => Decision::Admit {
                     role: Role::FullControl,
                     trust: checked,
                 },
-                (ID_ALLOW, SessionKind::Screen) => Decision::Admit {
-                    role: *role,
-                    trust: checked,
-                },
-                (ID_VIEW_ONLY, SessionKind::Screen) if role.is_controller() => Decision::Admit {
+                (ID_VIEW_ONLY, SessionKind::Screen) => Decision::Admit {
                     role: Role::ViewOnly,
                     trust: checked,
                 },
@@ -342,14 +329,6 @@ fn system_name(os: Option<&str>, texts: &Texts) -> String {
     }
 }
 
-const fn role_name(role: Role, texts: &Texts) -> &'static str {
-    match role {
-        Role::ViewOnly => texts.view_only,
-        Role::ControlLimited => texts.control_limited,
-        Role::FullControl => texts.full_control,
-    }
-}
-
 /// One question, in words and buttons.
 #[derive(Debug)]
 struct Words {
@@ -391,35 +370,18 @@ fn words(subject: &Subject, language: Language) -> Words {
             check_box: Some(texts.remember),
         },
         Subject::Admission {
-            role,
             kind: SessionKind::Screen,
             ..
-        } => {
-            let mut content = format!("{facts}\n{}: {}", texts.asks_for, role_name(*role, texts));
-            let buttons = match role {
-                Role::FullControl => {
-                    content.push_str("\n\n");
-                    content.push_str(texts.about_full_control);
-                    vec![
-                        (ID_ALLOW, texts.allow_full),
-                        (ID_VIEW_ONLY, texts.allow_view),
-                        (ID_DENY, texts.deny),
-                    ]
-                }
-                Role::ControlLimited => vec![
-                    (ID_ALLOW, texts.allow),
-                    (ID_VIEW_ONLY, texts.allow_view),
-                    (ID_DENY, texts.deny),
-                ],
-                Role::ViewOnly => vec![(ID_ALLOW, texts.allow_view), (ID_DENY, texts.deny)],
-            };
-            Words {
-                instruction: texts.wants_screen.replace("{who}", &who),
-                content,
-                buttons,
-                check_box: Some(texts.remember),
-            }
-        }
+        } => Words {
+            instruction: texts.wants_screen.replace("{who}", &who),
+            content: format!("{facts}\n\n{}", texts.about_full_control),
+            buttons: vec![
+                (ID_ALLOW, texts.allow),
+                (ID_VIEW_ONLY, texts.view_only),
+                (ID_DENY, texts.deny),
+            ],
+            check_box: Some(texts.remember),
+        },
         Subject::Widening { widening, .. } => {
             let (instruction, about) = match widening {
                 Widening::Control => (texts.ask_control, texts.about_full_control),
@@ -738,8 +700,8 @@ mod tests {
         assert_eq!(decide(&asking, Outcome::Withdrawn), Decision::Nothing);
     }
 
-    /// "View only" is an answer to a request for control, not a way to let
-    /// a shell in; a shell is let in with full control (ADR 0131).
+    /// "View only" is no way to let a shell in; a shell is let in with full
+    /// control (ADR 0131).
     #[test]
     fn a_terminal_is_let_in_whole_or_not_at_all() {
         let shell = admission(&row(
@@ -758,16 +720,25 @@ mod tests {
             decide(&shell, pressed(ID_VIEW_ONLY, false)),
             Decision::Refuse
         );
-        let viewer = admission(&row(
-            SessionStateDto::Pending,
-            Role::ViewOnly,
-            SessionKind::Screen,
-        ));
-        assert_eq!(
-            decide(&viewer, pressed(ID_VIEW_ONLY, false)),
-            Decision::Refuse,
-            "no view-only button is shown to a viewer"
-        );
+    }
+
+    /// The person at the machine chooses the role: guests ask to watch, and
+    /// "Allow" still gives them full control.
+    #[test]
+    fn the_person_chooses_the_role_whatever_the_guest_asked_for() {
+        for asked in [Role::ViewOnly, Role::ControlLimited, Role::FullControl] {
+            let guest = admission(&row(SessionStateDto::Pending, asked, SessionKind::Screen));
+            for (button, role) in [
+                (ID_ALLOW, Role::FullControl),
+                (ID_VIEW_ONLY, Role::ViewOnly),
+            ] {
+                assert_eq!(
+                    decide(&guest, pressed(button, false)),
+                    Decision::Admit { role, trust: false },
+                    "{asked:?}"
+                );
+            }
+        }
     }
 
     /// Pack 04: a widening happens only on the person's yes. Asking — the
@@ -860,8 +831,8 @@ mod tests {
     }
 
     /// Deny is offered every time, the check box only when a guest comes in,
-    /// and "view only" only to a guest that asked for more — in both
-    /// languages, with the guest's name in the question.
+    /// and full control, "view only" and a no to every guest that wants the
+    /// screen — in both languages, with the guest's name in the question.
     #[test]
     fn the_words_and_buttons_fit_the_question() {
         for language in [Language::En, Language::Ru] {
@@ -892,7 +863,7 @@ mod tests {
                     .iter()
                     .map(|(id, _)| *id)
                     .collect::<Vec<_>>(),
-                [ID_ALLOW, ID_DENY]
+                [ID_ALLOW, ID_VIEW_ONLY, ID_DENY]
             );
 
             let Some(trust) = widening_question(
@@ -910,18 +881,17 @@ mod tests {
         }
     }
 
-    /// The Russian buttons are the webview's consent window's
-    /// (`apps/desktop/src/locales/ru.ts`), so the person reads the same words
-    /// in both.
+    /// The words the owner asked for, and where the webview's consent window
+    /// has the same button (`apps/desktop/src/locales`), its words.
     #[test]
-    fn the_buttons_say_what_the_webview_says() {
+    fn the_buttons_are_short_and_say_what_the_webview_says() {
+        assert_eq!(RU.allow, "Разрешить");
+        assert_eq!(RU.view_only, "Только просмотр");
         assert_eq!(RU.deny, "Отклонить");
-        assert_eq!(RU.allow_view, "Разрешить только просмотр");
-        assert_eq!(RU.allow_full, "Разрешить полный доступ");
         assert_eq!(RU.allow_terminal, "Разрешить терминал");
+        assert_eq!(EN.allow, "Allow");
+        assert_eq!(EN.view_only, "View only");
         assert_eq!(EN.deny, "Deny");
-        assert_eq!(EN.allow_view, "Allow view only");
-        assert_eq!(EN.allow_full, "Allow full control");
         assert_eq!(EN.allow_terminal, "Allow terminal");
     }
 }
