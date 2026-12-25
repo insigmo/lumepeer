@@ -211,3 +211,13 @@
 [data-testid='toolbar-mic'] {
   display: none !important;
 }
+
+/* An iPhone enlarges the page for a field with smaller letters, and leaves it
+   so once the field is done with: the buttons are then off the screen. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

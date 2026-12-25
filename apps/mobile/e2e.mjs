@@ -41,6 +41,7 @@ async function until(what, expression, ms = 30_000) {
   }
   failed += 1;
   console.log(`FAIL ${what}; the page shows: ${await evaluate('document.body.innerText.slice(0, 300)')}`);
+  console.log(`     clicked last: ${await evaluate('window.clicked')}`);
   return undefined;
 }
 
@@ -82,6 +83,9 @@ await evaluate(`{
     return decode.call(this, chunk);
   };
 }`);
+await evaluate(`addEventListener('click', ({ target, clientX, clientY }) => {
+  window.clicked = [target.outerHTML.slice(0, 80), clientX, clientY].join(' ');
+}, true)`);
 console.log(await evaluate('navigator.userAgent'));
 
 await until('the form', `document.querySelector('[data-testid=mobile-invite]')`);
@@ -155,10 +159,15 @@ await evaluate(`{
 
 await click('[data-testid=toolbar-chat]');
 await until('the host wrote', `document.querySelector('#chat-panel').textContent.includes('Hello from the host')`);
+const height = await evaluate('visualViewport.height');
 await click('.chat-input');
 await page.write('.chat-input', 'Hello from the phone');
 await click('.chat-send');
 await until('the phone wrote', `document.querySelector('.chat-out')?.textContent.includes('Hello from the phone')`);
+
+// The keyboard goes, and the page is as large as before it.
+await evaluate('document.activeElement.blur()');
+await until('the whole page again', `visualViewport.scale === 1 && visualViewport.height === ${height}`);
 
 await click('[data-testid=toolbar-files]');
 await click('[data-testid=file-accept]');
