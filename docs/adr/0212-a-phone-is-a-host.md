@@ -90,3 +90,22 @@ the clipboard.
   phone somebody just installed the application on.
 - **Sound.** Android can capture it on the same consent. Nobody asked for it, and
   the picture works without.
+
+## Verified
+
+2026-12-25, on a Pixel 9 Pro XL with Android 17, over Wi-Fi without a relay,
+from Windows with the scripted guest of `tools/browser-spike` (`rig drive`):
+
+- The picture, 862 by 1920, in the right colours, and through a turn of the phone
+  and back. 36 to 38 pictures a second on a full-screen animation: about 8 ms to
+  read one, 17 ms to encode it. A still screen costs 1 or 2 a second.
+- A tap, a drag, a long press, the wheel both ways, Back, Home and Recent apps.
+- Typing in Latin and Russian letters, Backspace on a letter and on an emoji,
+  select all, copy, cut and paste, in the order they were typed.
+- Letting the guest in from the application and from the notification while
+  another application is in front; sending it away; stopping.
+
+Not yet: the desktop's own window as the guest, view only, locking the phone and
+a call in the middle of a session, a change of network, Android before 13, the
+"restricted settings" step on a phone where the file was not installed by `adb`,
+battery and heat, and a phone watching a phone.
