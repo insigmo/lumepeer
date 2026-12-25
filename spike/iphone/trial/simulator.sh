@@ -14,9 +14,10 @@ xcrun simctl boot "$udid"
 xcrun simctl bootstatus "$udid" -b | tail -1
 xcrun simctl install "$udid" out/Release-iphonesimulator/Trial.app
 xcrun simctl launch "$udid" io.insigmo.lumepeer.trial
-sleep 25
+seen="$(xcrun simctl get_app_container "$udid" io.insigmo.lumepeer.trial data)/Documents"
+for _ in $(seq 60); do grep -qs "закодировано" "$seen"/trial-*.txt && break; sleep 1; done
 xcrun simctl io "$udid" screenshot seen/page.png
-cp "$(xcrun simctl get_app_container "$udid" io.insigmo.lumepeer.trial data)"/Documents/trial-*.txt seen/
+cp "$seen"/trial-*.txt seen/
 cat seen/trial-*.txt
 grep -q "кодировщик отказал" seen/trial-*.txt
 grep -q "открыт заново и работает" seen/trial-*.txt

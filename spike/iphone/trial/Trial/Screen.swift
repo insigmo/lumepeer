@@ -1,7 +1,7 @@
 // The screen of the phone: the system's question, then the stream. The
 // simulator has no ScreenCaptureKit, so there a made-up picture stands in.
 import AVFoundation
-import UIKit
+import Combine
 
 /// The longer side of the picture, as the recon measured it (ADR 0213).
 private let longSide = 1920.0
@@ -19,7 +19,7 @@ final class Screen: NSObject, ObservableObject {
         var made: CVPixelBuffer?
         CVPixelBufferCreate(
             nil, 886, 1920, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+            [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made)
         guard let image = made else { return }
         var count = 0
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "screen"))
