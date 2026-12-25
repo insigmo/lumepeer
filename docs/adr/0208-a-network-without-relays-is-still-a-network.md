@@ -49,6 +49,14 @@ such a knock with where its socket is on their common network. Every second
 answer still names the public address, because a provider may have two homes
 behind one. Only the host decides this, so guests released before it profit too.
 
+**The Android application asks to be let onto the local network.** Android 17
+throws away what an application built for it sends to a private address until the
+person has allowed `ACCESS_LOCAL_NETWORK`, and tells nobody. The owner's phone was
+told the address inside, dialed it and heard nothing, while the same phone's shell
+exchanged packets with the computer. The question comes with the first
+connection. Whoever says no can still connect over the internet. The emulator of
+`mobile.yml` runs Android 17, because no version before it shows this.
+
 **A dialing guest asks every STUN reflector at once**, each second until one
 answers. One after another cost up to fifteen seconds where a network loses the
 first packets, and without an answer there is nothing to knock with.

@@ -67,7 +67,9 @@ jobs:
           npx tauri android build --debug --apk --target x86_64 --ci
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          # The first that keeps an application off the local network until
+          # the person lets it (ADR 0208).
+          api-level: '37.0'
           target: google_apis
           arch: x86_64
           profile: pixel_7
