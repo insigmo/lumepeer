@@ -191,10 +191,34 @@ The same day and phone, with an application built for release and the same guest
   the first changed picture 30 to 90 ms, about 60 in the middle.
 - Play Protect refused v0.0.209 and a build of ours, both opened as files.
 
+The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
+a debug build and Android's software encoder. What came of a step was read off the
+device through `adb` and off the picture the guest decoded, not from what the
+application says. Every check but that of Back was seen failing with its condition
+broken.
+
+- A phone and the scripted guest (`e2e-host.mjs`): the system's questions answered
+  in its own windows, the invite copied from the page, one guest let in from the
+  application and one from the question's notification. The picture has the shape
+  of the screen and shows it, through six turns, and once through 24: before the
+  mirror was given its surface first, up to four of six turns left it nearly
+  black. A tap, typing in Latin and Russian letters, Back, Home and Recent apps.
+  With view only the picture goes on and a tap does nothing. "Stop showing" in the
+  notification ends the session. A guest nobody answers is refused after a minute.
+- A phone watching a phone (`e2e-pair.mjs`): the same application on two
+  emulators, joined through a link. The host's screen fills the guest's in its
+  shape and turns with it. A finger on it opens what is under it, and Back, Home
+  and Recent apps on the toolbar work. "Stop showing" at the host ends it. SELinux
+  is permissive on the second emulator, because the policy of that image keeps its
+  own video decoder from working.
+
 Not yet:
 
-- Answering from the question's own notification. On this phone, too, it was blank
-  before it was marked public, and guests were let in from the application.
+- Answering from the question's own notification on a real phone. On this one, too,
+  it was blank before it was marked public, and guests were let in from the
+  application.
+- Whether the host itself refuses the input of a guest with view only: the guest's
+  own runtime does not send it.
 - That Play Protect lets the application without the service in.
 - The address next door with a VPN on, on the phone itself: it is only tested as
   a function.
@@ -206,4 +230,5 @@ Not yet:
   phone without a hardware encoder.
 - Android before 13 on a real phone: on an emulator of Android 12 the picture, a
   tap, typing in both alphabets, Back, Home and turning worked, once.
-- The desktop's own window as the guest, and a phone watching a phone.
+- The desktop's own window as the guest, and a phone watching a phone with real
+  ones.
