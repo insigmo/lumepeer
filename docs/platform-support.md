@@ -30,7 +30,8 @@ A number in brackets is the ADR with the reasons and the details.
 | iPhone and iPad | never | through Safari (0203), unproven | the application builds and is tried in a simulator (0204); installing it needs an Apple Developer Program account |
 | FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
 
-iPhones, iPads and browsers are guests only.
+iPhones, iPads and browsers are guests only. An iPhone could show its screen, to
+look at, from iOS 27 on: [ADR 0213](adr/0213-an-iphone-can-show-its-screen-from-ios-27.md), not decided yet.
 
 ## What a host can do
 
