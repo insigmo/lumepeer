@@ -54,3 +54,15 @@ would install nowhere.
   relay do not depend on it.
 - A real iPhone and iPad: the camera, sound, the hardware keyboard and the
   trackpad.
+
+## Verified
+
+2026-12-25, on a simulated iPhone with iOS 26.5 on GitHub's Mac, against a host
+with a synthetic screen: the invite of a link, the picture (17.7 fps, input to
+picture 99 ms in the middle), clipboard both ways, chat, a 3 MiB file each way,
+the received one in the application's documents, a second session. The first runs
+found one fault of the application: iOS enlarged the page for the chat's field
+and left it so, with the buttons off the screen. Fields now have letters of
+16 px, which it leaves alone.
+
+Not tried: a real iPhone or iPad, the camera, a hardware keyboard.

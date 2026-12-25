@@ -156,7 +156,7 @@ Microsoft и закрытым кодом (`usbmmidd_v2`).
 | Аппаратный HEVC везде | частично, [ADR 0190](../adr/0190-h265-comes-back-through-the-hardware-both-ends-already-have.md), [ADR 0199](../adr/0199-h265-beyond-windows.md): на Linux хост не кодирует | замер на beta (Windows), тест кодировщика macOS в CI; e2e `codec` на паре с beta: H.265 | сеанс с хоста на Mac |
 | Просмотр из браузера | сделано, опубликовано 2026-12-24, [ADR 0203](../adr/0203-the-browser-viewer-is-the-view-window-on-a-page.md) | тесты; Chrome и Firefox на стенде через relay | Edge, Safari, телефон, настоящий хост |
 | Android | сделано 2026-12-24, [ADR 0202](../adr/0202-the-phone-application-is-the-viewers-page-over-the-native-guest.md) | стенд: окно на Windows и эмулятор (`mobile.yml`) | настоящий телефон, камера, звук, обновление поверх прошлой версии |
-| iPhone, iPad | частично, [ADR 0204](../adr/0204-the-iphone-application-is-built-but-not-published.md): приложение собирается, установить его нельзя без аккаунта Apple | ещё не прошёл: `mobile.yml` | настоящие iPhone и iPad |
+| iPhone, iPad | частично, [ADR 0204](../adr/0204-the-iphone-application-is-built-but-not-published.md): приложение собирается, установить его нельзя без аккаунта Apple | симулятор iPhone: все шаги `mobile.yml` | настоящие iPhone и iPad |
 
 HEVC на Linux закрывает пачка 17, она не начата. HDR10 на Windows закрывает
 пачка 16: разведка пройдена с ответом «да», блёклая картинка с хоста в HDR
