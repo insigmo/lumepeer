@@ -2829,7 +2829,7 @@ mod tests {
     #[test]
     fn the_address_inside_is_not_the_tunnels() {
         let ip = |ip: &str| ip.parse::<Ipv4Addr>().unwrap();
-        let (tunnel, mobile, wifi) = (ip("172.18.11.218"), ip("10.56.11.165"), ip("10.20.0.27"));
+        let (tunnel, mobile, wifi) = (ip("172.18.0.2"), ip("10.56.0.9"), ip("192.168.1.7"));
         let phone = [
             (mobile, true),
             (ip("169.254.1.1"), false),
