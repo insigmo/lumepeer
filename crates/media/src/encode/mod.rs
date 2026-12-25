@@ -162,7 +162,7 @@ pub fn probe_hardware(config: EncoderConfig) -> Option<EncoderKind> {
             return Some(EncoderKind::Hardware);
         }
     }
-    #[cfg(all(target_os = "macos", feature = "encode-videotoolbox"))]
+    #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "encode-videotoolbox"))]
     {
         if macos_videotoolbox::hardware_available(config) {
             return Some(EncoderKind::Hardware);
@@ -231,7 +231,7 @@ pub fn select_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEncoder>> {
                 }
             }
         }
-        #[cfg(all(target_os = "macos", feature = "encode-videotoolbox"))]
+        #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "encode-videotoolbox"))]
         {
             tracing::info!(codec = ?config.codec, "hardware encoder available, using VideoToolbox (§18)");
             // Deliberately not `?`, for the same reason the VA-API arm above
@@ -262,7 +262,7 @@ pub fn select_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEncoder>> {
                 not(target_os = "android"),
                 feature = "encode-vaapi"
             ),
-            all(target_os = "macos", feature = "encode-videotoolbox"),
+            all(any(target_os = "macos", target_os = "ios"), feature = "encode-videotoolbox"),
             target_os = "android",
         )))]
         {
@@ -296,7 +296,7 @@ pub fn select_software_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEnc
         #[cfg(all(
             feature = "encode-aom",
             any(target_arch = "x86_64", target_arch = "aarch64"),
-            any(target_os = "windows", target_os = "linux", target_os = "macos")
+            any(target_os = "windows", target_os = "linux", any(target_os = "macos", target_os = "ios"))
         ))]
         {
             tracing::info!("encoding AV1 in software, with libaom (ADR 0141, ADR 0162)");
@@ -318,7 +318,7 @@ pub fn select_software_encoder(config: EncoderConfig) -> Result<Box<dyn VideoEnc
         not(target_os = "android"),
         feature = "encode-vaapi"
     ),
-    all(target_os = "macos", feature = "encode-videotoolbox"),
+    all(any(target_os = "macos", target_os = "ios"), feature = "encode-videotoolbox"),
     target_os = "android",
     feature = "encode-aom",
 ))]
@@ -343,7 +343,7 @@ pub mod h264_sps;
 /// rewrite this backend owes the guest is pure byte manipulation, and running
 /// its tests on whatever machine happens to build the crate is worth more than
 /// keeping the module strictly Mac-only.
-#[cfg(all(feature = "encode-videotoolbox", any(target_os = "macos", test)))]
+#[cfg(all(feature = "encode-videotoolbox", any(any(target_os = "macos", target_os = "ios"), test)))]
 pub mod macos_videotoolbox;
 
 /// VA-API hardware H.264 encoder for Linux (§5.1, §11, §18/§19 phase 4;
@@ -381,7 +381,7 @@ pub mod software_av1;
 #[cfg(all(
     feature = "encode-aom",
     any(target_arch = "x86_64", target_arch = "aarch64"),
-    any(target_os = "windows", target_os = "linux", target_os = "macos")
+    any(target_os = "windows", target_os = "linux", any(target_os = "macos", target_os = "ios"))
 ))]
 #[allow(
     unsafe_code,

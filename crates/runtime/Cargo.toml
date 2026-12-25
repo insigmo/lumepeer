@@ -64,7 +64,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 # A phone's clipboard is reached through the application (ADR 0212).
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]

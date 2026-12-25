@@ -25,3 +25,6 @@ lumepeer-runtime = { path = "../../../crates/runtime", features = ["encode-video
 
 [target.'cfg(target_os = "linux")'.dependencies]
 lumepeer-runtime = { path = "../../../crates/runtime", features = ["encode-aom"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+lumepeer-runtime = { path = "../../../crates/runtime", features = ["encode-videotoolbox"] }

@@ -1,0 +1,76 @@
+name: Spike iPhone host
+
+# Throwaway, for the decision on batch 18, step 3. Lives on spike/iphone-host
+# only and is never merged.
+on:
+  push:
+    branches: ["spike/iphone-host"]
+
+concurrency:
+  group: spike-iphone-host
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash spike/iphone/sdk.sh 2>&1 | tee sdk.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: sdk, path: sdk.txt }
+
+  runtime:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/browser-spike/rig -> target
+          cache-on-failure: true
+      - run: command -v ninja || brew install ninja
+      - name: The runtime for a real iPhone
+        working-directory: tools/browser-spike/rig
+        env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+        run: |
+          cargo build --release --target aarch64-apple-ios
+          bin=target/aarch64-apple-ios/release/browser-spike-rig
+          strip -x -o /tmp/rig "$bin"; ls -l "$bin" /tmp/rig; size -m /tmp/rig | head -20; otool -L /tmp/rig
+      - name: And for a simulated one and this Mac
+        working-directory: tools/browser-spike/rig
+        env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+        run: |
+          cargo build --release --target aarch64-apple-ios-sim
+          cargo build --release
+          command -v iroh-relay || cargo install iroh-relay --version 1.3.0 --locked --features server
+      - name: Memory
+        run: bash spike/iphone/memory.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with: { name: memory, path: e2e-out, if-no-files-found: ignore }
+
+  application:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '24' }
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - name: Tauri's own build with this SDK, the two keys in Info.ios.plist
+        run: |
+          plutil -insert UIBackgroundModes -json '["screen-capture","audio"]' apps/mobile/src-tauri/Info.ios.plist
+          plutil -insert NSScreenCaptureUsageDescription -string 'Lumepeer shows this screen to the person you let in.' apps/mobile/src-tauri/Info.ios.plist
+          npm install --prefix apps/desktop
+          cd apps/mobile
+          npm install
+          npx tauri ios init --ci
+          find src-tauri/gen/apple -maxdepth 2 | head -40
+          npx tauri ios build --debug --target aarch64-sim --ci
+          app="$(find src-tauri/gen/apple/build -name '*.app' -maxdepth 3 | head -1)"
+          plutil -p "$app/Info.plist" | grep -A4 'Background\|ScreenCapture\|MinimumOS\|DTPlatformVersion'

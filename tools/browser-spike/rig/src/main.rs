@@ -87,7 +87,7 @@ struct Scroll {
 impl Scroll {
     fn new(busy: Option<Texture>, seen: Arc<AtomicU16>) -> Self {
         let (width, height) = if busy.is_some() {
-            (1920, 1080)
+            if std::env::var_os("RIG_PHONE").is_some() { (886, 1920) } else { (1920, 1080) }
         } else {
             (1280, 720)
         };

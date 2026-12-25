@@ -138,13 +138,13 @@ fn avcc_to_annex_b(avcc: &[u8], length_size: usize, codec: VideoCodec) -> Result
 /// The real backend. Kept in an inline module so the `unsafe_code` carve-out
 /// it needs cannot leak onto [`avcc_to_annex_b`] above, which needs none
 /// (§21, and the same shape `capture::macos` uses).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use self::video_toolbox::VideoToolboxEncoder;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) use self::video_toolbox::hardware_available;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod video_toolbox {
     #![allow(
         unsafe_code,

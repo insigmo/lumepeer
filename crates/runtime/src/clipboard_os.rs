@@ -131,13 +131,13 @@ pub type ClipboardFactory = Box<dyn FnOnce() -> Box<dyn OsClipboard> + Send + 's
 /// connection can be lost with the display server, and a permanently dead
 /// handle would silently disable the clipboard for the rest of the process's
 /// life.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Default)]
 struct ArboardClipboard {
     inner: Option<arboard::Clipboard>,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl std::fmt::Debug for ArboardClipboard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ArboardClipboard")
@@ -146,7 +146,7 @@ impl std::fmt::Debug for ArboardClipboard {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ArboardClipboard {
     fn handle(&mut self) -> Result<&mut arboard::Clipboard, ClipboardError> {
         if self.inner.is_none() {
@@ -162,7 +162,7 @@ impl ArboardClipboard {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl OsClipboard for ArboardClipboard {
     fn read_text(&mut self) -> Option<String> {
         // Content never reaches a log line, here or anywhere else (§15): the
@@ -519,7 +519,8 @@ mod platform {
     target_os = "windows",
     target_os = "macos",
     target_os = "linux",
-    target_os = "android"
+    target_os = "android",
+    target_os = "ios"
 )))]
 mod platform {
     use std::path::PathBuf;
@@ -565,7 +566,7 @@ impl OsClipboard for NoClipboard {
 
 /// The platform clipboard of this machine. A phone's is the application's to
 /// reach (ADR 0212).
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[must_use]
 pub fn platform_clipboard() -> ClipboardFactory {
     Box::new(|| Box::new(ArboardClipboard::default()))
