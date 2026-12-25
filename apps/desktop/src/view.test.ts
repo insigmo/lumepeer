@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import viewMarkup from '../view.html?raw';
+import { t } from './i18n';
 import { logicalOfButton, VIEW_FLAG_INPUT, VIEW_RESPONSE_HEADER_BYTES } from './view-window';
 
 const { setFullscreen } = vi.hoisted(() => ({ setFullscreen: vi.fn(async () => undefined) }));
@@ -168,4 +169,41 @@ it('is full screen on a phone that shows a phone, with a finger that points', as
       { args: { logical: logicalOfButton(0), pressed: false } },
     ]),
   );
+});
+
+it('says why a phone does not obey, until it does', async () => {
+  const note = () => document.querySelector<HTMLElement>('#watch-only')!;
+  host.input = false;
+  await open(false);
+  await vi.waitFor(() => expect(note().hidden).toBe(false));
+  expect(note().textContent).toBe(t('en', 'view.watchOnly.phone'));
+  host.input = true;
+  await vi.waitFor(() => expect(note().hidden).toBe(true));
+  // The service was switched off on the phone in the middle of a session.
+  host.input = false;
+  await vi.waitFor(() => expect(note().hidden).toBe(false));
+});
+
+it('says it for a while, and again to whoever presses all the same', async () => {
+  const note = () => document.querySelector<HTMLElement>('#watch-only')!;
+  host.input = false;
+  await open(false);
+  await vi.waitFor(() => expect(note().hidden).toBe(false));
+  const later = vi.spyOn(globalThis, 'setTimeout');
+  const press = () =>
+    document.querySelector('#screen')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  press();
+  const over = later.mock.calls.find(([, ms]) => ms === 10_000)?.[0] as () => void;
+  over();
+  expect(note().hidden).toBe(true);
+  press();
+  expect(note().hidden).toBe(false);
+});
+
+it('says nothing of the kind over a computer', async () => {
+  Object.assign(host, { os: 'windows', input: false });
+  await open(false);
+  await vi.waitFor(() => expect(asked('view_next_frame').length).toBeGreaterThan(5));
+  document.querySelector('#screen')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  expect(document.querySelector<HTMLElement>('#watch-only')!.hidden).toBe(true);
 });

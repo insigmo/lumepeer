@@ -32,6 +32,12 @@ Android and the input grant is live. Where the main controls are touched they
 stay on the folded toolbar too, beside the keyboard: a phone starts folded, and
 in full screen its own gestures belong to itself.
 
+**A phone that does not obey says why.** While the grant is missing on an Android
+host, a note at the bottom of the picture names both reasons there can be: the
+person allowed viewing only, or the accessibility service is off. It goes after
+ten seconds or with the grant, and comes back at a press on the picture. The
+protocol does not say which reason it is.
+
 **The window on a computer is made for the picture.** Its longer side is the 1280
 a view window is wide, or less where the work area ends, title bar and borders
 included. It keeps its middle and stays inside the work area. Turning the phone

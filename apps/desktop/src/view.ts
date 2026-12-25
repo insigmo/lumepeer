@@ -160,6 +160,7 @@ const overlay = document.querySelector<HTMLElement>('#overlay');
 const recordingIndicator = document.querySelector<HTMLElement>('#recording-indicator');
 const statsElement = document.querySelector<HTMLElement>('#stats-overlay');
 const chatPanel = document.querySelector<HTMLElement>('#chat-panel');
+const watchOnlyNote = document.querySelector<HTMLElement>('#watch-only');
 const keysPanel = document.querySelector<HTMLElement>('#keys-panel');
 const terminalPanel = document.querySelector<HTMLElement>('#terminal-panel');
 const terminalChrome = document.querySelector<HTMLElement>('#terminal-chrome');
@@ -791,6 +792,32 @@ async function shapeWindow(): Promise<void> {
   }
 }
 
+/** How long the note of {@link explainWatching} stays on the picture. */
+const WATCH_ONLY_NOTE_MS = 10_000;
+/** Whether the host lets this session act, or `null` before its first word. */
+let mayAct: boolean | null = null;
+let watchOnlyTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Says for a while why nothing here moves an Android phone, or takes that back
+ * once something does (ADR 0214). The phone names no reason, so the note has
+ * both: the person let this guest only look, or the service that touches for it
+ * is off.
+ */
+function explainWatching(): void {
+  if (!watchOnlyNote) {
+    return;
+  }
+  clearTimeout(watchOnlyTimer);
+  watchOnlyNote.hidden = !(hostOs === 'android' && mayAct === false);
+  if (!watchOnlyNote.hidden) {
+    watchOnlyNote.textContent = t(locale, 'view.watchOnly.phone');
+    watchOnlyTimer = setTimeout(() => {
+      watchOnlyNote.hidden = true;
+    }, WATCH_ONLY_NOTE_MS);
+  }
+}
+
 /** The host turned out to be a phone, or to be none. */
 function hostLearned(kind: HostKind): void {
   hostKind = kind;
@@ -801,6 +828,7 @@ function hostLearned(kind: HostKind): void {
     return;
   }
   void shapeWindow();
+  explainWatching();
   if (coarse && Math.min(window.innerWidth, window.innerHeight) < NARROW_WINDOW_PX) {
     // One phone's screen on another's: the system's bars of this one are all
     // that would keep the picture from filling it.
@@ -1062,6 +1090,10 @@ function applySessionFlags(frame: {
     keys?.releaseAll();
   }
   input?.setEnabled(frame.input);
+  if (mayAct !== frame.input) {
+    mayAct = frame.input;
+    explainWatching();
+  }
   if (allowed !== frame.input) {
     // The buttons of a phone are there only as long as they do something.
     toolbar?.redraw();
@@ -1406,6 +1438,7 @@ async function main(): Promise<void> {
   // at the edge.
   if (surface && !terminalOnly) {
     touch?.attach();
+    canvas?.addEventListener('pointerdown', explainWatching);
     surface.addEventListener('pointerdown', (event) => {
       if (isTouch(event) && !touchSeen) {
         touchSeen = true;

@@ -609,4 +609,6 @@ export const ar: Dictionary = {
   'toolbar.phone.back': 'رجوع',
   'toolbar.phone.home': 'الشاشة الرئيسية',
   'toolbar.phone.recents': 'التطبيقات الأخيرة',
+  'view.watchOnly.phone':
+    'يمكنك مشاهدة هذا الهاتف فقط. إما أنه سُمح لك بالمشاهدة فقط، أو أن Lumepeer متوقف في إعدادات إمكانية الوصول على الهاتف.',
 };

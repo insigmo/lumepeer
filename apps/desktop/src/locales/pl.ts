@@ -618,4 +618,6 @@ export const pl: Dictionary = {
   'toolbar.phone.back': 'Wstecz',
   'toolbar.phone.home': 'Ekran główny',
   'toolbar.phone.recents': 'Ostatnie aplikacje',
+  'view.watchOnly.phone':
+    'Ten telefon można tylko oglądać. Zezwolono tylko na podgląd albo Lumepeer jest wyłączony w ułatwieniach dostępu telefonu.',
 };

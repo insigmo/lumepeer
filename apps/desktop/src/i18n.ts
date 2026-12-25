@@ -683,7 +683,8 @@ export type TranslationKey =
   | 'share.asked'
   | 'toolbar.phone.back'
   | 'toolbar.phone.home'
-  | 'toolbar.phone.recents';
+  | 'toolbar.phone.recents'
+  | 'view.watchOnly.phone';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

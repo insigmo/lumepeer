@@ -101,6 +101,31 @@
         font-size: 13px;
         text-align: center;
       }
+      /* Out of the way at the bottom, and a press on it is one on the picture:
+         watching is all there is here, and this must not stand in front of it. */
+      #watch-only {
+        position: absolute;
+        z-index: 25;
+        inset-block-end: 1rem;
+        left: 50%;
+        transform: translateX(-50%);
+        box-sizing: border-box;
+        width: max-content;
+        max-width: min(28rem, calc(100% - 2rem));
+        margin: 0;
+        padding: 0.6rem 1rem;
+        background: var(--raised);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-md);
+        font-size: 13px;
+        line-height: 1.4;
+        pointer-events: none;
+      }
+      #watch-only[hidden] {
+        display: none;
+      }
       /* Recording indicator (§17). Top-centre, above everything, and with no
          way to dismiss it: an indicator someone can put away is not one. */
       .view-recording {
@@ -681,6 +706,8 @@
       <canvas id="cursor" width="1" height="1" aria-hidden="true" hidden></canvas>
       <div id="overlay"></div>
       <div id="recording-indicator"></div>
+      <!-- Why a phone does not obey (ADR 0214). -->
+      <p id="watch-only" role="status" hidden></p>
       <!-- Video statistics (Ctrl+Alt+S by default): hidden until asked for. -->
       <div id="stats-overlay" hidden></div>
       <!-- Extra keys for a touch screen (ADR 0196): hidden until asked for.

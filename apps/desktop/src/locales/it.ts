@@ -618,4 +618,6 @@ export const it: Dictionary = {
   'toolbar.phone.back': 'Indietro',
   'toolbar.phone.home': 'Schermata Home',
   'toolbar.phone.recents': 'App recenti',
+  'view.watchOnly.phone':
+    'Puoi solo guardare questo telefono. O ti è stata consentita la sola visione, oppure Lumepeer è disattivato nelle impostazioni di accessibilità del telefono.',
 };

@@ -596,4 +596,5 @@ export const zh: Dictionary = {
   'toolbar.phone.back': '返回',
   'toolbar.phone.home': '主屏幕',
   'toolbar.phone.recents': '最近使用的应用',
+  'view.watchOnly.phone': '目前只能查看这部手机：对方只允许了查看，或者手机的无障碍设置中未开启 Lumepeer。',
 };
