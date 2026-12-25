@@ -8,6 +8,8 @@ import { json } from 'node:stream/consumers';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TRIES = 60;
+/** A page or a device that is stuck never answers. */
+const ANSWER_MS = 60_000;
 
 /** Asks once a second until there is an answer. */
 async function patiently(what, ask) {
@@ -49,9 +51,13 @@ export async function devtools(address) {
     }
   };
   const call = (method, params = {}) =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       id += 1;
-      pending.set(id, resolve);
+      const late = setTimeout(() => reject(new Error(`no answer to ${method}`)), ANSWER_MS);
+      pending.set(id, (message) => {
+        clearTimeout(late);
+        resolve(message);
+      });
       socket.send(JSON.stringify({ id, method, params }));
     });
   for (const domain of ['Runtime', 'Log', 'Page']) {
@@ -80,9 +86,14 @@ export async function devtools(address) {
     /** A real click, which is what a WebView wants before sound. */
     async click(selector) {
       const at = await middle(selector);
-      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-        await call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
-      }
+      // All at once. Pressed, a button takes the focus from a field, the
+      // keyboard goes and the page grows: a release that came after that would
+      // be beside the button.
+      await Promise.all(
+        ['mouseMoved', 'mousePressed', 'mouseReleased'].map((type) =>
+          call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }),
+        ),
+      );
     },
     async touch(selector) {
       const at = await middle(selector);
@@ -95,7 +106,7 @@ export async function devtools(address) {
       // has a hole there: the device takes it.
       const { E2E_SCREENSHOT: take } = process.env;
       if (take) {
-        return execSync(take, { maxBuffer: 64 * 1024 * 1024 }).toString('base64');
+        return execSync(take, { maxBuffer: 64 * 1024 * 1024, timeout: ANSWER_MS }).toString('base64');
       }
       const { result } = await call('Page.captureScreenshot');
       return result.data;

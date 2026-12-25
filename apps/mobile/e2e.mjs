@@ -163,7 +163,7 @@ const height = await evaluate('visualViewport.height');
 await click('.chat-input');
 // A slow phone brings the keyboard late, and it would move what is clicked
 // next. A computer has none to wait for.
-for (let turn = 0; turn < 50 && (await evaluate('visualViewport.height')) === height; turn += 1) {
+for (let turn = 0; turn < 200 && (await evaluate('visualViewport.height')) === height; turn += 1) {
   await wait(100);
 }
 await page.write('.chat-input', 'Hello from the phone');

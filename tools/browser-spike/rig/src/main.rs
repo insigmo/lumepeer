@@ -39,8 +39,8 @@ use lumepeer_net::keystore::MemoryKeystore;
 use lumepeer_net::{InviteTicket, PeerEndpoint};
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
-    ConnectPhase,
-    ActorHandle, ActorPolicy, ActorStores, SessionStateDto, default_capture, spawn_actor_with,
+    ActorHandle, ActorPolicy, ActorStores, ConnectPhase, SessionStateDto, default_capture,
+    spawn_actor_with,
 };
 use lumepeer_runtime::view::{HostMedia, MediaHealth, ViewSurface, ViewWindows};
 
@@ -234,13 +234,24 @@ struct Rig {
     watching: Mutex<Option<String>>,
 }
 
+impl Rig {
+    /// The session this process watches as a guest, if there is one.
+    fn watched(&self) -> Option<String> {
+        self.watching.lock().ok()?.clone()
+    }
+}
+
 impl ViewWindows for Rig {
     fn open(&self, _: &str, peer_label: &str, _: &str, _: bool, _: ViewSurface) {
         if let Ok(mut watching) = self.watching.lock() {
             *watching = Some(peer_label.to_owned());
         }
     }
-    fn close(&self, _: &str) {}
+    fn close(&self, _: &str) {
+        if let Ok(mut watching) = self.watching.lock() {
+            *watching = None;
+        }
+    }
     fn set_host_bar(&self, _: bool) {}
     fn attendance(&self) -> HostAttendance {
         HostAttendance::Attended
@@ -526,7 +537,7 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
     let started = Instant::now();
     guest.invite_connect(code).await?;
     let label = loop {
-        if let Some(label) = windows.watching.lock().ok().and_then(|w| w.clone()) {
+        if let Some(label) = windows.watched() {
             break label;
         }
         if started.elapsed() > Duration::from_secs(30) {
@@ -629,7 +640,9 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
 /// it, which on a still screen is what a person waits
 ///
 /// Says when the session's state, the input grant or the picture's status
-/// changes, with the milliseconds since the start.
+/// changes, with the milliseconds since the start. Ends with `over` when the
+/// session does without this side ending it: one whose link dropped is given the
+/// time to come back first.
 async fn drive(code: String, out: PathBuf) -> Outcome<()> {
     use std::io::{BufRead as _, Write as _};
 
@@ -662,7 +675,7 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
         }
     });
     let label = loop {
-        if let Some(label) = windows.watching.lock().ok().and_then(|w| w.clone()) {
+        if let Some(label) = windows.watched() {
             break label;
         }
         let phase = guest.connect_state().await?.phase;
@@ -732,7 +745,15 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
         }
     });
     let button = lumepeer_core::protocol::POINTER_BUTTON_LOGICAL_BASE;
-    while let Some(line) = orders.recv().await {
+    loop {
+        let line = tokio::select! {
+            line = orders.recv() => line,
+            () = left(&windows) => {
+                eprintln!("{} ms: over", at());
+                return Ok(());
+            }
+        };
+        let Some(line) = line else { break };
         let (verb, rest) = line.split_once(' ').unwrap_or((&line, ""));
         let numbers = |radix| -> Vec<u32> {
             rest.split(' ')
@@ -803,6 +824,13 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
     let _ = guest.leave_view(label).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
+}
+
+/// Returns when `windows` has no session open any more.
+async fn left(windows: &Rig) {
+    while windows.watched().is_some() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// The timestamps in one `view_chunk` answer.

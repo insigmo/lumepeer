@@ -1,7 +1,8 @@
 name: mobile
 
 # Runs the application for phones (ADR 0202) on an emulator against a host with
-# a synthetic screen: connecting, the picture, input, chat and files. On its
+# a synthetic screen: connecting, the picture, input, chat and files. Then as a
+# host (ADR 0212): its screen for a scripted guest and for a second phone. On its
 # own and not a part of ci.yml, which a release waits for: an emulator that did
 # not start says nothing about the release.
 on:
@@ -18,6 +19,7 @@ on:
       - "crates/media/src/capture/android.rs"
       - "crates/media/src/encode/android_mediacodec.rs"
       - "crates/net/**"
+      - "crates/runtime/**"
       - "crates/webguest/**"
       - "tools/browser-spike/rig/**"
       - ".github/workflows/mobile.yml"
@@ -51,7 +53,7 @@ jobs:
       - name: System libraries of the host
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm libdbus-1-dev libpipewire-0.3-dev libclang-dev libva-dev
+          sudo apt-get install -y ffmpeg nasm libdbus-1-dev libpipewire-0.3-dev libclang-dev libva-dev
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -69,6 +71,9 @@ jobs:
           cd apps/mobile
           npm install
           npx tauri android build --debug --apk --target x86_64 --ci
+          # Gradle stays for a next build that does not come, in the memory
+          # that two emulators need.
+          pkill java || true
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           # The first that keeps an application off the local network until
@@ -82,7 +87,21 @@ jobs:
           # application that it does not respond.
           script: |
             adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+            adb shell settings put global hide_error_dialogs 1
             bash apps/mobile/e2e-android.sh
+      # On a fresh emulator, with its launcher: recent applications are drawn by
+      # it. After a guest that failed too, which says nothing about the host.
+      - if: '!cancelled()'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: '37.0'
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          avd-name: host
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          # Both, whatever comes of the first. Each line is a shell of its own.
+          script: bash apps/mobile/e2e-host.sh; host=$?; bash apps/mobile/e2e-host.sh pair && exit "${host}"
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:
@@ -132,6 +151,7 @@ jobs:
           # application that it does not respond.
           script: |
             adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+            adb shell settings put global hide_error_dialogs 1
             bash apps/mobile/e2e-scan.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
