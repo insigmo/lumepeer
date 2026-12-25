@@ -599,9 +599,10 @@ export const fr: Dictionary = {
   'share.lead': 'Voyez et utilisez ce téléphone depuis un ordinateur.',
   'share.heading': 'Ce téléphone est montré',
   'share.preparing': 'Création de l’invitation…',
-  'share.hint': 'Envoyez l’invitation à l’ordinateur et collez-la dans Lumepeer.',
+  'share.hint':
+    'Scannez ce code avec un autre téléphone, ou envoyez l’invitation à un ordinateur et collez-la dans Lumepeer.',
   'share.send': 'Envoyer l’invitation',
-  'share.copy': 'Copier',
+  'share.copy': 'Copier le code',
   'share.copied': 'Copié',
   'share.renew': 'Nouvelle invitation',
   'share.somebody': 'Un ordinateur',
@@ -617,6 +618,10 @@ export const fr: Dictionary = {
   'share.touch.app': 'Ouvrir la page de l’application',
   'share.failed': 'Impossible de montrer ce téléphone. Réessayez.',
   'share.asked': 'Souhaite se connecter',
+  'share.noEncoder':
+    'Ce téléphone n’a pas d’encodeur vidéo intégré et ne peut donc pas être montré. Sans lui, il surchaufferait.',
+  'share.ended': 'L’affichage est terminé : l’écran s’est éteint ou Android l’a arrêté.',
+  'share.locked': 'Gardez le téléphone déverrouillé : l’affichage s’arrête quand l’écran s’éteint.',
   'toolbar.phone.back': 'Retour',
   'toolbar.phone.home': 'Accueil',
   'toolbar.phone.recents': 'Applications récentes',

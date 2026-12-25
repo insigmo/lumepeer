@@ -12,8 +12,18 @@ export interface Sharing {
   /** Whether the service that performs the guest's input is switched on. */
   touch: boolean;
   code: string | null;
+  /** `control` is what the person allowed, which without `touch` waits. */
   guest: { label: string; name: string; waiting: boolean; control: boolean } | null;
 }
+
+/** An invite as `share_qr` of `host.rs` draws it. */
+interface Drawn {
+  link: string;
+  svg: string;
+}
+
+/** `NO_ENCODER` of `host.rs`. */
+const NO_ENCODER = 'no encoder';
 
 /** What this needs of the application. */
 export interface ShareHost {
@@ -30,8 +40,12 @@ const COPIED_MS = 1500;
 export class Share {
   #state: Sharing | null = null;
   #starting = false;
-  #failed = false;
-  #copied = false;
+  #failed: 'share.failed' | 'share.noEncoder' | null = null;
+  /** Whether it ended without a press of "Stop" here. */
+  #ended = false;
+  #stopping = false;
+  #copied: string | null = null;
+  #drawn: (Drawn & { code: string }) | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -47,12 +61,21 @@ export class Share {
   /** Looks once: the page may be new and the screen shown since before it. */
   async look(): Promise<void> {
     const before = JSON.stringify(this.#state);
+    const was = this.on;
     try {
       this.#state = await this.host.invoke<Sharing>('share_state');
     } catch {
       // An application without this: nothing is shown.
       this.#state = null;
     }
+    if (this.on !== was) {
+      this.#ended = was && !this.#stopping;
+      this.#stopping = false;
+      // A screen that turns itself off would end it. While a guest is there
+      // `ScreenService.kt` sees to that, whatever is in front.
+      await this.host.invoke('keep_awake', { on: this.on }).catch(() => undefined);
+    }
+    await this.#draw(this.#state?.code ?? null);
     if (this.on && this.#timer === null) {
       this.#timer = setInterval(() => void this.look(), LOOK_MS);
     } else if (!this.on && this.#timer !== null) {
@@ -64,12 +87,25 @@ export class Share {
     }
   }
 
+  /** Has a new invite drawn. Without a drawing there is still the code. */
+  async #draw(code: string | null): Promise<void> {
+    if (code === null) {
+      this.#drawn = null;
+    } else if (this.#drawn?.code !== code) {
+      try {
+        this.#drawn = { code, ...(await this.host.invoke<Drawn>('share_qr', { code })) };
+      } catch {
+        this.#drawn = null;
+      }
+    }
+  }
+
   async start(): Promise<void> {
     if (this.#starting) {
       return;
     }
     this.#starting = true;
-    this.#failed = false;
+    this.#failed = null;
     this.host.draw();
     const say = (key: Parameters<typeof t>[1]): string => t(this.locale, key);
     try {
@@ -77,7 +113,6 @@ export class Share {
       await this.host.invoke<boolean>('share', {
         texts: {
           shown: say('share.heading'),
-          watched: say('share.heading'),
           asked: say('share.asked'),
           somebody: say('share.somebody'),
           allow: say('consent.action.allowFull'),
@@ -86,8 +121,8 @@ export class Share {
           stop: say('share.stop'),
         },
       });
-    } catch {
-      this.#failed = true;
+    } catch (why) {
+      this.#failed = why === NO_ENCODER ? 'share.noEncoder' : 'share.failed';
     }
     this.#starting = false;
     await this.look();
@@ -103,12 +138,12 @@ export class Share {
     void this.#do('share_answer', { label, answer });
   }
 
-  async #copy(code: string): Promise<void> {
-    await this.host.copy(code);
-    this.#copied = true;
+  async #copy(text: string): Promise<void> {
+    await this.host.copy(text);
+    this.#copied = text;
     this.host.draw();
     setTimeout(() => {
-      this.#copied = false;
+      this.#copied = null;
       this.host.draw();
     }, COPIED_MS);
   }
@@ -129,9 +164,12 @@ export class Share {
     return html`
       <hr />
       <p>${t(this.locale, 'share.lead')}</p>
-      ${this.#failed
-        ? html`<p class="problem" role="alert">${t(this.locale, 'share.failed')}</p>`
+      ${this.#ended
+        ? html`<p role="status" data-testid="share-ended">${t(this.locale, 'share.ended')}</p>`
         : nothing}
+      ${this.#failed === null
+        ? nothing
+        : html`<p class="problem" role="alert">${t(this.locale, this.#failed)}</p>`}
       <button
         type="button"
         data-testid="share-start"
@@ -146,29 +184,49 @@ export class Share {
   /** The page while the screen is shown. */
   panel(): TemplateResult {
     const { guest, code, touch } = this.#state ?? { guest: null, code: null, touch: true };
+    // Whoever was let in to look needs nothing switched on.
+    const looks = guest !== null && !guest.waiting && !guest.control;
     return html`
-      ${guest === null ? this.#invite(code) : this.#guest(guest)} ${touch ? nothing : this.#noTouch()}
-      ${this.#button('share.stop', 'stop', () => void this.#do('share_stop'))}
+      ${guest === null ? this.#invite(code) : this.#guest(guest, touch)}
+      ${touch || looks ? nothing : this.#noTouch()}
+      ${this.#button('share.stop', 'stop', () => void this.#stop())}
     `;
+  }
+
+  async #stop(): Promise<void> {
+    this.#stopping = true;
+    await this.#do('share_stop');
   }
 
   #invite(code: string | null): TemplateResult {
     if (code === null) {
       return html`<p role="status">${t(this.locale, 'share.preparing')}</p>`;
     }
+    const link = this.#drawn?.link ?? code;
+    const copy = (key: Parameters<typeof t>[1], id: string, text: string) =>
+      this.#button(this.#copied === text ? 'share.copied' : key, id, () => void this.#copy(text));
     return html`
+      ${this.#drawn === null
+        ? nothing
+        : html`<img
+            class="invite"
+            data-testid="share-qr"
+            alt=${t(this.locale, 'invite.qr.title')}
+            src=${`data:image/svg+xml,${encodeURIComponent(this.#drawn.svg)}`}
+          />`}
       <p>${t(this.locale, 'share.hint')}</p>
-      ${this.#button('share.send', 'send', () => void this.#do('send_link', { link: code }), true)}
-      ${this.#button(
-        this.#copied ? 'share.copied' : 'share.copy',
-        'copy',
-        () => void this.#copy(code),
-      )}
+      <p class="quiet">${t(this.locale, 'share.locked')}</p>
+      ${this.#button('share.send', 'send', () => void this.#do('send_link', { link }), true)}
+      ${this.#drawn === null ? nothing : copy('invite.qr.copyLink', 'copy-link', link)}
+      ${copy('share.copy', 'copy', code)}
       ${this.#button('share.renew', 'renew', () => void this.#do('share_renew'))}
     `;
   }
 
-  #guest({ label, name, waiting, control }: NonNullable<Sharing['guest']>): TemplateResult {
+  #guest(
+    { label, name, waiting, control }: NonNullable<Sharing['guest']>,
+    touch: boolean,
+  ): TemplateResult {
     const who = name === '' ? t(this.locale, 'share.somebody') : name;
     if (waiting) {
       return html`
@@ -187,7 +245,7 @@ export class Share {
     }
     return html`
       <p role="status" data-testid="share-guest">
-        ${t(this.locale, control ? 'share.controlling' : 'share.watching', who)}
+        ${t(this.locale, control && touch ? 'share.controlling' : 'share.watching', who)}
       </p>
       ${this.#button('share.disconnect', 'disconnect', () => this.#answer(label, 'no'))}
     `;

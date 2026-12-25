@@ -22,6 +22,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
+import kotlin.math.abs
 
 /**
  * The guest's finger and keys. Android lets an application touch another one
@@ -58,6 +59,7 @@ class Touch : AccessibilityService() {
           "move" -> finger(Step.Move, place(words))
           "up" -> finger(Step.Up, place(words))
           "scroll" -> scroll(place(words), words[2], words[3])
+          "pinch" -> pinch(place(words), words[2])
           "key" -> keyed(KEY_MS) { press(words[0], words[1]) }
         }
       }
@@ -100,7 +102,7 @@ class Touch : AccessibilityService() {
     if (busy) {
       return
     }
-    val (step, to) = steps.removeFirstOrNull() ?: return
+    val (step, to) = steps.removeFirstOrNull() ?: return drawPinch()
     val before = stroke
     if (step == Step.Down) {
       if (before != null) {
@@ -133,9 +135,13 @@ class Touch : AccessibilityService() {
   }
 
   private fun draw(next: StrokeDescription, to: PointF) {
-    busy = true
     at = to
     stroke = next.takeIf { it.willContinue() }
+    dispatch(next)
+  }
+
+  private fun dispatch(vararg strokes: StrokeDescription) {
+    busy = true
     val done = object : GestureResultCallback() {
       override fun onCompleted(gesture: GestureDescription?) {
         busy = false
@@ -149,7 +155,7 @@ class Touch : AccessibilityService() {
         next()
       }
     }
-    val gesture = GestureDescription.Builder().addStroke(next).build()
+    val gesture = GestureDescription.Builder().apply { strokes.forEach { addStroke(it) } }.build()
     if (!dispatchGesture(gesture, done, main)) {
       busy = false
       stroke = null
@@ -160,6 +166,7 @@ class Touch : AccessibilityService() {
   fun letGo() {
     main.removeCallbacks(lift)
     scrolling = false
+    pinched = 0
     steps.clear()
     if (stroke != null) {
       finger(Step.Up, at)
@@ -209,6 +216,44 @@ class Touch : AccessibilityService() {
     finger(Step.Move, to)
     main.removeCallbacks(lift)
     main.postDelayed(lift, WHEEL_REST_MS)
+  }
+
+  // --- two fingers -------------------------------------------------------------
+  //
+  // Apart or together, side by side over the pointer. Known whole, unlike the
+  // others: what the wheel did while the system was busy makes one gesture.
+
+  private var pinched = 0
+  private var pinchOver = PointF()
+
+  private fun pinch(over: PointF, dy: Int) {
+    liftScroll()
+    pinchOver = over
+    pinched += dy
+    next()
+  }
+
+  private fun drawPinch() {
+    if (pinched == 0 || stroke != null) {
+      return
+    }
+    val screen = screen()
+    val side = screen.heightPixels.coerceAtMost(screen.widthPixels)
+    val near = PINCH_NEAR * side
+    val notches = (abs(pinched) / WHEEL_UNITS).coerceAtMost(PINCH_MOST)
+    val far = near + PINCH * side * notches
+    val x = pinchOver.x.coerceIn(far + 1, screen.widthPixels - far - 1)
+    val y = pinchOver.y
+    val (from, to) = if (pinched > 0) near to far else far to near
+    pinched = 0
+    val finger = { way: Int ->
+      val path = Path().apply {
+        moveTo(x + way * from, y)
+        lineTo(x + way * to, y)
+      }
+      StrokeDescription(path, 0, PINCH_MS)
+    }
+    dispatch(finger(-1), finger(1))
   }
 
   // --- keys --------------------------------------------------------------------
@@ -358,6 +403,12 @@ class Touch : AccessibilityService() {
     private const val WHEEL_UNITS = 100f
     private const val NOTCH = 0.25f
     private const val WHEEL_REST_MS = 120L
+
+    /** How far from the middle a finger is at the least, and what a notch adds. */
+    private const val PINCH_NEAR = 0.1f
+    private const val PINCH = 0.1f
+    private const val PINCH_MOST = 3f
+    private const val PINCH_MS = 100L
 
     /** Nearer the edge a finger would be the system's own gesture. */
     private const val EDGE = 0.12f

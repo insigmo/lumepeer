@@ -598,9 +598,10 @@ export const de: Dictionary = {
   'share.lead': 'Dieses Telefon am Computer sehen und bedienen.',
   'share.heading': 'Dieses Telefon wird gezeigt',
   'share.preparing': 'Einladung wird erstellt …',
-  'share.hint': 'Sende die Einladung an den Computer und füge sie dort in Lumepeer ein.',
+  'share.hint':
+    'Scanne diesen Code mit einem anderen Telefon oder sende die Einladung an einen Computer und füge sie dort in Lumepeer ein.',
   'share.send': 'Einladung senden',
-  'share.copy': 'Kopieren',
+  'share.copy': 'Code kopieren',
   'share.copied': 'Kopiert',
   'share.renew': 'Neue Einladung',
   'share.somebody': 'Ein Computer',
@@ -616,6 +617,11 @@ export const de: Dictionary = {
   'share.touch.app': 'Seite der App öffnen',
   'share.failed': 'Dieses Telefon konnte nicht gezeigt werden. Versuche es noch einmal.',
   'share.asked': 'Möchte sich verbinden',
+  'share.noEncoder':
+    'Dieses Telefon hat keinen eingebauten Video-Encoder und kann deshalb nicht gezeigt werden. Ohne ihn würde es heiß.',
+  'share.ended':
+    'Das Zeigen wurde beendet: Der Bildschirm ging aus oder Android hat es angehalten.',
+  'share.locked': 'Lass das Telefon entsperrt: Sobald der Bildschirm ausgeht, endet das Zeigen.',
   'toolbar.phone.back': 'Zurück',
   'toolbar.phone.home': 'Startbildschirm',
   'toolbar.phone.recents': 'Letzte Apps',

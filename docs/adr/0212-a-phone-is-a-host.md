@@ -40,6 +40,7 @@ Linux so far.
 |---|---|
 | left button, moving while it is down | a finger, down for as long as the button |
 | wheel | a finger that scrolls and lifts when the wheel rests |
+| wheel with Alt | two fingers, apart or together |
 | right button, Escape | Back |
 | middle button, Windows or Command key alone | Home |
 | Menu key, Alt+Tab | recent applications |
@@ -61,7 +62,35 @@ the field being typed into.
 **Every guest is answered by the person at the phone,** in the application or in
 the notification: full control, view only or no. There is no unattended access.
 One guest at a time, because the one who has the phone in hand could let the
-next one in. While the screen is not shown nobody is let in.
+next one in. While the screen is not shown nobody is let in. Whoever is not
+answered for a minute is refused, and a yes holds for the showing it was said
+in: a guest whose link dropped comes back without a question, but not into the
+next showing. `door.rs` decides all of it.
+
+**The question has a notification of its own.** The other one, with "Stop", is
+there for as long as the screen is shown. Android 14 lets a person wipe it away;
+it then comes back.
+
+**Control is given only while something performs it.** With the accessibility
+service off a guest that was allowed full control gets the picture and no input,
+and is given the input the moment the service is switched on. The guest's side is
+told by the grant it always had, so the protocol did not change.
+
+**Showing ends with the screen.** Android 15 and later end the mirror when the
+phone is locked. Before that nothing would, and a guest would look at the last
+picture, so the service ends it when the screen turns off. Wiping the application
+away ends it too. The guest is told each time.
+
+**The host is told that the phone changed networks,** by the networks themselves:
+with a VPN on, "the" network stays the same one when the phone leaves its Wi-Fi.
+
+**No hardware encoder, no showing.** The phone says so before Android asks for
+the screen. Encoding on the processor would make it hot and slow. Android's own
+encoders are recognised by their names; a debug build takes them, because an
+emulator has no other.
+
+**The invite is a QR code, a link and a code,** as on a computer (ADR 0192), so
+another phone can scan it.
 
 **Full control on a phone is the screen, the finger and the keys.** Files, the
 file manager, the terminal, restart, recording and display modes are not in the
@@ -77,7 +106,8 @@ the clipboard.
   the application's page. The page says so and leads there.
 - The screen of a banking application, and any other that forbids capture, is
   black for the guest.
-- Android ends the mirror when the phone is locked, and with it the session.
+- A phone has to stay unlocked while it waits for its guest. The page says so.
+  While a guest is there it is kept lit.
 - The release APK grows by the host: about 10 MB.
 - Building it takes cmake and an NDK that cmake finds, for the sound codec the
   runtime links.

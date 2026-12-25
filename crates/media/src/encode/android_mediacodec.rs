@@ -40,8 +40,12 @@ const PATIENCE: Duration = Duration::from_millis(500);
 const FLAG_KEYFRAME: u32 = 1;
 const FLAG_CONFIG: u32 = 2;
 
-/// Whether this phone encodes what `config` asks for, tried once with a real
-/// picture.
+/// How the encoders are called that Android itself brings, which run on the
+/// processor.
+const SOFTWARE: [&str; 2] = ["c2.android.", "OMX.google."];
+
+/// Whether this phone encodes what `config` asks for in hardware, tried once
+/// with a real picture.
 pub(super) fn hardware_available(config: EncoderConfig) -> bool {
     static H264_WORKS: OnceLock<bool> = OnceLock::new();
     config.codec == VideoCodec::H264
@@ -118,6 +122,14 @@ impl Open {
     fn new(width: u32, height: u32, config: EncoderConfig) -> Result<Self> {
         let codec = MediaCodec::from_encoder_type(H264)
             .ok_or_else(|| MediaError::EncoderUnavailable("no H.264 encoder".to_owned()))?;
+        let name = codec.name().map_err(|error| refused("has no name", error))?;
+        // The best one comes first. A build for trying things out takes any,
+        // because an emulator has no other.
+        if !cfg!(debug_assertions) && SOFTWARE.iter().any(|prefix| name.starts_with(prefix)) {
+            return Err(MediaError::EncoderUnavailable(format!(
+                "{name} would run on the processor"
+            )));
+        }
         let mut format = MediaFormat::new();
         format.set_str("mime", H264);
         for (key, value) in [
@@ -154,7 +166,7 @@ impl Open {
         };
         let stride = rows("stride", width);
         let slice_height = rows("slice-height", height);
-        tracing::info!(width, height, stride, slice_height, "H.264 encoder opened");
+        tracing::info!(name, width, height, stride, slice_height, "H.264 encoder opened");
         Ok(Self {
             codec,
             width,

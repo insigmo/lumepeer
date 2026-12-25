@@ -71,6 +71,12 @@ impl Orders {
                 self.at = (x, y);
                 self.touching.then(|| format!("move {x} {y}"))
             }
+            // Two fingers apart or together: a guest's Ctrl and wheel zoom
+            // its own window and never get here.
+            InputDetail::Wheel { dy, .. } if event.modifiers & MODIFIER_ALT != 0 => {
+                let (x, y) = self.at;
+                (!self.touching && dy != 0).then(|| format!("pinch {x} {y} {dy}"))
+            }
             InputDetail::Wheel { dx, dy } => {
                 let (x, y) = self.at;
                 (!self.touching).then(|| format!("scroll {x} {y} {dx} {dy}"))
@@ -212,6 +218,19 @@ mod tests {
                 event(0, 0, 0, InputDetail::Wheel { dx: 0, dy: -100 }),
             ]),
             "down 1 2\nmove 3 4\nup 3 4\nscroll 5 6 0 -100"
+        );
+    }
+
+    #[test]
+    fn the_wheel_with_alt_is_two_fingers() {
+        assert_eq!(
+            orders([
+                event(0, 0, 0, InputDetail::PointerMove { x: 7, y: 8 }),
+                event(0, 0, MODIFIER_ALT, InputDetail::Wheel { dx: 0, dy: 100 }),
+                // Sideways there is nothing to do with two fingers.
+                event(0, 0, MODIFIER_ALT, InputDetail::Wheel { dx: 100, dy: 0 }),
+            ]),
+            "pinch 7 8 100"
         );
     }
 

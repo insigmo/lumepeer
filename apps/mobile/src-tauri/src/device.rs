@@ -154,12 +154,6 @@ impl Device {
             .await
     }
 
-    /// Whether the accessibility service that performs a guest's input is on.
-    #[cfg(target_os = "android")]
-    pub(crate) async fn touch(&self) -> bool {
-        self.allowed("touchable", ()).await.unwrap_or(false)
-    }
-
     /// An iPhone keeps its status bar: the page takes what is under it.
     #[cfg(target_os = "ios")]
     #[allow(clippy::unused_async, reason = "Android waits for its answer")]

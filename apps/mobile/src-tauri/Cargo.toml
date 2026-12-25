@@ -50,6 +50,8 @@ lumepeer-runtime.workspace = true
 ed25519-dalek.workspace = true
 # The version Tauri has.
 jni = "0.21"
+# The invite for another phone's camera, as the computer draws it (ADR 0192).
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 # Keeping the screen lit. Tauri's window for iOS is built on both already.
 [target.'cfg(target_os = "ios")'.dependencies]

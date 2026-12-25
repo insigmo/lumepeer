@@ -6,16 +6,22 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -36,7 +42,29 @@ class ScreenService : Service() {
   private var drawn = 0L
   private var awake: PowerManager.WakeLock? = null
 
+  /** Who is looking, for the notification. */
+  private var watcher: String? = null
+
   @Volatile private var showing = false
+
+  /**
+   * A phone that is off draws nothing, and the guest would look at the last
+   * picture. Android 15 and later end the showing by themselves once it is
+   * locked; before that nothing would.
+   */
+  private val off = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = stopSelf()
+  }
+
+  /**
+   * Of the networks themselves and not of "the" network, which with a VPN on
+   * stays the same one when the phone leaves its Wi-Fi.
+   */
+  private val networks = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) = Phone.moved()
+
+    override fun onLost(network: Network) = Phone.moved()
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,6 +72,9 @@ class ScreenService : Service() {
     when (intent?.action) {
       SHOW -> show(intent)
       ANSWER -> Phone.answer(intent.getStringExtra(LABEL) ?: "", intent.getIntExtra(HOW, Phone.NO))
+      // Since Android 14 a person may wipe it away, and then nothing would say
+      // that somebody sees this phone.
+      WIPED -> if (showing) notes().notify(NOTE, shownNote())
       else -> stopSelf()
     }
     // Started again without the person's yes, it would have nothing to show.
@@ -51,7 +82,7 @@ class ScreenService : Service() {
   }
 
   private fun show(intent: Intent) {
-    startForeground(NOTE, note(null, null), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+    startForeground(NOTE, shownNote(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     if (showing) {
       told(true)
       return
@@ -81,9 +112,14 @@ class ScreenService : Service() {
     }
     showing = true
     Phone.shown(true)
+    registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
+      NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+      networks,
+    )
     thread(name = "guest-orders") {
       while (showing) {
-        val order = Phone.next() ?: continue
+        val order = Phone.next(Touch.current != null) ?: continue
         main.post { if (showing) perform(order) }
       }
     }
@@ -150,10 +186,14 @@ class ScreenService : Service() {
   private fun guest(said: String) {
     val (state, label, name) = (said.split(' ', limit = 3) + listOf("", "")).take(3)
     val here = state == "here"
-    getSystemService(NotificationManager::class.java).notify(
-      NOTE,
-      note(label.takeIf { state != "gone" }, name.takeIf { state == "waiting" }, here),
-    )
+    val called = name.ifEmpty { text("somebody") }
+    if (state == "waiting") {
+      notes().notify(QUESTION, askedNote(label, called))
+    } else {
+      notes().cancel(QUESTION)
+    }
+    watcher = called.takeIf { here }
+    notes().notify(NOTE, shownNote())
     if (here && awake == null) {
       // A phone nobody touches with a finger turns itself off, and the picture
       // with it.
@@ -171,62 +211,63 @@ class ScreenService : Service() {
     awake = null
   }
 
-  private fun note(label: String?, waiting: String?, here: Boolean = false): Notification {
-    val asked = label != null && waiting != null
-    val channel = if (asked) ASKED else SHOWN
-    getSystemService(NotificationManager::class.java).createNotificationChannel(
-      NotificationChannel(
-        channel,
-        text(if (asked) "asked" else "shown"),
-        if (asked) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW,
-      ),
-    )
+  private fun notes() = getSystemService(NotificationManager::class.java)
+
+  /** There for as long as the screen is shown, with the button that ends it. */
+  private fun shownNote(): Notification =
+    note(SHOWN, NotificationManager.IMPORTANCE_LOW, text("shown"), watcher)
+      .addAction(action("stop", STOP, STOP_REQUEST))
+      .setDeleteIntent(tell(WIPED, WIPED_REQUEST))
+      .build()
+
+  /** The question whether to let a guest in, beside the other one. */
+  private fun askedNote(label: String, name: String): Notification =
+    note(ASKED, NotificationManager.IMPORTANCE_HIGH, name, text("asked"))
+      .addAction(answer("deny", label, Phone.NO))
+      .addAction(answer("view", label, Phone.VIEW))
+      .addAction(answer("allow", label, Phone.CONTROL))
+      .build()
+
+  private fun note(channel: String, loud: Int, title: String, more: String?): Notification.Builder {
+    notes().createNotificationChannel(NotificationChannel(channel, text(channel), loud))
     val open = PendingIntent.getActivity(
       this,
       0,
       Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_IMMUTABLE,
     )
-    val builder = Notification.Builder(this, channel)
+    return Notification.Builder(this, channel)
       .setSmallIcon(android.R.drawable.ic_menu_view)
-      .setContentTitle(
-        when {
-          asked -> waiting.orEmpty().ifEmpty { text("somebody") }
-          here -> text("watched")
-          else -> text("shown")
-        },
-      )
-      .setContentText(if (asked) text("asked") else null)
+      .setContentTitle(title)
+      .setContentText(more)
       .setContentIntent(open)
       .setOngoing(true)
-    if (asked) {
-      builder.addAction(answer("deny", label!!, Phone.NO))
-      builder.addAction(answer("view", label, Phone.VIEW))
-      builder.addAction(answer("allow", label, Phone.CONTROL))
-    } else {
-      builder.addAction(action("stop", Intent(this, ScreenService::class.java).setAction(STOP), STOP_REQUEST))
-    }
-    return builder.build()
   }
 
-  private fun answer(name: String, label: String, how: Int) = action(
-    name,
-    Intent(this, ScreenService::class.java).setAction(ANSWER).putExtra(LABEL, label).putExtra(HOW, how),
-    how,
-  )
+  private fun answer(name: String, label: String, how: Int) =
+    action(name, ANSWER, how) { putExtra(LABEL, label).putExtra(HOW, how) }
 
-  private fun action(name: String, intent: Intent, request: Int): Notification.Action {
-    val pending = PendingIntent.getService(
+  private fun action(name: String, what: String, request: Int, with: Intent.() -> Unit = {}) =
+    Notification.Action.Builder(null, text(name), tell(what, request, with)).build()
+
+  private fun tell(what: String, request: Int, with: Intent.() -> Unit = {}) =
+    PendingIntent.getService(
       this,
       request,
-      intent,
+      Intent(this, ScreenService::class.java).setAction(what).apply(with),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    return Notification.Action.Builder(null, text(name), pending).build()
-  }
+
+  /** The application was wiped away, and what answers guests goes with it. */
+  override fun onTaskRemoved(rootIntent: Intent?) = stopSelf()
 
   override fun onDestroy() {
+    if (showing) {
+      unregisterReceiver(off)
+      getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
+    }
     showing = false
+    notes().cancel(QUESTION)
     Phone.shown(false)
     Touch.current?.letGo()
     sleepAgain()
@@ -240,10 +281,17 @@ class ScreenService : Service() {
     const val STOP = "stop"
     const val CONSENT = "consent"
     private const val ANSWER = "answer"
+    private const val WIPED = "wiped"
     private const val LABEL = "label"
     private const val HOW = "how"
     private const val NOTE = 1
+    private const val QUESTION = 2
+
+    // Above the numbers of the three answers, which are requests too.
     private const val STOP_REQUEST = 10
+    private const val WIPED_REQUEST = 11
+
+    /** Channels, each named by the text of the same name. */
     private const val SHOWN = "shown"
     private const val ASKED = "asked"
     private const val LONGEST_SESSION_MS = 12L * 60 * 60 * 1000

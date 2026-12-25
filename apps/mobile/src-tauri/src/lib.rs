@@ -9,6 +9,8 @@
 #![warn(missing_docs)]
 
 mod device;
+#[cfg(any(target_os = "android", test))]
+mod door;
 mod files;
 mod guest;
 #[cfg(target_os = "android")]
@@ -79,8 +81,16 @@ pub fn run() {
             #[cfg(target_os = "android")]
             host::share_answer,
             #[cfg(target_os = "android")]
+            host::share_qr,
+            #[cfg(target_os = "android")]
             host::share_renew,
         ])
-        .run(tauri::generate_context!())
-        .expect("the application window");
+        .build(tauri::generate_context!())
+        .expect("the application window")
+        .run(|_app, _event| {
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::Exit = _event {
+                host::goodbye(_app);
+            }
+        });
 }

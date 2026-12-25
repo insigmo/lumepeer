@@ -10,29 +10,35 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jobject, jstring};
 use lumepeer_core::consent::{HostAttendance, Role, SessionKind};
+use lumepeer_core::constants::RESTART_CLOSE_FLUSH_MS;
 use lumepeer_core::protocol::InputEventPayload;
 use lumepeer_media::capture::{
     CaptureController, CaptureTarget, InputCapability, InputInjector, android,
 };
 use lumepeer_media::encode::{EncoderConfig, probe_hardware};
+use lumepeer_net::endpoint::PeerEndpoint;
 use lumepeer_net::keystore::MemoryKeystore;
+use lumepeer_net::ticket::{invite_code_in, invite_link};
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, SessionSnapshot, SessionStateDto, spawn_actor_with,
 };
 use lumepeer_runtime::network_mode::EndpointPlan;
 use lumepeer_runtime::view::{HostMedia, MediaHealth, ViewSurface, ViewWindows};
-use serde::{Deserialize, Serialize};
+use qrcode::render::svg;
+use qrcode::{EcLevel, QrCode};
+use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
-use tokio::sync::OnceCell;
+use tokio::sync::{Notify, OnceCell};
 
 use crate::device;
+use crate::door::{Answer, Door, Visitor};
 use crate::orders::{Orders, drawn_size};
 
 /// The longer side of the picture a guest gets. A phone has more pixels than
@@ -44,13 +50,23 @@ const LOOK: Duration = Duration::from_millis(250);
 const LOOKS_AN_INVITE: u32 = 20;
 /// How long Kotlin waits for one order before it looks around.
 const ORDER_WAIT: Duration = Duration::from_millis(500);
+/// How long the end of the application may wait for [`goodbye`].
+const GOODBYE: Duration = Duration::from_secs(1);
 /// Orders nobody has performed. More than this is a service that is stuck.
 const ORDERS_MAX: usize = 256;
 /// Where the relay measurements of ADR 0098 are kept, in the cache directory.
 const RELAY_CACHE_FILE: &str = "relays-host.json";
+/// What [`share`] says of a phone without a hardware encoder; `share.ts` reads
+/// it.
+const NO_ENCODER: &str = "no encoder";
 
 /// Whether the system draws this phone's screen for a guest right now.
 static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether the accessibility service is on: without it a guest only looks.
+static TOUCH: AtomicBool = AtomicBool::new(false);
+/// The phone went from one network to another.
+static MOVED: Notify = Notify::const_new();
+static DOOR: Mutex<Door> = Mutex::new(Door::new());
 static ORDERS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ORDERED: Condvar = Condvar::new();
 /// The guest's pointer and keyboard. One, as there is one guest at a time.
@@ -60,18 +76,6 @@ static ANSWERS: Mutex<Vec<(String, Answer)>> = Mutex::new(Vec::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// What a person says to a guest.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Answer {
-    /// See the screen and use the phone.
-    Control,
-    /// See the screen.
-    View,
-    /// Neither. Ends a session that is on.
-    No,
 }
 
 /// The host, from the first time this phone is shown until the application
@@ -97,6 +101,7 @@ struct Guest {
     name: String,
     /// Whether the person here still has to answer.
     waiting: bool,
+    /// Whether the person let it use the phone, and not only look.
     control: bool,
 }
 
@@ -104,7 +109,6 @@ struct Guest {
 #[derive(Debug, Serialize)]
 pub(crate) struct Sharing {
     shown: bool,
-    /// Whether the accessibility service is on: without it a guest only looks.
     touch: bool,
     #[serde(flatten)]
     seen: Seen,
@@ -194,8 +198,8 @@ impl Host {
     async fn actor(&self, app: &AppHandle) -> Result<&ActorHandle, String> {
         self.actor
             .get_or_try_init(|| async {
-                let actor = start(app).await.map_err(|error| error.to_string())?;
-                tauri::async_runtime::spawn(watch(actor.clone(), Arc::clone(&self.seen)));
+                let (actor, endpoint) = start(app).await.map_err(|error| error.to_string())?;
+                tauri::async_runtime::spawn(watch(actor.clone(), endpoint, Arc::clone(&self.seen)));
                 Ok(actor)
             })
             .await
@@ -204,7 +208,7 @@ impl Host {
 
 /// A host under a key of its own: with the guest's, the two endpoints of this
 /// application would push each other off the relay.
-async fn start(app: &AppHandle) -> Result<ActorHandle, lumepeer_net::NetError> {
+async fn start(app: &AppHandle) -> Result<(ActorHandle, PeerEndpoint), lumepeer_net::NetError> {
     let key = device::host_identity(app).await?;
     let identity = ed25519_dalek::SigningKey::from_bytes(&key.to_bytes());
     let endpoint_plan = EndpointPlan {
@@ -223,8 +227,8 @@ async fn start(app: &AppHandle) -> Result<ActorHandle, lumepeer_net::NetError> {
             &identity.verifying_key(),
         ))
     });
-    Ok(spawn_actor_with(
-        endpoint,
+    let actor = spawn_actor_with(
+        endpoint.clone(),
         identity,
         Arc::new(NoWindows),
         HostMedia {
@@ -234,7 +238,7 @@ async fn start(app: &AppHandle) -> Result<ActorHandle, lumepeer_net::NetError> {
             ))),
             health: Arc::new(MediaHealth::healthy()),
             injector: Some(Box::new(Hands)),
-            hardware_h264: || probe_hardware(EncoderConfig::default()).is_some(),
+            hardware_h264: encodes_in_hardware,
         },
         Box::new(|| Box::new(PhoneClipboard)),
         ActorStores {
@@ -250,16 +254,26 @@ async fn start(app: &AppHandle) -> Result<ActorHandle, lumepeer_net::NetError> {
             endpoint_plan,
         },
         ActorPolicy::hosting(true),
-    ))
+    );
+    Ok((actor, endpoint))
 }
 
-/// Looks after the sessions for as long as the application runs: nobody is
-/// here while the screen is not shown, and one guest at a time while it is. A
-/// second one could be let in by the first, who has the phone in hand.
-async fn watch(actor: ActorHandle, seen: Arc<Mutex<Seen>>) {
+/// Looks after the sessions for as long as the application runs, and lets
+/// [`Door`] decide who stays: a second guest could be let in by the first, who
+/// has the phone in hand.
+async fn watch(actor: ActorHandle, endpoint: PeerEndpoint, seen: Arc<Mutex<Seen>>) {
     let mut looks = 0u32;
+    let mut hands = false;
     loop {
-        tokio::time::sleep(LOOK).await;
+        tokio::select! {
+            () = tokio::time::sleep(LOOK) => {}
+            () = MOVED.notified() => {
+                tracing::info!("this phone is on another network");
+                endpoint.network_changed().await;
+                // The invite names the addresses of the one before.
+                looks = 0;
+            }
+        }
         let answers = std::mem::take(&mut *lock(&ANSWERS));
         for (label, answer) in answers {
             say(&actor, label, answer).await;
@@ -268,18 +282,18 @@ async fn watch(actor: ActorHandle, seen: Arc<Mutex<Seen>>) {
             return;
         };
         let shown = SHOWN.load(Ordering::Relaxed);
-        let mut guest = None;
-        // Whoever is in already comes first, then whoever asked first.
-        let (here, waiting): (Vec<_>, Vec<_>) = sessions
-            .into_iter()
-            .partition(|session| session.state == SessionStateDto::Active);
-        for session in here.into_iter().chain(waiting) {
-            if shown && session.kind == SessionKind::Screen && guest.is_none() {
-                guest = Some(as_guest(&session));
-            } else {
-                let _ = actor.revoke(session.label).await;
-            }
+        let visitors: Vec<_> = sessions.iter().map(as_visitor).collect();
+        let look = lock(&DOOR).look(
+            &visitors,
+            shown,
+            TOUCH.load(Ordering::Relaxed),
+            Instant::now(),
+        );
+        for (label, answer) in look.say {
+            tell(&actor, label, answer).await;
         }
+        let here = look.guest.and_then(|at| sessions.get(at));
+        let guest = here.map(as_guest);
         let code = if shown && guest.is_none() && looks.is_multiple_of(LOOKS_AN_INVITE) {
             // The one there is, unless this phone has moved to another network.
             match actor.invite_create(Role::FullControl, false).await {
@@ -302,12 +316,14 @@ async fn watch(actor: ActorHandle, seen: Arc<Mutex<Seen>>) {
         if code.is_some() {
             seen.code = code;
         }
+        let had_hands = std::mem::replace(&mut hands, here.is_some_and(|session| session.input));
+        if had_hands
+            && !hands
+            && let Some(lift) = lock(&INPUT).take().and_then(|mut input| input.let_go())
+        {
+            order(lift);
+        }
         if seen.guest != guest {
-            if !guest.as_ref().is_some_and(|guest| guest.control)
-                && let Some(lift) = lock(&INPUT).take().and_then(|mut input| input.let_go())
-            {
-                order(lift);
-            }
             order(guest.as_ref().map_or_else(
                 || "guest gone".to_owned(),
                 |guest| {
@@ -321,6 +337,15 @@ async fn watch(actor: ActorHandle, seen: Arc<Mutex<Seen>>) {
     }
 }
 
+fn as_visitor(session: &SessionSnapshot) -> Visitor<'_> {
+    Visitor {
+        label: &session.label,
+        waiting: session.state == SessionStateDto::Pending,
+        screen: session.kind == SessionKind::Screen,
+        input: session.input,
+    }
+}
+
 fn as_guest(session: &SessionSnapshot) -> Guest {
     Guest {
         label: session.label.clone(),
@@ -330,31 +355,74 @@ fn as_guest(session: &SessionSnapshot) -> Guest {
             .map(|device| device.name.clone())
             .unwrap_or_default(),
         waiting: session.state == SessionStateDto::Pending,
-        control: session.input,
+        control: lock(&DOOR).control(&session.label),
     }
 }
 
+/// Passes on what the person said to the guest `label`.
 async fn say(actor: &ActorHandle, label: String, answer: Answer) {
-    let said = match answer {
-        Answer::Control => actor.grant(label, Role::FullControl).await,
-        Answer::View => actor.grant(label, Role::ViewOnly).await,
-        Answer::No => actor.revoke(label).await,
+    let answer = lock(&DOOR).answer(&label, answer, TOUCH.load(Ordering::Relaxed));
+    tell(actor, label, answer).await;
+}
+
+async fn tell(actor: &ActorHandle, label: String, answer: Answer) {
+    let role = match answer {
+        Answer::Control => Role::FullControl,
+        Answer::View => Role::ViewOnly,
+        Answer::No => {
+            // An error is a guest that gave up in the meantime.
+            let _ = actor.revoke(label).await;
+            return;
+        }
     };
-    if let Err(error) = said {
-        // The guest gave up in the meantime.
-        tracing::info!(?error, "the answer came to nobody");
+    if let Err(error) = actor.grant(label.clone(), role).await {
+        // It gave up, or the one before it may still come back to its session.
+        // Either way it is not left waiting for an answer that was given.
+        tracing::info!(?error, "a guest could not be let in");
+        let _ = actor.revoke(label).await;
     }
+}
+
+/// Sends the guest away before the application ends, which it does with its
+/// window: the process stops there, and a guest that is told nothing goes on
+/// looking for a phone that is gone.
+pub(crate) fn goodbye(app: &AppHandle) {
+    let host = app.state::<Host>();
+    let Some(actor) = host.actor.get() else {
+        return;
+    };
+    let _ = tauri::async_runtime::block_on(tokio::time::timeout(GOODBYE, async {
+        let sessions = actor.status().await.unwrap_or_default();
+        if sessions.is_empty() {
+            return;
+        }
+        for session in sessions {
+            let _ = actor.revoke(session.label).await;
+        }
+        tokio::time::sleep(Duration::from_millis(RESTART_CLOSE_FLUSH_MS)).await;
+    }));
+}
+
+fn encodes_in_hardware() -> bool {
+    probe_hardware(EncoderConfig::default()).is_some()
 }
 
 /// Asks the system for the screen, which asks the person, and begins to take
 /// guests. `texts` is what the notification says, in the page's language.
 /// `false` if the person said no.
+///
+/// A phone that would have to encode the picture with its processor is not
+/// shown at all: it would get hot and still be slow.
 #[tauri::command]
 pub(crate) async fn share(
     app: AppHandle,
     host: State<'_, Host>,
     texts: serde_json::Value,
 ) -> Result<bool, String> {
+    let encodes = tauri::async_runtime::spawn_blocking(encodes_in_hardware);
+    if !encodes.await.map_err(|error| error.to_string())? {
+        return Err(NO_ENCODER.to_owned());
+    }
     let device = app.state::<device::Device>();
     device.local_network().await;
     // Before the screen: a host that cannot start has nothing to ask it for.
@@ -365,12 +433,34 @@ pub(crate) async fn share(
 
 /// How it stands.
 #[tauri::command]
-pub(crate) async fn share_state(app: AppHandle, host: State<'_, Host>) -> Result<Sharing, String> {
-    Ok(Sharing {
+pub(crate) fn share_state(host: State<'_, Host>) -> Sharing {
+    Sharing {
         shown: SHOWN.load(Ordering::Relaxed),
-        touch: app.state::<device::Device>().touch().await,
+        touch: TOUCH.load(Ordering::Relaxed),
         seen: lock(&host.seen).clone(),
-    })
+    }
+}
+
+/// An invite for another device's camera, and for sending.
+#[derive(Debug, Serialize)]
+pub(crate) struct Drawn {
+    link: String,
+    /// The link as a QR code, an SVG document.
+    svg: String,
+}
+
+/// Draws the invite `code`. Black on white in the dark too, and with the least
+/// redundancy there is, as on a computer (ADR 0192).
+#[tauri::command]
+pub(crate) fn share_qr(code: &str) -> Result<Drawn, String> {
+    let link = invite_link(invite_code_in(code).map_err(|error| error.to_string())?);
+    let svg = QrCode::with_error_correction_level(&link, EcLevel::L)
+        .map_err(|error| error.to_string())?
+        .render()
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build();
+    Ok(Drawn { link, svg })
 }
 
 /// Answers the guest `label`, or ends its session.
@@ -438,18 +528,32 @@ extern "system" fn Java_io_insigmo_lumepeer_Phone_shown(
     _class: JClass<'_>,
     on: jboolean,
 ) {
-    SHOWN.store(on != 0, Ordering::Relaxed);
     if on == 0 {
+        SHOWN.store(false, Ordering::Relaxed);
         android::close();
+    } else {
+        // What the guest of the last time still wanted.
+        lock(&ORDERS).clear();
+        SHOWN.store(true, Ordering::Relaxed);
     }
 }
 
-/// The next order, or null if there was none for a while.
+/// The phone went to another network. Android says so to applications but not
+/// to native code, which would find out by waiting.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_insigmo_lumepeer_Phone_moved(_env: JNIEnv<'_>, _class: JClass<'_>) {
+    MOVED.notify_one();
+}
+
+/// The next order, or null if there was none for a while. `touch` is whether
+/// there is somebody to perform a guest's input.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_insigmo_lumepeer_Phone_next(
     env: JNIEnv<'_>,
     _class: JClass<'_>,
+    touch: jboolean,
 ) -> jstring {
+    TOUCH.store(touch != 0, Ordering::Relaxed);
     next_order()
         .and_then(|order| env.new_string(order).ok())
         .map_or(std::ptr::null_mut(), JString::into_raw)

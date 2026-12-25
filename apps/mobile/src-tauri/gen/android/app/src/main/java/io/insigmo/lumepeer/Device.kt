@@ -155,12 +155,6 @@ class Device(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  /** Whether the person switched [Touch] on. */
-  @Command
-  fun touchable(invoke: Invoke) {
-    invoke.resolve(JSObject().apply { put("allowed", Touch.current != null) })
-  }
-
   @Command
   fun openTouchSettings(invoke: Invoke) {
     activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

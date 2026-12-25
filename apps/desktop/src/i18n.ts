@@ -681,6 +681,9 @@ export type TranslationKey =
   | 'share.touch.app'
   | 'share.failed'
   | 'share.asked'
+  | 'share.noEncoder'
+  | 'share.ended'
+  | 'share.locked'
   | 'toolbar.phone.back'
   | 'toolbar.phone.home'
   | 'toolbar.phone.recents';

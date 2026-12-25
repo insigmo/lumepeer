@@ -23,6 +23,14 @@
   text-align: center;
 }
 
+/* The invite to this phone, for the camera of another: black on white in the
+   dark too, and square whatever the width (ADR 0192). */
+#gate .invite {
+  width: 100%;
+  background: #fff;
+  border-radius: var(--radius);
+}
+
 /* Between seeing a computer and showing this phone (ADR 0212). */
 #gate hr {
   width: 100%;

@@ -624,9 +624,10 @@ export const en: Dictionary = {
   'share.lead': 'See and use this phone from a computer.',
   'share.heading': 'This phone is being shown',
   'share.preparing': 'Making the invite…',
-  'share.hint': 'Send the invite to the computer and paste it into Lumepeer there.',
+  'share.hint':
+    'Scan this code with another phone, or send the invite to a computer and paste it into Lumepeer there.',
   'share.send': 'Send the invite',
-  'share.copy': 'Copy',
+  'share.copy': 'Copy the code',
   'share.copied': 'Copied',
   'share.renew': 'New invite',
   'share.somebody': 'A computer',
@@ -642,6 +643,10 @@ export const en: Dictionary = {
   'share.touch.app': 'Open the app’s page',
   'share.failed': 'This phone could not be shown. Try again.',
   'share.asked': 'Wants to connect',
+  'share.noEncoder':
+    'This phone has no built-in video encoder, so it cannot be shown. Without one it would overheat.',
+  'share.ended': 'Showing has ended: the phone’s screen turned off, or Android stopped it.',
+  'share.locked': 'Keep the phone unlocked: showing ends when its screen turns off.',
   'toolbar.phone.back': 'Back',
   'toolbar.phone.home': 'Home',
   'toolbar.phone.recents': 'Recent apps',

@@ -596,9 +596,10 @@ export const es: Dictionary = {
   'share.lead': 'Mira y usa este teléfono desde un ordenador.',
   'share.heading': 'Este teléfono se está mostrando',
   'share.preparing': 'Creando la invitación…',
-  'share.hint': 'Envía la invitación al ordenador y pégala allí en Lumepeer.',
+  'share.hint':
+    'Escanea este código con otro teléfono o envía la invitación a un ordenador y pégala allí en Lumepeer.',
   'share.send': 'Enviar la invitación',
-  'share.copy': 'Copiar',
+  'share.copy': 'Copiar el código',
   'share.copied': 'Copiado',
   'share.renew': 'Nueva invitación',
   'share.somebody': 'Un ordenador',
@@ -614,6 +615,10 @@ export const es: Dictionary = {
   'share.touch.app': 'Abrir la página de la aplicación',
   'share.failed': 'No se ha podido mostrar este teléfono. Inténtalo de nuevo.',
   'share.asked': 'Quiere conectarse',
+  'share.noEncoder':
+    'Este teléfono no tiene codificador de vídeo integrado, así que no se puede mostrar. Sin él se calentaría demasiado.',
+  'share.ended': 'El teléfono ya no se muestra: se apagó la pantalla o Android lo detuvo.',
+  'share.locked': 'No bloquees el teléfono: al apagarse la pantalla, deja de mostrarse.',
   'toolbar.phone.back': 'Atrás',
   'toolbar.phone.home': 'Inicio',
   'toolbar.phone.recents': 'Aplicaciones recientes',

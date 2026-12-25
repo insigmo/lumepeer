@@ -38,6 +38,7 @@ use lumepeer_net::keystore::MemoryKeystore;
 use lumepeer_net::{InviteTicket, PeerEndpoint};
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
+    ConnectPhase,
     ActorHandle, ActorPolicy, ActorStores, SessionStateDto, default_capture, spawn_actor_with,
 };
 use lumepeer_runtime::view::{HostMedia, MediaHealth, ViewSurface, ViewWindows};
@@ -579,7 +580,12 @@ async fn guest(code: String, secs: u64, saver: bool) -> Outcome<()> {
 /// thousandths of the screen.
 ///
 /// `move x y` | `down` | `up` | `right` | `middle` | `wheel dy` | `type text` |
-/// `key logical scancode modifiers`, the numbers in hexadecimal | `wait ms`
+/// `key logical scancode modifiers`, the numbers in hexadecimal | `wait ms` |
+/// `pinch dy` | `probe`: a click, and how long until the picture changed after
+/// it, which on a still screen is what a person waits
+///
+/// Says when the session's state, the input grant or the picture's status
+/// changes, with the milliseconds since the start.
 async fn drive(code: String, out: PathBuf) -> Outcome<()> {
     use std::io::{BufRead as _, Write as _};
 
@@ -595,30 +601,73 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
     )
     .await?;
     let asked = Instant::now();
+    let at = move || asked.elapsed().as_millis();
     guest.invite_connect(code).await?;
+    let states = tokio::spawn({
+        let guest = guest.clone();
+        async move {
+            let mut before = String::new();
+            while let Ok(state) = guest.connect_state().await {
+                let now = format!("{:?}", state.phase);
+                if now != before {
+                    eprintln!("{} ms: {now}", at());
+                    before = now;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    });
     let label = loop {
         if let Some(label) = windows.watching.lock().ok().and_then(|w| w.clone()) {
             break label;
         }
-        if asked.elapsed() > Duration::from_secs(60) {
-            return Err(format!("no session: {:?}", guest.connect_state().await?.phase).into());
+        let phase = guest.connect_state().await?.phase;
+        // Longer than a phone waits for its person.
+        if matches!(phase, ConnectPhase::Denied | ConnectPhase::Failed)
+            || asked.elapsed() > Duration::from_secs(120)
+        {
+            return Err(format!("{} ms: no session: {phase:?}", at()).into());
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    eprintln!("in after {} ms", asked.elapsed().as_millis());
+    let probed = Arc::new(Mutex::new(None::<Instant>));
     guest
         .set_stream_scale(label.clone(), 100, FPS as u8, false, None)
         .await?;
     let picture = tokio::spawn({
-        let (guest, label) = (guest.clone(), label.clone());
+        let (guest, label, probed) = (guest.clone(), label.clone(), Arc::clone(&probed));
         async move {
             let Ok(mut file) = std::fs::File::create(out) else {
                 return;
             };
             let mut second = Instant::now();
-            while let Ok(chunk) = guest.view_chunk(&label, false).await {
+            let mut before = None;
+            loop {
+                let Ok(chunk) = guest.view_chunk(&label, false).await else {
+                    if before.take().is_some() {
+                        eprintln!("{} ms: no picture any more", at());
+                    }
+                    // It comes back with a session that is resumed.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                };
+                let now = chunk.first().zip(chunk.get(1)).map(|(status, flags)| {
+                    (
+                        *status,
+                        flags & lumepeer_runtime::view::VIEW_FLAG_INPUT != 0,
+                    )
+                });
+                if now != before
+                    && let Some((status, input)) = now
+                {
+                    eprintln!("{} ms: status {status}, input {input}", at());
+                    before = now;
+                }
                 for frame in frames(&chunk) {
                     let _ = file.write_all(frame);
+                    if let Some(since) = probed.lock().ok().and_then(|mut probed| probed.take()) {
+                        eprintln!("changed after {} ms", since.elapsed().as_millis());
+                    }
                 }
                 if second.elapsed() >= Duration::from_secs(1) {
                     second = Instant::now();
@@ -670,6 +719,17 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
                 let dy = rest.parse().unwrap_or(0);
                 vec![press(0, 0, 0, InputDetail::Wheel { dx: 0, dy })]
             }
+            ("pinch", _) => {
+                let dy = rest.parse().unwrap_or(0);
+                let alt = lumepeer_core::protocol::MODIFIER_ALT;
+                vec![press(0, 0, alt, InputDetail::Wheel { dx: 0, dy })]
+            }
+            ("probe", _) => {
+                if let Ok(mut probed) = probed.lock() {
+                    *probed = Some(Instant::now());
+                }
+                click(button, 0, 0).to_vec()
+            }
             ("type", _) => rest
                 .chars()
                 .flat_map(|typed| click(u32::from(typed), 0, 0))
@@ -688,11 +748,15 @@ async fn drive(code: String, out: PathBuf) -> Outcome<()> {
             }
         };
         for event in events {
-            guest.input(label.clone(), event).await?;
+            if let Err(error) = guest.input(label.clone(), event).await {
+                eprintln!("{} ms: not sent: {error:?}", at());
+            }
         }
     }
     picture.abort();
-    guest.leave_view(label).await?;
+    states.abort();
+    // Nothing to leave if the host ended it.
+    let _ = guest.leave_view(label).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
 }

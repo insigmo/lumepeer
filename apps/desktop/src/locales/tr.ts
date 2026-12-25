@@ -597,9 +597,10 @@ export const tr: Dictionary = {
   'share.lead': 'Bu telefonu bir bilgisayardan görün ve kullanın.',
   'share.heading': 'Bu telefon gösteriliyor',
   'share.preparing': 'Davet hazırlanıyor…',
-  'share.hint': 'Daveti bilgisayara gönderin ve orada Lumepeer’e yapıştırın.',
+  'share.hint':
+    'Bu kodu başka bir telefonla tarayın ya da daveti bir bilgisayara gönderip orada Lumepeer’e yapıştırın.',
   'share.send': 'Daveti gönder',
-  'share.copy': 'Kopyala',
+  'share.copy': 'Kodu kopyala',
   'share.copied': 'Kopyalandı',
   'share.renew': 'Yeni davet',
   'share.somebody': 'Bir bilgisayar',
@@ -615,6 +616,10 @@ export const tr: Dictionary = {
   'share.touch.app': 'Uygulamanın sayfasını aç',
   'share.failed': 'Bu telefon gösterilemedi. Yeniden deneyin.',
   'share.asked': 'Bağlanmak istiyor',
+  'share.noEncoder':
+    'Bu telefonda yerleşik video kodlayıcı yok, bu yüzden gösterilemez. Kodlayıcı olmadan aşırı ısınır.',
+  'share.ended': 'Gösterim sona erdi: ekran kapandı ya da Android durdurdu.',
+  'share.locked': 'Telefonu kilitlemeyin: ekran kapandığında gösterim sona erer.',
   'toolbar.phone.back': 'Geri',
   'toolbar.phone.home': 'Ana ekran',
   'toolbar.phone.recents': 'Son uygulamalar',

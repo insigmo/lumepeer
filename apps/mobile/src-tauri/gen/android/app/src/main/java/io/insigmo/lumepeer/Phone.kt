@@ -17,8 +17,14 @@ object Phone {
   /** Says that the screen is being drawn, or is not any more. */
   @JvmStatic external fun shown(on: Boolean)
 
-  /** Waits for the next order. Null if there was none for a while. */
-  @JvmStatic external fun next(): String?
+  /** Says that this phone is on another network. */
+  @JvmStatic external fun moved()
+
+  /**
+   * Waits for the next order. Null if there was none for a while. [touch] is
+   * whether there is a [Touch] to perform a guest's input.
+   */
+  @JvmStatic external fun next(touch: Boolean): String?
 
   /** Answers a guest: [CONTROL], [VIEW] or [NO]. */
   @JvmStatic external fun answer(label: String, answer: Int)
