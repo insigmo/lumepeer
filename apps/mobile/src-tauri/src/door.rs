@@ -74,6 +74,15 @@ impl Door {
         }
     }
 
+    /// Whose session has to end for this answer: with one guest at a time, that
+    /// of a guest let in before, whose link is down and who could come back.
+    pub(crate) fn replaced(&self, label: &str, answer: Answer) -> Option<String> {
+        self.allowed
+            .as_ref()
+            .filter(|(allowed, _)| answer != Answer::No && allowed != label)
+            .map(|(allowed, _)| allowed.clone())
+    }
+
     /// Whether the person let this guest in, during this showing.
     fn let_in(&self, label: &str) -> bool {
         self.allowed
@@ -239,6 +248,17 @@ mod tests {
         door.look(&[], true, true, Instant::now());
         let look = door.look(&[USES], true, true, Instant::now());
         assert_eq!((look.guest, look.say.len()), (Some(0), 0));
+    }
+
+    #[test]
+    fn letting_another_in_ends_the_session_of_one_whose_link_is_down() {
+        let mut door = Door::new();
+        door.answer("a", Answer::Control, true);
+        assert_eq!(door.replaced("a", Answer::View), None);
+        assert_eq!(door.replaced("b", Answer::No), None);
+        assert_eq!(door.replaced("b", Answer::Control), Some("a".to_owned()));
+        assert_eq!(door.replaced("b", Answer::View), Some("a".to_owned()));
+        assert_eq!(Door::new().replaced("b", Answer::View), None);
     }
 
     #[test]

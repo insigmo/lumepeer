@@ -180,8 +180,10 @@ class ScreenService : Service() {
         main,
       ) ?: return false
     } else {
-      there.resize(width, height, density)
+      // In this order: Android lays the mirror out once, at the change of
+      // size, for the surface it has at that moment.
       there.surface = surface
+      there.resize(width, height, density)
     }
     drawn = size
     return true

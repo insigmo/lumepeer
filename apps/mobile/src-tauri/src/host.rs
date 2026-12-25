@@ -364,7 +364,17 @@ fn as_guest(session: &SessionSnapshot) -> Guest {
 
 /// Passes on what the person said to the guest `label`.
 async fn say(actor: &ActorHandle, label: String, answer: Answer) {
-    let answer = lock(&DOOR).answer(&label, answer, TOUCH.load(Ordering::Relaxed));
+    let (before, answer) = {
+        let mut door = lock(&DOOR);
+        let before = door.replaced(&label, answer);
+        (
+            before,
+            door.answer(&label, answer, TOUCH.load(Ordering::Relaxed)),
+        )
+    };
+    if let Some(before) = before {
+        tell(actor, before, Answer::No).await;
+    }
     tell(actor, label, answer).await;
 }
 
@@ -379,8 +389,8 @@ async fn tell(actor: &ActorHandle, label: String, answer: Answer) {
         }
     };
     if let Err(error) = actor.grant(label.clone(), role).await {
-        // It gave up, or the one before it may still come back to its session.
-        // Either way it is not left waiting for an answer that was given.
+        // It gave up in the meantime. If not, it is not left waiting for an
+        // answer that was given.
         tracing::info!(?error, "a guest could not be let in");
         let _ = actor.revoke(label).await;
     }

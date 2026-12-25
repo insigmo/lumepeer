@@ -28,7 +28,9 @@ of one application would push each other off the relay.
 foreground service, has the system mirror the screen into an image reader that
 `capture::android` made, at 1920 pixels on the longer side and in the shape of
 the screen. `encode::android_mediacodec` encodes H.264, one picture at a time.
-A turn of the phone resizes the mirror. Drawing straight into the encoder would
+A turn of the phone gives the mirror a new surface and then its size: the other way
+round Android now and then laid it out for the old surface, and the guest saw a
+corner of the screen on black. Drawing straight into the encoder would
 save two copies and the processor time they take; it needs a frame that has no
 pixels, which the loop shared with the other systems has only on Windows and
 Linux so far.
@@ -65,7 +67,9 @@ One guest at a time, because the one who has the phone in hand could let the
 next one in. While the screen is not shown nobody is let in. Whoever is not
 answered for a minute is refused, and a yes holds for the showing it was said
 in: a guest whose link dropped comes back without a question, but not into the
-next showing. `door.rs` decides all of it.
+next showing. Letting another one in ends the session of a guest whose link is
+down, which would otherwise keep the one place there is. `door.rs` decides all of
+it.
 
 **The question has a notification of its own.** The other one, with "Stop", is
 there for as long as the screen is shown. Android 14 lets a person wipe it away;

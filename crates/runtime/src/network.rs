@@ -6840,11 +6840,13 @@ impl Actor {
             });
         }
         for (peer, role, grants) in self.sessions.active() {
+            let label = peer_tag(&self.install_salt, &peer);
+            self.labels.insert(label.clone(), peer);
+            // It has a name all the same: whoever let it in can end it while
+            // its link is down, or it would keep the next one out (ADR 0212).
             if self.sessions.state(&peer) != SessionState::Active {
                 continue;
             }
-            let label = peer_tag(&self.install_salt, &peer);
-            self.labels.insert(label.clone(), peer);
             out.push(SessionSnapshot {
                 label,
                 device: self.peer_devices.get(&peer).cloned(),
@@ -27407,6 +27409,41 @@ mod tests {
             recorder.closed().is_empty(),
             "a resumed session must not close the window it is resuming into"
         );
+    }
+
+    /// ADR 0212: a guest whose link dropped holds the one place there is for a
+    /// controller for as long as it may come back, and has no row meanwhile. The
+    /// person can still end its session, and let the next one in.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_session_whose_link_is_down_can_be_ended_to_let_another_in() {
+        let (host, _host_endpoint, _host_capture) = actor().await;
+        let (away, _away_endpoint, _away_capture) = actor().await;
+        let (next, _next_endpoint, _next_capture) = actor().await;
+        let invite = host.invite_create(Role::FullControl, false).await.unwrap();
+        away.invite_connect(invite.code.clone()).await.unwrap();
+        let gone = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+        host.grant(gone.clone(), Role::FullControl).await.unwrap();
+        wait_for_phase(&away, ConnectPhase::Connected).await;
+        away.sever_links().await;
+        away.connect_cancel().await.unwrap();
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        while !host.status().await.unwrap().is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "the link stayed up");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        next.invite_connect(invite.code).await.unwrap();
+        let label = tokio::time::timeout(TIMEOUT, wait_for_pending(&host))
+            .await
+            .unwrap();
+        assert!(matches!(
+            host.grant(label.clone(), Role::FullControl).await,
+            Err(ActorError::Core(CoreError::ControllerAlreadyGranted))
+        ));
+        host.revoke(gone).await.unwrap();
+        host.grant(label, Role::FullControl).await.unwrap();
     }
 
     /// ADR 0105: the other half, where the resume never lands. The window
