@@ -148,7 +148,7 @@ jobs:
           workspaces: |
             . -> target
             tools/browser-spike/rig -> target
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           cache-on-failure: true
       - name: The host and a relay
         run: |

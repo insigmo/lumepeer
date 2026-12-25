@@ -68,6 +68,6 @@ open.
   step timed out. A second run from a machine whose NAT gives every destination
   another port did not connect: that pair needs a relay.
 - The application and a host on one network, no relay answering: every step.
-- `e2e-scan.sh` fails on v0.0.200 with the owner's crash. On the repaired build
-  it has not passed yet: the application stays up, the button was not reached.
+- `e2e-scan.sh` fails on v0.0.200 with the owner's crash and passes on the
+  repaired build.
 - Not tried on a real phone.
