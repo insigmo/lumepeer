@@ -4,9 +4,8 @@
 # Each number is phys_footprint, which is what iOS holds a process to.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-rigs=tools/browser-spike/rig/target
-phone=$rigs/aarch64-apple-ios-sim/release/browser-spike-rig
-mac=$rigs/release/browser-spike-rig
+phone=phone/browser-spike-rig
+mac=mac/browser-spike-rig
 out=e2e-out
 mkdir -p "$out"
 
@@ -46,10 +45,10 @@ run() { # name, command that starts the host
   if [ -z "$code" ]; then echo "no host"; tail -20 "$out/$name.log"; kill "$launcher"; return; fi
   sleep 5
   look "$name-alone" "$pid"
-  "$mac" guest "$code" 60 > "$out/$name.guest" 2> "$out/$name.guest.log" &
-  sleep 20; look "$name-session-20s" "$pid"
-  sleep 30; look "$name-session-50s" "$pid"
-  sleep 20
+  "$mac" guest "$code" 40 > "$out/$name.guest" 2> "$out/$name.guest.log" &
+  sleep 12; look "$name-session-12s" "$pid"
+  sleep 20; look "$name-session-35s" "$pid"
+  sleep 10
   cat "$out/$name.guest"; tail -3 "$out/$name.guest.log"
   look "$name-after" "$pid"
   grep -i "encoder\|videotoolbox\|error\|warn" "$out/$name.log" | head -15
@@ -59,5 +58,5 @@ run() { # name, command that starts the host
 
 export RIG_PHONE=1 RUST_LOG=info SIMCTL_CHILD_RIG_PHONE=1 SIMCTL_CHILD_RUST_LOG=info
 export SIMCTL_CHILD_LUMEPEER_RELAY_URL="$LUMEPEER_RELAY_URL"
+# The iPhone alone: a Mac process next to it would change its numbers.
 run phone xcrun simctl spawn "$udid" "$PWD/$phone"
-run mac "$mac"

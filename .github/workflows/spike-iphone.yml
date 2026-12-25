@@ -23,12 +23,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: sdk, path: sdk.txt }
 
-  runtime:
+  device:
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 60
+    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
     steps:
       - uses: actions/checkout@v7
-      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - run: rustup target add aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tools/browser-spike/rig -> target
@@ -36,20 +37,59 @@ jobs:
       - run: command -v ninja || brew install ninja
       - name: The runtime for a real iPhone
         working-directory: tools/browser-spike/rig
-        env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
         run: |
           cargo build --release --target aarch64-apple-ios
           bin=target/aarch64-apple-ios/release/browser-spike-rig
           strip -x -o /tmp/rig "$bin"; ls -l "$bin" /tmp/rig; size -m /tmp/rig | head -20; otool -L /tmp/rig
-      - name: And for a simulated one and this Mac
+
+  simulated:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/browser-spike/rig -> target
+          cache-on-failure: true
+      - run: command -v ninja || brew install ninja
+      - run: cargo build --release --target aarch64-apple-ios-sim
         working-directory: tools/browser-spike/rig
-        env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
-        run: |
-          cargo build --release --target aarch64-apple-ios-sim
-          cargo build --release
+      - uses: actions/upload-artifact@v7
+        with: { name: rig-phone, path: tools/browser-spike/rig/target/aarch64-apple-ios-sim/release/browser-spike-rig }
+
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/browser-spike/rig -> target
+          cache-on-failure: true
+      - run: command -v ninja || brew install ninja
+      - run: cargo build --release
+        working-directory: tools/browser-spike/rig
+      - run: |
           command -v iroh-relay || cargo install iroh-relay --version 1.3.0 --locked --features server
-      - name: Memory
-        run: bash spike/iphone/memory.sh
+          mkdir bin && cp "$(command -v iroh-relay)" tools/browser-spike/rig/target/release/browser-spike-rig bin/
+      - uses: actions/upload-artifact@v7
+        with: { name: rig-mac, path: bin }
+
+  memory:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    needs: [simulated, mac]
+    env: { IPHONEOS_DEPLOYMENT_TARGET: "16.4" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: rig-phone, path: phone }
+      - uses: actions/download-artifact@v7
+        with: { name: rig-mac, path: mac }
+      - run: chmod +x phone/* mac/* && PATH="$PWD/mac:$PATH" bash spike/iphone/memory.sh
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with: { name: memory, path: e2e-out, if-no-files-found: ignore }
