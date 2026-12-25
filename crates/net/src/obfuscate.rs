@@ -21,6 +21,7 @@
 //! allowed in. Consent and grants still live in `lumepeer-core`, and nothing
 //! here widens a grant (task 17 trap; §2.3).
 
+use std::collections::VecDeque;
 use std::io::{self, IoSliceMut};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::num::NonZeroUsize;
@@ -237,6 +238,14 @@ impl Obfuscator {
 /// (1500, with no obfuscation envelope to add).
 const OBFUSCATED_DATAGRAM_MAX_BYTES: usize = 2048;
 
+/// The most bytes one read can carry when the kernel glues datagrams together:
+/// what fits the length field of an IP packet.
+const COALESCED_READ_MAX_BYTES: usize = 65_536;
+
+/// How many such reads one poll makes room for: each may hold dozens of
+/// datagrams, and the room is kept as long as the socket.
+const COALESCED_READS_PER_POLL: usize = 8;
+
 /// Splits one received buffer into its individual datagrams.
 ///
 /// A single [`RecvMeta`] can describe several datagrams coalesced by GRO,
@@ -261,13 +270,21 @@ fn split_by_stride(raw: &[u8], len: usize, stride: usize) -> Vec<&[u8]> {
 /// Wraps whatever socket the caller's `noq::Runtime` produced — real UDP in
 /// production, whatever a test substitutes — so a `noq::Endpoint` built on
 /// this type sees ordinary QUIC datagrams while the wire underneath carries
-/// only the codec's uniform ciphertext. GSO/GRO are turned off on both this
-/// socket and the senders it creates (`max_receive_segments`/
-/// `max_transmit_segments` both return `1`; §10 of the task): obfuscation's
-/// random padding makes every sealed datagram a different length, which
-/// segmented sends/receives assume never happens.
+/// only the codec's uniform ciphertext. Senders never segment
+/// (`max_transmit_segments` is `1`; §10 of the task): obfuscation's random
+/// padding makes every sealed datagram a different length, which segmented
+/// sends assume never happens.
+///
+/// Receiving is the kernel's choice: Linux and Android glue a burst of
+/// datagrams into one read (GRO) whatever this type would like, two of
+/// different lengths included. They are taken apart here and handed on one by
+/// one, so `max_receive_segments` is `1` for the caller.
 pub struct ObfuscatedSocket {
     inner: Box<dyn AsyncUdpSocket>,
+    /// Where the still-sealed reads go; made on the first poll and kept.
+    wire: Vec<Vec<u8>>,
+    /// Opened datagrams the caller had no room for yet, oldest first.
+    opened: VecDeque<(Vec<u8>, RecvMeta)>,
     obfuscator: Obfuscator,
     stun_tap: Option<StunTap>,
     host_route: Option<HostRoute>,
@@ -280,6 +297,8 @@ impl ObfuscatedSocket {
     pub fn new(inner: Box<dyn AsyncUdpSocket>, obfuscator: Obfuscator) -> Self {
         Self {
             inner,
+            wire: Vec::new(),
+            opened: VecDeque::new(),
             obfuscator,
             stun_tap: None,
             host_route: None,
@@ -499,17 +518,43 @@ impl AsyncUdpSocket for ObfuscatedSocket {
         bufs: &mut [IoSliceMut<'_>],
         meta: &mut [RecvMeta],
     ) -> Poll<io::Result<usize>> {
+        if self.wire.is_empty() {
+            // Room for whatever one read may bring: a read that does not fit
+            // loses the rest of its datagrams.
+            let (reads, bytes) = match self.inner.max_receive_segments().get() {
+                1 => (bufs.len(), OBFUSCATED_DATAGRAM_MAX_BYTES),
+                _ => (
+                    bufs.len().min(COALESCED_READS_PER_POLL),
+                    COALESCED_READ_MAX_BYTES,
+                ),
+            };
+            self.wire = vec![vec![0u8; bytes]; reads];
+        }
         loop {
-            // Scratch buffers for the still-sealed wire datagrams: same count
-            // as the caller's `bufs`, so one poll can never accept more raw
-            // datagrams than there is room for once opened.
-            let mut wire: Vec<Vec<u8>> = (0..bufs.len())
-                .map(|_| vec![0u8; OBFUSCATED_DATAGRAM_MAX_BYTES])
-                .collect();
-            let mut wire_bufs: Vec<IoSliceMut<'_>> =
-                wire.iter_mut().map(|b| IoSliceMut::new(b)).collect();
-            let mut wire_meta = vec![RecvMeta::default(); bufs.len()];
+            let mut out = 0usize;
+            for (dest_buf, dest_meta) in bufs.iter_mut().zip(meta.iter_mut()) {
+                // One that would not fit the caller's buffer is dropped rather
+                // than truncated silently.
+                let fitting = std::iter::from_fn(|| self.opened.pop_front())
+                    .find(|(plain, _)| plain.len() <= dest_buf.len());
+                let Some((plain, plain_meta)) = fitting else {
+                    break;
+                };
+                if let Some(dest) = dest_buf.get_mut(..plain.len()) {
+                    dest.copy_from_slice(&plain);
+                }
+                *dest_meta = plain_meta;
+                out += 1;
+            }
+            if out > 0 {
+                return Poll::Ready(Ok(out));
+            }
 
+            // Everything so far was noise, or there was nothing yet: poll the
+            // inner socket rather than reporting a false `Ready(0)`.
+            let mut wire_bufs: Vec<IoSliceMut<'_>> =
+                self.wire.iter_mut().map(|b| IoSliceMut::new(b)).collect();
+            let mut wire_meta = vec![RecvMeta::default(); wire_bufs.len()];
             let received = match self.inner.poll_recv(cx, &mut wire_bufs, &mut wire_meta) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
@@ -517,8 +562,7 @@ impl AsyncUdpSocket for ObfuscatedSocket {
             };
             drop(wire_bufs);
 
-            let mut out = 0usize;
-            for (raw, raw_meta) in wire.iter().zip(wire_meta.iter()).take(received) {
+            for (raw, raw_meta) in self.wire.iter().zip(wire_meta.iter()).take(received) {
                 for datagram in split_by_stride(raw, raw_meta.len, raw_meta.stride) {
                     let Ok(plain) = self.obfuscator.open(datagram) else {
                         // A STUN answer to this socket's own query (ADR 0113),
@@ -530,20 +574,8 @@ impl AsyncUdpSocket for ObfuscatedSocket {
                         }
                         continue;
                     };
-                    let Some(dest_meta) = meta.get_mut(out) else {
-                        // The caller's buffers are full; leave the rest for
-                        // the next poll rather than overrunning them.
-                        return Poll::Ready(Ok(out));
-                    };
-                    let Some(dest_buf) = bufs.get_mut(out).and_then(|b| b.get_mut(..plain.len()))
-                    else {
-                        // Would not fit the caller's buffer; drop rather than
-                        // truncate it silently.
-                        continue;
-                    };
-                    dest_buf.copy_from_slice(&plain);
-                    *dest_meta = RecvMeta::default();
-                    dest_meta.addr = match &self.host_route {
+                    let mut plain_meta = RecvMeta::default();
+                    plain_meta.addr = match &self.host_route {
                         Some(route) => {
                             if let Some(was) = route.heard_from(raw_meta.addr, Instant::now()) {
                                 tracing::info!(
@@ -556,19 +588,12 @@ impl AsyncUdpSocket for ObfuscatedSocket {
                         }
                         None => raw_meta.addr,
                     };
-                    dest_meta.len = plain.len();
-                    dest_meta.stride = plain.len();
-                    dest_meta.dst_ip = raw_meta.dst_ip;
-                    out += 1;
+                    plain_meta.len = plain.len();
+                    plain_meta.stride = plain.len();
+                    plain_meta.dst_ip = raw_meta.dst_ip;
+                    self.opened.push_back((plain, plain_meta));
                 }
             }
-
-            if out > 0 {
-                return Poll::Ready(Ok(out));
-            }
-            // Everything this poll produced was noise (or the batch held no
-            // datagrams at all): poll the inner socket again rather than
-            // reporting a false `Ready(0)`.
         }
     }
 
@@ -891,6 +916,97 @@ mod tests {
         msg.extend_from_slice(&[0x00, 0x20, 0x00, 0x08]);
         msg.extend_from_slice(&[0x00, 0x01, 0xa1, 0x47, 0xe1, 0x12, 0xa6, 0x43]);
         msg
+    }
+
+    /// A socket whose kernel hands over datagrams glued together, as Linux and
+    /// Android do with what a network card receives in one burst (UDP GRO).
+    #[derive(Debug)]
+    struct Coalescing {
+        /// Reads still to come: the glued bytes, and the length of each
+        /// datagram in them but the last.
+        reads: std::collections::VecDeque<(Vec<u8>, usize)>,
+    }
+
+    impl AsyncUdpSocket for Coalescing {
+        fn create_sender(&self) -> Pin<Box<dyn UdpSender>> {
+            unreachable!("nothing is sent here")
+        }
+
+        fn poll_recv(
+            &mut self,
+            _cx: &mut Context<'_>,
+            bufs: &mut [IoSliceMut<'_>],
+            meta: &mut [RecvMeta],
+        ) -> Poll<io::Result<usize>> {
+            let Some((bytes, stride)) = self.reads.pop_front() else {
+                return Poll::Pending;
+            };
+            // What does not fit is gone, as with `recvmsg`.
+            let len = bytes.len().min(bufs[0].len());
+            bufs[0][..len].copy_from_slice(&bytes[..len]);
+            meta[0] = RecvMeta::default();
+            meta[0].addr = SocketAddr::from(([127, 0, 0, 1], 9));
+            meta[0].len = len;
+            meta[0].stride = stride;
+            Poll::Ready(Ok(1))
+        }
+
+        fn local_addr(&self) -> io::Result<SocketAddr> {
+            Ok(SocketAddr::from(([127, 0, 0, 1], 10)))
+        }
+
+        fn max_receive_segments(&self) -> NonZeroUsize {
+            NonZeroUsize::new(64).unwrap()
+        }
+
+        fn may_fragment(&self) -> bool {
+            false
+        }
+    }
+
+    /// ADR 0208: every datagram of a burst the kernel glued together arrives,
+    /// also when the caller has room for fewer of them than came.
+    #[tokio::test]
+    async fn datagrams_glued_together_by_the_kernel_all_arrive() {
+        let host = Obfuscator::for_host(&INVITE);
+        // One length for all but the last, which is what the kernel glues.
+        let stride = host.seal(&[0; 1400]).unwrap().len();
+        let mut glued = Vec::new();
+        for number in 0..40u8 {
+            let sealed = loop {
+                let sealed = host.seal(&[number; 1400]).unwrap();
+                if sealed.len() == stride {
+                    break sealed;
+                }
+            };
+            glued.extend_from_slice(&sealed);
+        }
+        let mut guest = ObfuscatedSocket::new(
+            Box::new(Coalescing {
+                reads: [(glued, stride)].into(),
+            }),
+            Obfuscator::for_guest(&INVITE),
+        );
+
+        let mut arrived = Vec::new();
+        while arrived.len() < 40 {
+            let mut storage = vec![vec![0u8; 1500]; 3];
+            let mut bufs: Vec<_> = storage.iter_mut().map(|b| IoSliceMut::new(b)).collect();
+            let mut meta = [RecvMeta::default(); 3];
+            let polled = poll_fn(|cx| {
+                Poll::Ready(match guest.poll_recv(cx, &mut bufs, &mut meta) {
+                    Poll::Ready(received) => Some(received.unwrap()),
+                    Poll::Pending => None,
+                })
+            })
+            .await;
+            let Some(received) = polled else { break };
+            for (buf, meta) in storage.iter().zip(&meta).take(received) {
+                assert_eq!(meta.len, 1400);
+                arrived.push(buf[0]);
+            }
+        }
+        assert_eq!(arrived, (0..40).collect::<Vec<u8>>());
     }
 
     /// ADR 0113: a STUN answer from a tapped reflector reaches the tap and

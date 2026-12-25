@@ -57,6 +57,15 @@ exchanged packets with the computer. The question comes with the first
 connection. Whoever says no can still connect over the internet. The emulator of
 `mobile.yml` runs Android 17, because no version before it shows this.
 
+**The obfuscated socket takes apart what the kernel glued together.** Linux and
+Android hand a burst of datagrams over as one read (GRO), and `noq` turns that on
+for every socket it wraps. `ObfuscatedSocket` said it wanted one datagram a read
+and made room for one, so the kernel cut the rest off. The first session with the
+owner's phone lost half of its packets at every speed and stayed black, while the
+Wi-Fi lost none. The socket now makes room for a whole read and hands the
+datagrams on one by one. Neither one computer nor an emulator shows this: only a
+network card's driver glues.
+
 **A dialing guest asks every STUN reflector at once**, each second until one
 answers. One after another cost up to fifteen seconds where a network loses the
 first packets, and without an answer there is nothing to knock with.
@@ -98,4 +107,4 @@ open.
 - The owner's phone, a Pixel 9 Pro XL with Android 17: the scanner. On the
   computer's Wi-Fi it dialed the address inside for minutes and heard nothing;
   with the permission the host answered 11 ms after the phone learned that
-  address, and asked its owner. The session itself has not been seen yet.
+  address, and asked its owner.
