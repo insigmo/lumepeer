@@ -18,6 +18,14 @@ use tokio::io::AsyncWriteExt as _;
 /// The directory in the cache a file is received into.
 const INCOMING_DIR: &str = "incoming";
 
+/// What the two keys of this device are kept under: the one it is known by as
+/// a guest, and as a host. With one key for both, the two endpoints of this
+/// application would push each other off the relay.
+#[cfg(any(target_os = "android", test))]
+const GUEST_KEY: &str = "";
+#[cfg(any(target_os = "android", test))]
+const HOST_KEY: &str = "-host";
+
 /// The device, as far as this application reaches into it.
 #[derive(Debug)]
 pub(crate) struct Device {
@@ -188,7 +196,7 @@ impl Device {
 /// [`NetError::Keystore`] if the system does not keep keys.
 pub(crate) async fn identity(app: &AppHandle) -> Result<iroh::SecretKey, NetError> {
     #[cfg(target_os = "android")]
-    let mut store = AndroidKeystore(app.clone(), "");
+    let mut store = AndroidKeystore(app.clone(), GUEST_KEY);
     #[cfg(target_os = "ios")]
     let mut store = lumepeer_net::keystore::open()?;
     // In a window on a computer: nobody's device.
@@ -205,7 +213,7 @@ pub(crate) async fn identity(app: &AppHandle) -> Result<iroh::SecretKey, NetErro
 /// [`NetError::Keystore`] if the system does not keep keys.
 #[cfg(target_os = "android")]
 pub(crate) async fn host_identity(app: &AppHandle) -> Result<iroh::SecretKey, NetError> {
-    let mut store = AndroidKeystore(app.clone(), "-host");
+    let mut store = AndroidKeystore(app.clone(), HOST_KEY);
     load_or_create(&mut store as &mut dyn IdentityStore).await
 }
 
@@ -359,6 +367,13 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_host_is_not_kept_under_the_guests_name() {
+        assert_ne!(HOST_KEY, GUEST_KEY);
+        // A phone that was a guest before it could be a host keeps its key.
+        assert_eq!(GUEST_KEY, "");
+    }
 
     #[tokio::test]
     async fn a_second_file_of_one_name_does_not_replace_the_first() {

@@ -200,5 +200,6 @@ Not yet:
   the showing went on.
 - A screen that forbids capture, wiping the application away in a session, and a
   phone without a hardware encoder.
-- Android before 13, the desktop's own window as the guest, and a phone watching
-  a phone.
+- Android before 13 on a real phone: on an emulator of Android 12 the picture, a
+  tap, typing in both alphabets, Back, Home and turning worked, once.
+- The desktop's own window as the guest, and a phone watching a phone.
