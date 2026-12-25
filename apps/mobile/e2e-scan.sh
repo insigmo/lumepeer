@@ -32,7 +32,9 @@ press_until() {
   for _ in $(seq 6); do
     adb shell input keyevent KEYCODE_TAB
     adb shell input keyevent KEYCODE_ENTER
-    for _ in $(seq 5); do
+    # The camera library looks for a missing camera for six seconds before it
+    # opens the one there is; a press before that would take the scan back.
+    for _ in $(seq 12); do
       sleep 1
       [ "$(adb shell pidof "${app}" || true)" = "${started}" ] || fail "the application went away"
       if held; then now=open; else now=closed; fi

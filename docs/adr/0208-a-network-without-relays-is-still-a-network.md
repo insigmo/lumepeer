@@ -95,4 +95,7 @@ open.
   public address: nothing before, and with the answer from inside a connection in
   under a second, 31 fps, input to picture 58 ms in the middle, files, a second
   session. The phone's part was its application in a window.
-- A real phone: only the scanner so far.
+- The owner's phone, a Pixel 9 Pro XL with Android 17: the scanner. On the
+  computer's Wi-Fi it dialed the address inside for minutes and heard nothing;
+  with the permission the host answered 11 ms after the phone learned that
+  address, and asked its owner. The session itself has not been seen yet.
