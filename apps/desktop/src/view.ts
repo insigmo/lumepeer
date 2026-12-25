@@ -46,13 +46,13 @@ import { installHotkeys, loadBindings, localChords, onBindingsChange } from './v
 import { KeyBar } from './view-keys';
 import { DecodeMeter, statsOverlay, statsRows, type MediaStats } from './view-stats';
 import {
-  loadTouchMode,
+  hostKindOf,
   onMobileData,
   pinchZoom,
-  saveTouchMode,
   TouchInput,
+  TouchModePick,
   type ConnectionInfo,
-  type TouchMode,
+  type HostKind,
 } from './view-touch';
 import {
   clampPan,
@@ -77,7 +77,9 @@ import {
   paintFrame,
   pictureBox,
   pictureOverflows,
+  pointerDot,
   recordingBadge,
+  shapeChanged,
   streamSizeFor,
   suppressContextMenu,
   terminalWindowStatus,
@@ -122,9 +124,9 @@ const STATS_POLL_INTERVAL_MS = 500;
  * How often the window asks what system the host runs, until it is told: the
  * host names it in a message of its own shortly after the session opens.
  */
-const HOST_OS_POLL_MS = 1000;
+const HOST_OS_POLL_MS = 250;
 /** How many times it asks. A host too old to say never will. */
-const HOST_OS_TRIES = 10;
+const HOST_OS_TRIES = 40;
 
 /** Narrower than this, a window opens with its toolbar folded, in CSS pixels. */
 const NARROW_WINDOW_PX = 600;
@@ -423,7 +425,8 @@ function cursorChannelLive(): boolean {
  * operator turned the overlay off, or the pointer is not over the picture.
  */
 function placeCursor(): void {
-  const visible = cursor !== null && localCursor && pointerAt !== null;
+  const shape = cursor ?? touchDot();
+  const visible = shape !== null && localCursor && pointerAt !== null;
   if (canvas) {
     // The shape on the layer *is* the pointer while it is drawn, so the
     // system one underneath has to go — and has to come back the moment it
@@ -434,15 +437,30 @@ function placeCursor(): void {
     return;
   }
   cursorLayer.hidden = !visible;
-  if (!visible || !cursor || !pointerAt) {
+  if (!visible || !shape || !pointerAt) {
     return;
   }
-  const box = cursorPlacement(pointerAt, cursor, pictureOnScreen(), frameSize);
+  const box = cursorPlacement(pointerAt, shape, pictureOnScreen(), frameSize);
   const viewport = viewportBox();
   cursorLayer.style.left = `${box.left - viewport.left}px`;
   cursorLayer.style.top = `${box.top - viewport.top}px`;
   cursorLayer.style.width = `${box.width}px`;
   cursorLayer.style.height = `${box.height}px`;
+}
+
+/** The dot a finger moves over a phone as on a trackpad, once it was drawn. */
+let dot: CursorShape | null = null;
+
+/** That dot while it is needed: a phone has no cursor to announce (ADR 0214). */
+function touchDot(): CursorShape | null {
+  if (!cursorLayer || !touchCursor || hostKind !== 'phone' || touchPick.mode !== 'trackpad') {
+    return null;
+  }
+  if (dot === null) {
+    const drawn = pointerDot();
+    dot = paintCursor(cursorLayer, drawn) ? drawn : null;
+  }
+  return dot;
 }
 
 /**
@@ -661,7 +679,7 @@ const input = canvas ? new ViewInput(canvas, sink, document, pictureOnScreen) : 
 
 /** Whether a finger is this device's main pointer: a phone or a tablet. */
 const coarse = window.matchMedia('(pointer: coarse)').matches;
-let touchMode: TouchMode = loadTouchMode(localStorage, coarse);
+const touchPick = new TouchModePick(localStorage, coarse);
 /**
  * Whether there is a touch screen to offer the touch controls for. A WebView
  * that does not say so has it proved by the first finger.
@@ -676,7 +694,7 @@ const keys = keysPanel
 const touch =
   surface && !terminalOnly
     ? new TouchInput(surface, sink, {
-        mode: () => touchMode,
+        mode: () => touchPick.mode,
         owns: (target) => target === surface || target === canvas,
         live: () => input?.enabled ?? false,
         picture: pictureOnScreen,
@@ -726,10 +744,71 @@ function frameArrived(width: number, height: number): void {
   layout = keepPictureSize(layout, frameSize, { width, height });
   frameSize = { width, height };
   applyLayout();
+  void shapeWindow();
 }
 
 /** The system the host runs, once it has said. */
 let hostOs: string | null = null;
+/** What the host is, once it has said or has had the time to. */
+let hostKind: HostKind | null = null;
+
+/** The picture this window was last made for, and whether it is being made. */
+let shapedFor: { width: number; height: number } | null = null;
+let shaping = false;
+
+/**
+ * Has the window made in the shape of a phone's screen, and again whenever the
+ * phone is turned (ADR 0214). A computer's picture leaves the window alone.
+ *
+ * Whether a person has sized the window themself is known on the Rust side,
+ * which then leaves it as it is.
+ */
+async function shapeWindow(): Promise<void> {
+  const picture = frameSize;
+  if (
+    hostKind !== 'phone' ||
+    stopped ||
+    shaping ||
+    picture.width <= 0 ||
+    !shapeChanged(shapedFor, picture)
+  ) {
+    return;
+  }
+  shaping = true;
+  try {
+    const invoke = await invoker();
+    const done = await invoke('view_window_fit', { args: { peer, ...picture } });
+    // Full screen or maximized it is not touched. It is asked about again when
+    // it changes its size, which leaving either does.
+    if (done === true) {
+      shapedFor = picture;
+    }
+  } catch {
+    // A page has no window of its own to shape, and a session that ended none.
+    shapedFor = picture;
+  } finally {
+    shaping = false;
+  }
+}
+
+/** The host turned out to be a phone, or to be none. */
+function hostLearned(kind: HostKind): void {
+  hostKind = kind;
+  touch?.abandon();
+  touchPick.learned(kind);
+  toolbar?.redraw();
+  if (kind !== 'phone') {
+    return;
+  }
+  void shapeWindow();
+  if (coarse && Math.min(window.innerWidth, window.innerHeight) < NARROW_WINDOW_PX) {
+    // One phone's screen on another's: the system's bars of this one are all
+    // that would keep the picture from filling it.
+    void setFullscreen(true).catch(() => {
+      // A browser does this only at a click. The toolbar has the button.
+    });
+  }
+}
 
 /** The key that is each button of a phone (`orders.rs`, ADR 0212). */
 const PHONE_KEYS: Readonly<Record<PhoneButton, { key: string; code: string }>> = {
@@ -755,7 +834,7 @@ async function learnHostOs(): Promise<void> {
       if (os !== null) {
         keys?.setHostOs(os);
         hostOs = os;
-        toolbar?.redraw();
+        hostLearned(hostKindOf(os));
         return;
       }
     } catch {
@@ -763,6 +842,9 @@ async function learnHostOs(): Promise<void> {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, HOST_OS_POLL_MS));
+  }
+  if (!stopped) {
+    hostLearned(hostKindOf(null));
   }
 }
 let status: ViewStatus = 'waiting';
@@ -972,13 +1054,18 @@ function applySessionFlags(frame: {
   }
   // The grant is live: a host that lowered the role mid-session takes the
   // listeners away again on the very next answer (§8.1).
-  if (input?.enabled && !frame.input) {
+  const allowed = input?.enabled ?? false;
+  if (allowed && !frame.input) {
     // Before the grant is gone on this side too: these are the releases of
     // what a finger and the extra keys are still holding down.
     touch?.abandon();
     keys?.releaseAll();
   }
   input?.setEnabled(frame.input);
+  if (allowed !== frame.input) {
+    // The buttons of a phone are there only as long as they do something.
+    toolbar?.redraw();
+  }
   // The host is the only one who knows, and it says so every time: a
   // recording that started a moment ago is on screen a moment later (§17).
   if (frame.recording !== recording) {
@@ -1242,10 +1329,10 @@ async function main(): Promise<void> {
       toggleFullscreen(): void {
         void setFullscreen(!fullscreen);
       },
-      touchMode: () => (touchSeen ? touchMode : null),
+      touchMode: () => (touchSeen ? touchPick.mode : null),
       toggleTouchMode(): void {
-        touchMode = touchMode === 'trackpad' ? 'direct' : 'trackpad';
-        saveTouchMode(localStorage, touchMode);
+        touchPick.toggle();
+        placeCursor();
         toolbar?.redraw();
       },
       keysVisible: () => keys?.visible ?? false,
@@ -1305,6 +1392,7 @@ async function main(): Promise<void> {
       applyLayout();
       keys?.resized(window.innerWidth, window.innerHeight);
       toolbar?.redraw();
+      void shapeWindow();
     });
     window.addEventListener('blur', () => {
       // The releases of what is held would go to a window no longer in front.

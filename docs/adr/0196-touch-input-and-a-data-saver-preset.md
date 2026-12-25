@@ -28,7 +28,9 @@ is the existing pointer and wheel messages, so any host understands them.
 | pinch | zoom the picture here | zoom the picture here |
 
 Trackpad is the default where the main pointer is a finger, direct where a
-touch screen sits beside a mouse. The pick is remembered on this device.
+touch screen sits beside a mouse. The pick is remembered on this device. A host
+that is a phone is touched directly from either, and has a pick of its own
+([ADR 0214](0214-a-window-takes-the-shape-of-the-phone-in-it.md)).
 
 Two fingers decide once: whichever of a spread or a move comes first makes the
 gesture a pinch or a scroll until every finger lifts. A second finger put down

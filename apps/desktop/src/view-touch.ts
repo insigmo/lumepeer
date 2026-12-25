@@ -26,9 +26,9 @@ import {
  *
  * - `trackpad`: the picture is a touchpad. One finger moves the cursor by as
  *   much as it moved, from wherever the cursor is, so the finger never covers
- *   what it points at. The one for a phone.
+ *   what it points at. The one for a computer seen on a phone.
  * - `direct`: the cursor goes to where the finger touches, as on a tablet of
- *   the host's own.
+ *   the host's own. The one for a phone seen on anything.
  */
 export type TouchMode = 'trackpad' | 'direct';
 
@@ -542,31 +542,78 @@ function unit(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-const TOUCH_MODE_KEY = 'lumepeer.view.touch-mode';
+/** What a host is to the one who watches it (ADR 0214). */
+export type HostKind = 'phone' | 'computer';
 
-/**
- * How fingers drive this window: what was picked here last, else `trackpad`
- * on a device whose main pointer is a finger, and `direct` on a computer that
- * has a touch screen besides its mouse.
- */
-export function loadTouchMode(store: Storage, coarse: boolean): TouchMode {
-  try {
-    const saved = store.getItem(TOUCH_MODE_KEY);
-    if (saved === 'trackpad' || saved === 'direct') {
-      return saved;
-    }
-  } catch {
-    // No storage in this WebView: the default is as good every time.
-  }
-  return coarse ? 'trackpad' : 'direct';
+/** The kind of host that names `os` as its system, or names none. */
+export function hostKindOf(os: string | null): HostKind {
+  return os === 'android' || os === 'ios' ? 'phone' : 'computer';
 }
 
-/** Remembers the pick for the next window. */
-export function saveTouchMode(store: Storage, mode: TouchMode): void {
-  try {
-    store.setItem(TOUCH_MODE_KEY, mode);
-  } catch {
-    // As above: it holds for this window and is asked again in the next.
+/** Where the pick for each kind of host is kept: neither changes the other. */
+const TOUCH_MODE_KEYS: Readonly<Record<HostKind, string>> = {
+  computer: 'lumepeer.view.touch-mode',
+  phone: 'lumepeer.view.touch-mode.phone',
+};
+
+/**
+ * How fingers drive this window: what was picked here last for a host of this
+ * kind. Else a phone is touched where the finger is, as in the hand, and a
+ * computer is driven as by a `trackpad` from a device whose main pointer is a
+ * finger, and `direct` from one that has a touch screen besides its mouse.
+ *
+ * A host is taken for a computer until it has said what it is.
+ */
+export class TouchModePick {
+  mode: TouchMode;
+  private host: HostKind | null = null;
+  private early = false;
+
+  constructor(
+    private readonly store: Storage,
+    private readonly coarse: boolean,
+  ) {
+    this.mode = this.load('computer');
+  }
+
+  /** The host is of this kind. A pick made before that is one for this kind. */
+  learned(host: HostKind): void {
+    this.host = host;
+    if (this.early) {
+      this.save(host);
+    } else {
+      this.mode = this.load(host);
+    }
+  }
+
+  /** The other mode from now on, and in the next window with such a host. */
+  toggle(): void {
+    this.mode = this.mode === 'trackpad' ? 'direct' : 'trackpad';
+    if (this.host === null) {
+      this.early = true;
+    } else {
+      this.save(this.host);
+    }
+  }
+
+  private load(host: HostKind): TouchMode {
+    try {
+      const saved = this.store.getItem(TOUCH_MODE_KEYS[host]);
+      if (saved === 'trackpad' || saved === 'direct') {
+        return saved;
+      }
+    } catch {
+      // No storage in this WebView: the default is as good every time.
+    }
+    return host === 'computer' && this.coarse ? 'trackpad' : 'direct';
+  }
+
+  private save(host: HostKind): void {
+    try {
+      this.store.setItem(TOUCH_MODE_KEYS[host], this.mode);
+    } catch {
+      // As above: it holds for this window and is asked again in the next.
+    }
   }
 }
 

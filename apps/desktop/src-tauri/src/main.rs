@@ -560,6 +560,7 @@ fn setup_app(
     // its own to reach the actor from the grab's drain task, and `AppState`
     // is what that handle resolves to.
     app.manage(keyboard_grab::KeyboardGrab::new(app.handle().clone()));
+    app.manage(view_windows::GivenSizes::default());
     runtime.spawn(watch_for_window_raising_notifications(
         app.handle().clone(),
         notifications,
@@ -702,6 +703,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         commands::view_cursor,
         commands::view_media_stats,
         commands::view_host_os,
+        commands::view_window_fit,
         commands::input_pointer_move,
         commands::input_press,
         commands::input_wheel,

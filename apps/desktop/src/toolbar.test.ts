@@ -925,6 +925,17 @@ describe('the floating session toolbar', () => {
     }
   });
 
+  it('keeps the buttons of a phone while folded where a finger has no others', () => {
+    const folded = (hooks: Partial<ToolbarHooks>): number => {
+      draw(stateWith({ collapsed: true }), fakeCommands(), fakeHooks(hooks));
+      return container.querySelectorAll('[data-testid^="toolbar-phone-"]').length;
+    };
+    expect(folded({ touchMode: () => 'direct', phone: () => vi.fn() })).toBe(3);
+    expect(folded({ touchMode: () => 'direct', phone: () => null })).toBe(0);
+    // With a mouse, folded means out of the way.
+    expect(folded({ phone: () => vi.fn() })).toBe(0);
+  });
+
   it('offers a phone its keyboard while folded', () => {
     draw(stateWith({ collapsed: true }));
     expect(container.querySelector('[data-testid="toolbar-keyboard"]')).toBeNull();

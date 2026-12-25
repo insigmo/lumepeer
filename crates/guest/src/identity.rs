@@ -70,6 +70,33 @@ mod tests {
         assert_eq!(first.public(), again.public());
     }
 
+    /// A phone is a guest and a host at once, and keeps a key for each in one
+    /// store under two names (ADR 0212). With one key for both, a relay would
+    /// drop the one connection for the other.
+    #[tokio::test]
+    async fn two_names_in_one_store_are_two_keys() {
+        type Kept = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, [u8; 32]>>>;
+        struct Named(Kept, &'static str);
+        impl IdentityStore for Named {
+            fn load(&mut self) -> Pending<'_, io::Result<Option<[u8; 32]>>> {
+                let key = self.0.lock().unwrap().get(self.1).copied();
+                Box::pin(std::future::ready(Ok(key)))
+            }
+            fn store(&mut self, key: [u8; 32]) -> Pending<'_, io::Result<()>> {
+                self.0.lock().unwrap().insert(self.1.to_owned(), key);
+                Box::pin(std::future::ready(Ok(())))
+            }
+        }
+        let kept = Kept::default();
+        let mut keys = Vec::new();
+        for name in ["", "-host", "", "-host"] {
+            let mut store = Named(Kept::clone(&kept), name);
+            keys.push(load_or_create(&mut store).await.unwrap().public());
+        }
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(keys[..2], keys[2..]);
+    }
+
     /// A store that fails is an error, never a fresh key nobody kept.
     #[tokio::test]
     async fn a_store_that_cannot_keep_the_key_is_an_error() {

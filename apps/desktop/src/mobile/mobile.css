@@ -23,6 +23,12 @@
   text-align: center;
 }
 
+/* Another phone's screen takes the whole of this one by itself (ADR 0214), and
+   nothing hovers here: a toolbar as faint as a computer's would not be found. */
+body #toolbar-root.is-autohide:not(:hover, :focus-within) {
+  opacity: 0.6;
+}
+
 /* Between seeing a computer and showing this phone (ADR 0212). */
 #gate hr {
   width: 100%;

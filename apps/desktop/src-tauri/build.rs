@@ -51,6 +51,7 @@ const COMMANDS: &[&str] = &[
     "view_cursor",
     "view_media_stats",
     "view_host_os",
+    "view_window_fit",
     "input_pointer_move",
     "input_press",
     "input_wheel",

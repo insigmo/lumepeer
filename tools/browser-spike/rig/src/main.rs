@@ -1,10 +1,11 @@
 //! The other end of the browser spike (plan batch 10, ADR 0200).
 //!
-//! `host [--busy | --film | --screen] [--talk] [--direct] [secs]` is the product's session runtime with an
+//! `host [--busy | --film | --phone | --screen] [--talk] [--direct] [secs]` is the product's session runtime with an
 //! identity of its own and nothing on disk. Its screen is synthetic: moving
 //! bars at 60 pictures a second, 1280x720, or with `--busy` a scrolling
 //! 1920x1080 texture that costs an encoder all the bits it is given, or with
-//! `--film` one about as hard as a film. Its
+//! `--film` one about as hard as a film. With `--phone` it is a phone's,
+//! upright and then on its side, a turn every ten seconds (ADR 0214). Its
 //! pointer is synthetic too, so nobody's desktop is touched. It lets every
 //! guest in: run it only for a measurement. `--screen` shows the real screen
 //! instead, to view only. With `--talk` it also writes to its guest, copies
@@ -62,6 +63,10 @@ impl<E: std::fmt::Debug> From<E> for Failure {
 /// How far the texture scrolls before it starts over, in pixels.
 const TRAVEL: usize = 1200;
 
+/// A phone's screen as ADR 0212 sends it, and how long it is held one way.
+const PHONE: (usize, usize) = (862, 1920);
+const TURN: Duration = Duration::from_secs(10);
+
 /// What a 1920x1080 picture is made of.
 #[derive(Debug, Clone, Copy)]
 enum Texture {
@@ -85,12 +90,7 @@ struct Scroll {
 }
 
 impl Scroll {
-    fn new(busy: Option<Texture>, seen: Arc<AtomicU16>) -> Self {
-        let (width, height) = if busy.is_some() {
-            (1920, 1080)
-        } else {
-            (1280, 720)
-        };
+    fn new((width, height): (usize, usize), busy: Option<Texture>, seen: Arc<AtomicU16>) -> Self {
         let mut noise = 0x2545_f491_u32;
         let mut texture = Vec::with_capacity((width + TRAVEL) * height * 4);
         let mut blocks = vec![0u8; (width + TRAVEL) / 4 + 1];
@@ -156,6 +156,38 @@ impl ScreenCapturer for Scroll {
             millis * STAMP + seen % STAMP,
             data,
         )))
+    }
+
+    fn waits_for_change(&self) -> bool {
+        true
+    }
+
+    fn stop(&mut self) {}
+
+    fn input_capability(&self) -> InputCapability {
+        InputCapability::Full
+    }
+}
+
+/// A phone that somebody keeps turning.
+#[derive(Debug)]
+struct Phone {
+    upright: Scroll,
+    lying: Scroll,
+}
+
+impl ScreenCapturer for Phone {
+    fn start(&mut self, _target: CaptureTarget) -> lumepeer_media::Result<()> {
+        Ok(())
+    }
+
+    fn next_frame(&mut self) -> lumepeer_media::Result<Option<Frame>> {
+        let turns = self.upright.started.elapsed().as_secs() / TURN.as_secs();
+        if turns.is_multiple_of(2) {
+            self.upright.next_frame()
+        } else {
+            self.lying.next_frame()
+        }
     }
 
     fn waits_for_change(&self) -> bool {
@@ -400,6 +432,7 @@ fn only_direct(code: &str, secret: &iroh::SecretKey) -> Outcome<String> {
 
 async fn host(
     screen: bool,
+    phone: bool,
     busy: Option<Texture>,
     talk: bool,
     direct: bool,
@@ -411,10 +444,21 @@ async fn host(
     } else {
         let seen = Arc::new(AtomicU16::new(0));
         let real = default_capture(None);
+        let scroll = |size| Scroll::new(size, busy, Arc::clone(&seen));
+        let capturer: Box<dyn ScreenCapturer> = if phone {
+            Box::new(Phone {
+                upright: scroll(PHONE),
+                lying: scroll((PHONE.1, PHONE.0)),
+            })
+        } else if busy.is_some() {
+            Box::new(scroll((1920, 1080)))
+        } else {
+            Box::new(scroll((1280, 720)))
+        };
         (
             HostMedia {
                 capture: Arc::new(Mutex::new(CaptureController::new(
-                    Box::new(Scroll::new(busy, Arc::clone(&seen))),
+                    capturer,
                     CaptureTarget::PrimaryDisplay,
                 ))),
                 health: Arc::new(MediaHealth::healthy()),
@@ -751,6 +795,7 @@ async fn run() -> Outcome<()> {
             };
             host(
                 has("--screen"),
+                has("--phone"),
                 busy,
                 has("--talk"),
                 has("--direct"),
@@ -770,7 +815,7 @@ async fn run() -> Outcome<()> {
             drive(code, out.into()).await
         }
         _ => Err(
-            "drive <code> <picture.h264> < orders | host [--busy | --film | --screen] [--talk] [--direct] [secs] | guest <code> [secs] [--saver]"
+            "drive <code> <picture.h264> < orders | host [--busy | --film | --phone | --screen] [--talk] [--direct] [secs] | guest <code> [secs] [--saver]"
                 .into(),
         ),
     }

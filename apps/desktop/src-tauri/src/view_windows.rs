@@ -6,6 +6,9 @@
 //! into Tauri and nothing here decides anything: the actor asked, and this
 //! carries it out on the platform's main thread.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+
 use lumepeer_core::consent::HostAttendance;
 use lumepeer_runtime::view::{TerminalWindow, ViewSurface, ViewWindows};
 
@@ -15,6 +18,9 @@ use crate::commands::{FILES_WINDOW_PREFIX, TERMINAL_WINDOW_PREFIX};
 const VIEW_WINDOW_WIDTH: f64 = 1280.0;
 /// Default height of a freshly opened view window.
 const VIEW_WINDOW_HEIGHT: f64 = 720.0;
+/// How far a window may be from the size it was given and still have it, in
+/// logical pixels: the system rounds to whole physical ones.
+const GIVEN_SIZE_SLACK: f64 = 2.0;
 /// Default width of a file manager window (ADR 0124): two panes of a name, a
 /// size and a date side by side, with room for a real file name in each.
 const FILES_WINDOW_WIDTH: f64 = 1180.0;
@@ -101,6 +107,8 @@ impl ViewWindows for TauriViewWindows {
         // Window creation must happen on the platform's main thread; the actor
         // runs on a tokio worker.
         let queued = self.app.run_on_main_thread(move || {
+            use tauri::Manager as _;
+
             let built = tauri::WebviewWindowBuilder::new(
                 &app,
                 label.clone(),
@@ -122,6 +130,11 @@ impl ViewWindows for TauriViewWindows {
                     // drawing behind whatever they were looking at. Raise it
                     // the same way a consent request raises the main window.
                     crate::raise_window(&window);
+                    if !terminal_only {
+                        window
+                            .state::<GivenSizes>()
+                            .opened(&window.as_ref().window());
+                    }
                     // Before anything is typed into it: a webview that still
                     // holds its own accelerator keys answers Ctrl+R by
                     // reloading the page the remote picture is drawn on, and
@@ -230,6 +243,126 @@ impl ViewWindows for TauriViewWindows {
     fn nobody_signed_in(&self) -> bool {
         false
     }
+}
+
+/// The size this application gave each view window, by label: one that has
+/// another was sized by a person, and is theirs from then on (ADR 0214).
+#[derive(Debug, Default)]
+pub struct GivenSizes(Mutex<HashMap<String, (f64, f64)>>);
+
+impl GivenSizes {
+    fn sizes(&self) -> std::sync::MutexGuard<'_, HashMap<String, (f64, f64)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes the size a window opened with, which the system may have cut
+    /// down from the one it was asked for.
+    fn opened(&self, window: &tauri::Window) {
+        if let Ok((size, _)) = inner_size(window) {
+            self.sizes().insert(window.label().to_owned(), size);
+        }
+    }
+
+    fn closed(&self, label: &str) {
+        self.sizes().remove(label);
+    }
+
+    /// Gives `window` the shape of a `picture`, unless a person has sized it.
+    /// `false` if it cannot be told now, or not be done: it fills the screen,
+    /// or is not on one.
+    pub fn fit(&self, window: &tauri::Window, picture: (u32, u32)) -> bool {
+        self.try_fit(window, picture).unwrap_or_else(|error| {
+            tracing::warn!(window = %window.label(), %error, "cannot shape the view window");
+            true
+        })
+    }
+
+    fn try_fit(&self, window: &tauri::Window, picture: (u32, u32)) -> tauri::Result<bool> {
+        if window.is_fullscreen()? || window.is_maximized()? || window.is_minimized()? {
+            return Ok(false);
+        }
+        let (now, scale) = inner_size(window)?;
+        let given = self.sizes().get(window.label()).copied();
+        if !given.is_some_and(|given| same_size(given, now)) {
+            return Ok(true);
+        }
+        let Some(monitor) = window.current_monitor()? else {
+            return Ok(true);
+        };
+        let area = monitor.work_area();
+        let outer = window.outer_size()?;
+        let inner = window.inner_size()?;
+        // The title bar and the borders, which the work area has to hold too.
+        let frame = (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        );
+        let room = (
+            f64::from(area.size.width.saturating_sub(frame.0)) / scale,
+            f64::from(area.size.height.saturating_sub(frame.1)) / scale,
+        );
+        let Some(size) = size_for(picture, room) else {
+            return Ok(true);
+        };
+        let at = window.outer_position()?;
+        let middle = |at: i32, length: u32| f64::from(at) + f64::from(length) / 2.0;
+        let whole = |inner: f64, frame: u32| inner.mul_add(scale, f64::from(frame));
+        let position = tauri::PhysicalPosition::new(
+            kept_inside(
+                middle(at.x, outer.width),
+                whole(size.0, frame.0),
+                area.position.x,
+                area.size.width,
+            ),
+            kept_inside(
+                middle(at.y, outer.height),
+                whole(size.1, frame.1),
+                area.position.y,
+                area.size.height,
+            ),
+        );
+        self.sizes().insert(window.label().to_owned(), size);
+        window.set_size(tauri::LogicalSize::new(size.0, size.1))?;
+        window.set_position(position)?;
+        Ok(true)
+    }
+}
+
+/// The size of what a window shows, in logical pixels, and its scale.
+fn inner_size(window: &tauri::Window) -> tauri::Result<((f64, f64), f64)> {
+    let scale = window.scale_factor()?;
+    let size = window.inner_size()?.to_logical::<f64>(scale);
+    Ok(((size.width, size.height), scale))
+}
+
+fn same_size(given: (f64, f64), now: (f64, f64)) -> bool {
+    (given.0 - now.0).abs() <= GIVEN_SIZE_SLACK && (given.1 - now.1).abs() <= GIVEN_SIZE_SLACK
+}
+
+/// The window for a `picture`: as long on its longer side as a view window is
+/// wide, or smaller where `room` has not that much, and with the picture's own
+/// proportions either way. `None` for a picture without a size.
+fn size_for(picture: (u32, u32), room: (f64, f64)) -> Option<(f64, f64)> {
+    if picture.0 == 0 || picture.1 == 0 {
+        return None;
+    }
+    let (width, height) = (f64::from(picture.0), f64::from(picture.1));
+    let scale = (VIEW_WINDOW_WIDTH / width.max(height))
+        .min(room.0 / width)
+        .min(room.1 / height);
+    (scale.is_finite() && scale > 0.0).then(|| ((width * scale).floor(), (height * scale).floor()))
+}
+
+/// Where a window `length` long begins so that its middle is at `middle`, or
+/// as near to that as the work area allows.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a place on a screen, and `as` saturates"
+)]
+fn kept_inside(middle: f64, length: f64, start: i32, room: u32) -> i32 {
+    let start = f64::from(start);
+    let last = (start + f64::from(room) - length).max(start);
+    (middle - length / 2.0).clamp(start, last).round() as i32
 }
 
 /// Opens the file manager beside the session `peer`, or raises the one that
@@ -394,6 +527,7 @@ fn watch_focus_for_the_keyboard_grab(window: &tauri::WebviewWindow, peer: &str, 
 
     let app = window.app_handle().clone();
     let peer = peer.to_owned();
+    let label = window.label().to_owned();
     window.on_window_event(move |event| {
         let grab = app.state::<crate::keyboard_grab::KeyboardGrab>();
         match event {
@@ -404,6 +538,7 @@ fn watch_focus_for_the_keyboard_grab(window: &tauri::WebviewWindow, peer: &str, 
             tauri::WindowEvent::CloseRequested { .. } => grab.window_closed(&peer),
             tauri::WindowEvent::Destroyed => {
                 grab.window_closed(&peer);
+                app.state::<GivenSizes>().closed(&label);
                 end_the_session_of_a_closed_window(&app, &peer);
             }
             _ => {}
@@ -587,4 +722,75 @@ fn docked_position(bar: &tauri::WebviewWindow) -> Option<((i32, i32), (i32, i32)
         position.y.clamp(top, (bottom - height).max(top)),
     );
     Some(((position.x, position.y), docked))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// A screen of 1920 by 1080 less its taskbar and a window's frame.
+    const ROOM: (f64, f64) = (1904.0, 1001.0);
+
+    /// Whether `size` shows `picture` with bars of less than a pixel or so.
+    fn without_bars(picture: (u32, u32), size: (f64, f64)) -> bool {
+        let across = size.0 / f64::from(picture.0);
+        let down = size.1 / f64::from(picture.1);
+        let shown = across.min(down);
+        let bar = |length: f64, side: u32| length - shown * f64::from(side);
+        bar(size.0, picture.0) <= 2.0 && bar(size.1, picture.1) <= 2.0
+    }
+
+    #[test]
+    fn an_upright_phone_gets_an_upright_window_no_higher_than_the_screen() {
+        let picture = (862, 1920);
+        let size = size_for(picture, ROOM).unwrap();
+        assert!(size.0 < size.1 && size.1 <= ROOM.1, "{size:?}");
+        assert!(without_bars(picture, size), "{size:?}");
+    }
+
+    #[test]
+    fn a_phone_on_its_side_gets_a_window_as_wide_as_any() {
+        let picture = (1920, 862);
+        let size = size_for(picture, ROOM).unwrap();
+        assert!((size.0 - VIEW_WINDOW_WIDTH).abs() < 1.0, "{size:?}");
+        assert!(without_bars(picture, size), "{size:?}");
+    }
+
+    #[test]
+    fn a_small_screen_holds_the_window_in_both_directions() {
+        for picture in [(862, 1920), (1920, 862), (1600, 1200)] {
+            let size = size_for(picture, (700.0, 500.0)).unwrap();
+            assert!(size.0 <= 700.0 && size.1 <= 500.0, "{size:?}");
+            assert!(without_bars(picture, size), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_without_a_size_changes_nothing() {
+        for picture in [(0, 0), (0, 720), (1280, 0)] {
+            assert_eq!(size_for(picture, ROOM), None);
+        }
+        assert_eq!(size_for((862, 1920), (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn a_size_a_person_chose_is_told_from_rounding() {
+        assert!(same_size((449.0, 1001.0), (449.33, 1000.67)));
+        assert!(!same_size((449.0, 1001.0), (460.0, 1001.0)));
+        assert!(!same_size((449.0, 1001.0), (449.0, 900.0)));
+    }
+
+    #[test]
+    fn a_window_keeps_its_middle_but_not_off_the_screen() {
+        assert_eq!(kept_inside(960.0, 460.0, 0, 1920), 730);
+        // Too high for where its middle was: it starts at the top.
+        assert_eq!(kept_inside(400.0, 1040.0, 0, 1040), 0);
+        assert_eq!(kept_inside(900.0, 600.0, 0, 1040), 440);
+        // A screen to the left of the first one.
+        assert_eq!(kept_inside(-1900.0, 460.0, -1920, 1920), -1920);
+        // Longer than there is room for: from the start, and out at the end.
+        assert_eq!(kept_inside(500.0, 2000.0, 0, 1040), 0);
+    }
 }

@@ -57,10 +57,15 @@ For a host on another machine, forward the relay to it instead of opening a port
 The real page, after `ci/build-web.sh` in the repository's root:
 
 ```sh
+browser-spike-rig host --phone 60        # a phone's upright screen, turned every 10 s
 browser-spike-rig host --talk 60         # also writes, copies and takes files
 browser-spike-rig drive "$CODE" out.h264 # a guest that does what stdin says (ADR 0212)
 node page.mjs ../../apps/desktop/dist-web "$CODE" 10
 ```
+
+`--phone` is only the picture. The host still names this machine's system, so the
+view window treats it as a computer. To see what ADR 0214 does for a phone, have
+`PeerDevice::local` in `crates/runtime` say `android` while the rig is built.
 
 The fourth argument of `run.mjs` goes to the page: `av1=0&h265=0` leaves H.264,
 `stream=1` keeps the picture off datagrams.

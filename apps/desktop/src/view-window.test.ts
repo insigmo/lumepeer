@@ -38,6 +38,8 @@ import {
   nextDisplayMode,
   paintCursor,
   paintFrame,
+  pointerDot,
+  shapeChanged,
   pictureBox,
   pictureOverflows,
   POINTER_BUTTON_LOGICAL_BASE,
@@ -1001,6 +1003,23 @@ describe('view window: the host cursor', () => {
     expect(paintCursor(canvas, cursor)).toBe(false);
   });
 
+  it('has a dot of its own for a host without a cursor, held by its middle', () => {
+    const canvas = document.createElement('canvas');
+    const putImageData = vi.fn();
+    vi.spyOn(canvas, 'getContext').mockReturnValue({
+      putImageData,
+      clearRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const dot = pointerDot();
+    expect(paintCursor(canvas, dot)).toBe(true);
+    const { data } = putImageData.mock.calls[0]?.[0] as ImageData;
+    const at = (x: number, y: number) =>
+      Array.from(data.slice((y * dot.width + x) * 4, (y * dot.width + x) * 4 + 4));
+    expect(at(dot.hotspotX, dot.hotspotY)).toEqual([255, 255, 255, 200]);
+    expect(at(dot.hotspotX, 1)).toEqual([0, 0, 0, 200]);
+    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
+  });
+
   it('places the cursor by its hotspot, not by the corner of its bitmap', () => {
     // The claim that matters: the pixel under the pointer is the hotspot. An
     // arrow's hotspot is its tip and an I-beam's is its middle, so placing by
@@ -1198,4 +1217,20 @@ describe('view window: status overlay', () => {
       });
     }
   }
+});
+
+describe('the shape of a picture', () => {
+  const upright = { width: 862, height: 1920 };
+
+  it('changes when the phone is turned', () => {
+    expect(shapeChanged(null, upright)).toBe(true);
+    expect(shapeChanged(upright, { width: 1920, height: 862 })).toBe(true);
+  });
+
+  it('is the same at every size the host may scale it to', () => {
+    for (const height of [1920, 1006, 540, 162]) {
+      const width = Math.floor((height * 862) / 1920) & ~1;
+      expect(shapeChanged(upright, { width, height })).toBe(false);
+    }
+  });
 });
