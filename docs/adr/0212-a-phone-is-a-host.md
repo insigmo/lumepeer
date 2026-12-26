@@ -192,6 +192,15 @@ The same day and phone, with an application built for release and the same guest
 - Play Protect refused v0.0.209 and a build of ours, both opened as files. It let
   the ordinary APK of v0.0.213 in: the owner opened it in Files over v0.0.206,
   and what was installed is the file of the release, without the service.
+- 2026-12-26, v0.0.213: with the screen shown, the question's notification had the
+  guest's name, its text and both buttons, over the page and in the shade, while
+  another application's was blank. That guest was let in from the page.
+- The same guest, with a VPN on at the phone, was asking after 0.8 seconds. Before
+  the address next door was named it took from 20 seconds to 2 minutes.
+- The farewell itself ended v0.0.210 to v0.0.214: it made its timeout outside of
+  the runtime, so the process was aborted at every end after a showing, and Android
+  held that back until the application was opened again. Seen twice on the phone.
+  It has a test now.
 
 The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
 a debug build and Android's software encoder. What came of a step was read off the
@@ -216,13 +225,12 @@ broken.
 
 Not yet:
 
-- Answering from the question's own notification on a real phone. On this one, too,
-  it was blank before it was marked public, and guests were let in from the
-  application.
+- Pressing a button of the question's own notification on a real phone. The buttons
+  are there, but guests were let in from the application.
+- That the application opens again on the phone after Android took its window away,
+  now that the farewell is mended.
 - Whether the host itself refuses the input of a guest with view only: the guest's
   own runtime does not send it.
-- The address next door with a VPN on, on the phone itself: it is only tested as
-  a function.
 - A session over mobile data. During the 75 seconds without Wi-Fi the guest did
   not get through.
 - A call with a guest there. One came while the screen was shown to nobody, and

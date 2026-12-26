@@ -38,7 +38,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tokio::sync::{Notify, OnceCell};
 
 use crate::device;
-use crate::door::{Answer, Door, Visitor};
+use crate::door::{Answer, Door, Visitor, before_the_end};
 use crate::orders::{Orders, drawn_size};
 
 /// The longer side of the picture a guest gets. A phone has more pixels than
@@ -404,7 +404,7 @@ pub(crate) fn goodbye(app: &AppHandle) {
     let Some(actor) = host.actor.get() else {
         return;
     };
-    let _ = tauri::async_runtime::block_on(tokio::time::timeout(GOODBYE, async {
+    let _ = before_the_end(GOODBYE, async {
         let sessions = actor.status().await.unwrap_or_default();
         if sessions.is_empty() {
             return;
@@ -413,7 +413,7 @@ pub(crate) fn goodbye(app: &AppHandle) {
             let _ = actor.revoke(session.label).await;
         }
         tokio::time::sleep(Duration::from_millis(RESTART_CLOSE_FLUSH_MS)).await;
-    }));
+    });
 }
 
 fn encodes_in_hardware() -> bool {

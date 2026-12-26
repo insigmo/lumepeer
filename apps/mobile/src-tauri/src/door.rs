@@ -12,6 +12,15 @@ use serde::Deserialize;
 /// How long a guest waits for the person before the answer is no.
 const PATIENCE: Duration = Duration::from_secs(CONSENT_DIALOG_TIMEOUT_SECS);
 
+/// Does `what` before the application ends, but for no longer than `limit`.
+/// `None` if that was not enough. The thread of the window calls it, which is not
+/// one of the runtime's.
+pub(crate) fn before_the_end<T>(limit: Duration, what: impl Future<Output = T>) -> Option<T> {
+    // The clock of a timeout has to be made inside: outside of the runtime there
+    // is none, and that ended the process before a guest was told anything.
+    tauri::async_runtime::block_on(async { tokio::time::timeout(limit, what).await.ok() })
+}
+
 /// What a person says to a guest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -177,6 +186,21 @@ mod tests {
 
     fn told(label: &str, answer: Answer) -> Vec<(String, Answer)> {
         vec![(label.to_owned(), answer)]
+    }
+
+    #[test]
+    fn a_guest_is_told_goodbye_from_the_thread_of_the_window() {
+        let said = before_the_end(Duration::from_secs(5), async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            true
+        });
+        assert_eq!(said, Some(true));
+    }
+
+    #[test]
+    fn the_end_does_not_wait_for_a_guest_for_ever() {
+        let said = before_the_end(Duration::from_millis(1), std::future::pending::<()>());
+        assert_eq!(said, None);
     }
 
     #[test]
