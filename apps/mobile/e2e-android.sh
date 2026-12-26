@@ -4,6 +4,7 @@
 # screenshots and logs in e2e-out. For mobile.yml, and for a phone at hand.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. apps/mobile/e2e-settle.sh
 app=io.insigmo.lumepeer
 apk=apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 rig=tools/browser-spike/rig/target/release/browser-spike-rig
@@ -25,6 +26,7 @@ code="$(head -1 "${out}/code.txt")"
 adb install -r "${apk}"
 # The system's question is the person's to answer; older ones have none.
 adb shell pm grant "${app}" android.permission.ACCESS_LOCAL_NETWORK || true
+settle "$(adb get-serialno)"
 adb logcat -c
 # As a link opens it: the invite is in the form before anything is touched.
 adb shell am start -W -a android.intent.action.VIEW -d "'lumepeer://c#${code}'" "${app}"

@@ -90,6 +90,24 @@ open.
 - "Ready" on such a network does not promise the browser viewer: a page has only
   relays (ADR 0203).
 
+## Known defect: a change of the text size
+
+Found on 2026-12-26 by the checks of `mobile.yml` and not repaired yet. Android
+ends the application's activity and makes a new one when the size of the text or
+of the display changes, or when the system swaps its resources, as a fresh emulator
+does soon after its start. The page then starts over, and a guest in a session is
+back at "Connect to device". After that the scanner sometimes says "Point the
+camera at the QR code" over an empty page and never opens the camera: 4 times in 13
+on an emulator with Android 15, and never in the runs without such a change. Only
+ending the application helps.
+
+To repeat it: open the application, change the text size in the system's settings
+(`adb shell settings put system font_scale 1.15`, the next time `1.0`), come back,
+press "Scan the QR code". End the application and start over until it happens.
+
+`e2e-settle.sh` has the checks on emulators wait until the system has put its
+colours on, so that they try the application and not this.
+
 ## Verified
 
 - The application on an emulator in GitHub's network reached a host behind the

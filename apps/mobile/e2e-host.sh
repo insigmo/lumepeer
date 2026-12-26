@@ -6,6 +6,7 @@
 # On a phone at hand it opens the settings and turns the screen.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. apps/mobile/e2e-settle.sh
 app=io.insigmo.lumepeer
 apk=apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 rig=tools/browser-spike/rig/target/release/browser-spike-rig
@@ -25,6 +26,7 @@ trap 'for device in $(adb devices | awk "\$2 == \"device\" { print \$1 }"); do
 prepare() {
   adb -s "$1" shell settings put global hide_error_dialogs 1
   adb -s "$1" install -r "${apk}"
+  settle "$1"
   adb -s "$1" shell 'settings put system accelerometer_rotation 0
     settings put system user_rotation 0
     svc power stayon true

@@ -7,6 +7,7 @@
 #   bash apps/mobile/e2e-scan.sh [the APK]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. apps/mobile/e2e-settle.sh
 app=io.insigmo.lumepeer
 apk="${1:-apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk}"
 out=e2e-out
@@ -16,6 +17,9 @@ fail() {
   echo "FAIL $1"
   adb exec-out screencap -p > "${out}/scan-failed.png"
   adb logcat -b crash -d | head -40
+  if adb logcat -d | grep "finishDrawing of relaunch.*${app}"; then
+    echo "Android created the activity anew, and the scanner does not always live through that (ADR 0208)"
+  fi
   exit 1
 }
 trap 'adb logcat -d > "${out}/scan-logcat.txt" || true' EXIT
@@ -49,6 +53,7 @@ press_until() {
 
 adb install -r "${apk}"
 adb shell pm grant "${app}" android.permission.CAMERA
+settle "$(adb get-serialno)"
 adb logcat -c
 adb shell am start -W -n "${app}/.MainActivity"
 sleep 10
