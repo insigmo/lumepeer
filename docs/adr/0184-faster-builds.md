@@ -36,3 +36,17 @@ A release took 20 to 58 minutes. Measured on 2026-12-12:
 - Workspace crates are still compiled by every CI run: cargo judges them by
   file time, which a checkout renews, and each release changes their version,
   which defeats a compiler cache too.
+
+## Gradle, 2026-12-26
+
+Android builds broke off with "429 Too Many Requests": Maven Central turns away the
+shared addresses of GitHub's machines, and a build asks it for all of its
+libraries because nothing of Gradle is kept between runs. Keeping it would take 526 MB
+of a cache that is full (10.2 GB) and push out the cache of another job, as it did
+with those of `mobile.yml`.
+
+So `apps/mobile/src-tauri/gen/android` asks Google's copy of Maven Central first,
+which takes no cache. That needs `buildSrc/settings.gradle.kts` too: the plugin
+portal sends whoever asks it for a library on to Central. With Central out of
+reach an APK is built with the copy and is not without it. What the copy lacks
+still comes from Central.
