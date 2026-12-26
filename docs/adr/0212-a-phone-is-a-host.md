@@ -189,7 +189,9 @@ The same day and phone, with an application built for release and the same guest
   32.0 °C. That is half of the rate measured above: reading a picture took 20 ms
   and encoding it 28, at low clocks and an almost empty battery. From a click to
   the first changed picture 30 to 90 ms, about 60 in the middle.
-- Play Protect refused v0.0.209 and a build of ours, both opened as files.
+- Play Protect refused v0.0.209 and a build of ours, both opened as files. It let
+  the ordinary APK of v0.0.213 in: the owner opened it in Files over v0.0.206,
+  and what was installed is the file of the release, without the service.
 
 The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
 a debug build and Android's software encoder. What came of a step was read off the
@@ -219,7 +221,6 @@ Not yet:
   application.
 - Whether the host itself refuses the input of a guest with view only: the guest's
   own runtime does not send it.
-- That Play Protect lets the application without the service in.
 - The address next door with a VPN on, on the phone itself: it is only tested as
   a function.
 - A session over mobile data. During the 75 seconds without Wi-Fi the guest did
