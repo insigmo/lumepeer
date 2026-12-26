@@ -22,8 +22,11 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.lumepeer_mobile"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- Everything Android would otherwise make the activity anew for: the page
+             would start over, a session would be gone, and the scanner would go on
+             with the activity from before (ADR 0208). -->
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|touchscreen|screenSize|smallestScreenSize|screenLayout|density|colorMode|locale|layoutDirection|grammaticalGender|fontScale|fontWeightAdjustment|uiMode|assetsPaths"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"

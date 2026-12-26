@@ -90,23 +90,43 @@ open.
 - "Ready" on such a network does not promise the browser viewer: a page has only
   relays (ADR 0203).
 
-## Known defect: a change of the text size
+## Repaired: a change of the text size
 
-Found on 2026-12-26 by the checks of `mobile.yml` and not repaired yet. Android
-ends the application's activity and makes a new one when the size of the text or
-of the display changes, or when the system swaps its resources, as a fresh emulator
-does soon after its start. The page then starts over, and a guest in a session is
-back at "Connect to device". After that the scanner sometimes says "Point the
-camera at the QR code" over an empty page and never opens the camera: 4 times in 13
-on an emulator with Android 15, and never in the runs without such a change. Only
-ending the application helps.
+Found on 2026-12-26 by the checks of `mobile.yml`. Android ends an application's
+activity and makes a new one when the size of the text or of the display changes,
+when the letters become bold, when the language changes its direction, and when the
+system swaps its resources, as it does for another theme or another way to
+navigate, and a fresh emulator soon after its start. The page then started over
+and a guest in a session was back at "Connect to device". After that the scanner
+said "Point the camera at the QR code" over an empty page until the application was
+ended: Tauri makes a plugin once and hands it the activity of that moment, and
+the camera library opens nothing for an activity that is gone.
 
-To repeat it: open the application, change the text size in the system's settings
-(`adb shell settings put system font_scale 1.15`, the next time `1.0`), come back,
-press "Scan the QR code". End the application and start over until it happens.
+**The manifest says that the activity takes every such change itself.**
+`configChanges` names them all, `assetsPaths` for the resources among them, which
+the SDK has since Android 16 and older versions obey too. The page lays itself out
+for another display. The size of the text it asks the system for only once, when it
+is made, so `MainActivity` tells it.
 
-`e2e-settle.sh` has the checks on emulators wait until the system has put its
-colours on, so that they try the application and not this.
+**The scanner lives through an activity made anew.** Android 10 and 11 make one
+when the resources change, whatever the manifest says. `MainActivity` then makes
+the plugins that need the activity again. The page starts over there, and with it a
+guest's session.
+
+A phone that shows its screen kept its guest through all of this before, because
+`ScreenService` does that and not the activity.
+
+Each change was made on emulators in GitHub's network, three times with the
+application from before and three times with this one: the size of the text and of
+the display, bold letters, another way to navigate, and from Android 13 on Arabic.
+Before, every one of them made the activity anew on Android 12 to 15, and the
+camera then opened 0 times in 57. Now none does, and it opens every time. Android 17
+is the same but for the camera, which its emulator does not have. On Android 10 and
+11 only another way to navigate still makes the activity anew: the camera opened
+after it 0 times in 6 before and 6 times in 6 now.
+`mobile.yml` changes both sizes during a guest's session, while a phone shows its
+screen, and before the scanner, and asks the system each time whether the activity
+is still the same.
 
 ## Verified
 
