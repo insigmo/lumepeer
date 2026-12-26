@@ -216,3 +216,20 @@ jobs:
           name: ios-screens
           path: e2e-out
           if-no-files-found: ignore
+
+  # GitHub drops a job that has waited 15 minutes for a Mac, and the run is red
+  # with nothing broken (ADR 0210).
+  retry:
+    needs: ios
+    if: ${{ !cancelled() && needs.ios.result != 'success' && github.run_attempt < 5 && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Ask for another attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          gh workflow run release-macos-retry.yml --repo "${GITHUB_REPOSITORY}" --ref "${BRANCH}" \
+            -f run="${GITHUB_RUN_ID}"

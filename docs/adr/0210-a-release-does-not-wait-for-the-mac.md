@@ -29,7 +29,8 @@ run one at a time.
   commit whose release never happens.
 - GitHub drops a job it finds no Mac for within 15 to 25 minutes; the first run
   lost three jobs of five that way. `release-macos-retry.yml` then runs the
-  dropped jobs again, up to nine times, keeping what is done. It leaves alone a
+  dropped jobs again, up to nine times, keeping what is done. Since 2026-12-26 it
+  does so for `mobile.yml` too, up to four times. It leaves alone a
   job that ran and failed, and a release that a newer one has replaced: Macs
   are what is short, and the newest release needs them.
 - The steps are shared, not copied: a bundle row is `bundle.yml`, called by both,

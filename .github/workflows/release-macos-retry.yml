@@ -1,21 +1,22 @@
 name: release-macos-retry
 
-# Runs again the jobs of a release-macos.yml run that GitHub had no Mac for
-# (ADR 0210). What finished in an earlier attempt is kept, so each attempt asks
-# for fewer Macs than the one before. Started by that run's `retry` job.
+# Runs again the jobs of a release-macos.yml or mobile.yml run that GitHub had
+# no Mac for (ADR 0210). What finished in an earlier attempt is kept, so each
+# attempt asks for fewer Macs than the one before. Started by that run's `retry`
+# job.
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: "Id of the release-macos run"
+        description: "Id of the run"
         type: string
         required: true
       tag:
-        description: "Its release tag"
+        description: "Its release tag, if it is a release"
         type: string
-        required: true
+        default: ""
 
-run-name: Retry macOS for ${{ inputs.tag }}
+run-name: Retry macOS for ${{ inputs.tag || inputs.run }}
 
 permissions:
   actions: write
