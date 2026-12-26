@@ -226,6 +226,28 @@ The same day and phone, with an application built for release and the same guest
 - The application wiped away with a guest there: the guest's session ended at once,
   the notification and the process were gone, nothing crashed, and it opened again
   at the first try.
+- Later that day, the same version. A call over the mobile network, made from the
+  phone, with the guest looking on: the showing went on, and the guest had a
+  picture through all of it.
+- LTE without a VPN: the session of the guest went on, with 20 seconds between the
+  Wi-Fi going off and the next picture. A new guest was asking after 0.7 seconds
+  and in after 3.9.
+- The window replaced with a guest there: the guest's session ended at once, and
+  the application was open again after 1.3 seconds. Replaced after Android had
+  frozen the process by itself, it opened at the first try too. Neither crashed.
+- The desktop's own window as the guest (Windows, a debug build): asking after 0.6
+  seconds, a picture in the shape of the phone's screen in a window of that shape,
+  and a click on a button in it did nothing with view only. When the phone lost its
+  Wi-Fi, the session came back into the same window.
+- A trial build as the guest and the released application as the host, both on the
+  Pixel: the picture was there, encoded and decoded on the phone.
+- A trial build that takes the Pixel's own encoder for one in software: "Show this
+  phone" said that there is no built-in video encoder, and Android was not asked.
+
+The host refuses the input of a guest that may only look, whatever that guest
+sends: a test has one send a pointer move, a click and a key, and none of them is
+performed (`a_host_performs_nothing_for_a_guest_that_only_looks`). It was seen
+failing with the check of the host taken out.
 
 The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
 a debug build and Android's software encoder. What came of a step was read off the
@@ -250,15 +272,12 @@ broken.
 
 Not yet:
 
-- That the application opens again after Android itself took its window away and
-  froze the process: the window was replaced by a command instead.
-- Whether the host itself refuses the input of a guest with view only: the guest's
-  own runtime does not send it.
-- A call of the mobile network with a guest there: the one tried was WhatsApp's.
-  One came while the screen was shown to nobody, and the showing went on.
-- A session over mobile data without a VPN.
-- A phone without a hardware encoder.
+- That the application opens again after Android itself took its window away: the
+  process was frozen by Android, the window was replaced by a command.
+- An incoming call of the mobile network with a guest there. The one tried was made
+  from the phone; one that came in was WhatsApp's.
+- A phone that really has no hardware encoder.
 - Android before 13 on a real phone: on an emulator of Android 12 the picture, a
   tap, typing in both alphabets, Back, Home and turning worked, once.
-- The desktop's own window as the guest, and a phone watching a phone with real
-  ones.
+- A phone watching another phone, with real ones. The desktop's window on macOS and
+  Linux.

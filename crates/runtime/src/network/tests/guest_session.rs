@@ -3,6 +3,7 @@
 
 use std::io;
 
+use lumepeer_core::consent::HostAttendance;
 use lumepeer_guest::Pending;
 use lumepeer_guest::files::{FileSink, Transfer, hash_source};
 use lumepeer_guest::session::{End, Event, Join, Media, Session, SessionError, join};
@@ -494,4 +495,100 @@ async fn a_guest_that_did_not_ask_is_told_of_no_text_field() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_guest_that_only_looks_is_told_of_no_text_field() {
     assert!(!told_of_a_text_field(Role::ViewOnly, &[FEATURE_TEXT_FIELD]).await);
+}
+
+/// What a guest had performed at the host.
+#[derive(Debug, Default)]
+struct Performed(Arc<std::sync::Mutex<Vec<InputEventPayload>>>);
+
+impl InputInjector for Performed {
+    fn inject(&mut self, event: &InputEventPayload) -> lumepeer_media::Result<()> {
+        self.0.lock().unwrap().push(event.clone());
+        Ok(())
+    }
+
+    fn capability(&self) -> InputCapability {
+        InputCapability::Full
+    }
+}
+
+/// Nobody's desktop. It says that it injects as the system does, because
+/// otherwise a service installed on the machine of the test takes the input and
+/// performs it there (ADR 0114).
+#[derive(Debug)]
+struct NoDesktop;
+
+impl ViewWindows for NoDesktop {
+    fn open(&self, _: &str, _: &str, _: &str, _: bool, _: ViewSurface) {}
+
+    fn close(&self, _: &str) {}
+
+    fn set_host_bar(&self, _: bool) {}
+
+    fn attendance(&self) -> HostAttendance {
+        HostAttendance::Attended
+    }
+
+    fn on_secure_desktop(&self) -> bool {
+        false
+    }
+
+    fn nobody_signed_in(&self) -> bool {
+        false
+    }
+
+    fn injects_as_system(&self) -> bool {
+        true
+    }
+}
+
+/// How much of a pointer move, a click and a key the host performs for a guest
+/// that sends them whatever it was allowed. A front end asks first; this does
+/// not.
+async fn performed_for(role: Role) -> usize {
+    let performed = Performed::default();
+    let events = Arc::clone(&performed.0);
+    let mut media = test_media(&test_capture());
+    media.injector = Some(Box::new(performed));
+    let (host, _endpoint) = actor_with_media(Arc::new(NoDesktop), media).await;
+    let (guest, label) = let_in(&host, role, &[]).await;
+    let press = |logical, detail| InputEventPayload {
+        logical,
+        scancode: 0,
+        modifiers: 0,
+        detail,
+    };
+    let button = lumepeer_core::protocol::POINTER_BUTTON_LOGICAL_BASE;
+    for event in [
+        pointer_event(3, 4),
+        press(button, InputDetail::Press),
+        press(button, InputDetail::Release),
+        press(u32::from('a'), InputDetail::Press),
+        press(u32::from('a'), InputDetail::Release),
+    ] {
+        guest.session.input(event).await.unwrap();
+    }
+    // Read after the input, so by then all of it has been decided about.
+    guest.session.chat("that is all".to_owned()).await.unwrap();
+    wait_until_async("the host never read the chat", || async {
+        !host
+            .chat_transcript(label.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    let events = events.lock().unwrap();
+    events.len()
+}
+
+/// §8.1: the host is what refuses, not the guest's own front end (ADR 0212).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_performs_nothing_for_a_guest_that_only_looks() {
+    assert_eq!(performed_for(Role::ViewOnly).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_performs_what_a_guest_with_control_sends() {
+    assert_eq!(performed_for(Role::FullControl).await, 5);
 }
