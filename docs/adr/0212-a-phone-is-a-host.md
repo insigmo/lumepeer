@@ -99,6 +99,14 @@ phone is locked. Before that nothing would, and a guest would look at the last
 picture, so the service ends it when the screen turns off. Wiping the application
 away ends it too. The guest is told each time.
 
+**The application opens again in a process of its own.** Its process ends with its
+window. Android can take the window away and keep the process frozen; the end then
+comes when the application is opened again, and took the new window along. A second
+window in one process now hands over to `Again.kt`, which stands in another process,
+waits until the system says that the old one is gone, and opens the application with
+the same link. It never opens anything before that: a first version looked in
+`/proc`, where Android hides other processes, and went round in circles.
+
 **The host is told that the phone changed networks,** by the networks themselves:
 with a VPN on, "the" network stays the same one when the phone leaves its Wi-Fi.
 
@@ -194,13 +202,18 @@ The same day and phone, with an application built for release and the same guest
   and what was installed is the file of the release, without the service.
 - 2026-12-26, v0.0.213: with the screen shown, the question's notification had the
   guest's name, its text and both buttons, over the page and in the shade, while
-  another application's was blank. That guest was let in from the page.
+  another application's was blank. "Allow view only" pressed in the shade let a
+  guest in to look on.
 - The same guest, with a VPN on at the phone, was asking after 0.8 seconds. Before
   the address next door was named it took from 20 seconds to 2 minutes.
 - The farewell itself ended v0.0.210 to v0.0.214: it made its timeout outside of
   the runtime, so the process was aborted at every end after a showing, and Android
-  held that back until the application was opened again. Seen twice on the phone.
-  It has a test now.
+  held that back until the application was opened again. Seen twice on the phone,
+  and brought about there by replacing the window: v0.0.213 was aborted and its
+  guest went on looking for it. It has a test now.
+- The same with both mended, a trial build: the guest's session ended within a
+  second, the application was open again after 1.1 seconds, after 0.6 without a
+  guest, and a link it was opened with was in its field.
 
 The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
 a debug build and Android's software encoder. What came of a step was read off the
@@ -225,10 +238,8 @@ broken.
 
 Not yet:
 
-- Pressing a button of the question's own notification on a real phone. The buttons
-  are there, but guests were let in from the application.
-- That the application opens again on the phone after Android took its window away,
-  now that the farewell is mended.
+- That the application opens again after Android itself took its window away and
+  froze the process: the window was replaced by a command instead.
 - Whether the host itself refuses the input of a guest with view only: the guest's
   own runtime does not send it.
 - A session over mobile data. During the 75 seconds without Wi-Fi the guest did

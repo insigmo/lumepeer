@@ -64,6 +64,13 @@
             <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->
         </activity>
 
+        <!-- Opens the application once the process of an earlier window is gone. -->
+        <activity
+            android:name=".Again"
+            android:exported="false"
+            android:process=":again"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".ScreenService"
             android:exported="false"
