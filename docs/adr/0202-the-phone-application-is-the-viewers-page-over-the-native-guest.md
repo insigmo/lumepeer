@@ -86,5 +86,10 @@ WebCodecs is told so by name.
   again.
 - On an emulator: `.github/workflows/mobile.yml`, the same steps, started by a
   link.
+- That a link is not lost on the way in (2026-12-26). Up to wry 0.57.1 a page on
+  Android that asked before the UI thread had noted its address was taken for
+  `about:blank` and refused, so now and then the form stayed empty. With the UI
+  thread held up on purpose that was 20 cold starts out of 30 with wry 0.57.0
+  and none out of 30 with 0.57.4.
 - Not yet: a real phone, its camera, its sound, returning to a session from the
   background, and an update over an earlier release.
