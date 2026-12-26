@@ -214,6 +214,18 @@ The same day and phone, with an application built for release and the same guest
 - The same with both mended, a trial build: the guest's session ended within a
   second, the application was open again after 1.1 seconds, after 0.6 without a
   guest, and a link it was opened with was in its field.
+- 2026-12-26, v0.0.216 itself, put by the owner over v0.0.213, with the scripted
+  guest looking on. A WhatsApp call came and was answered: the guest had a picture
+  all through its 14 seconds, and the showing went on. A Chrome tab in Incognito
+  was black to the guest, 47 pictures in a row, and the picture was back with the
+  home screen.
+- The same, with Wi-Fi off for two minutes and a VPN on: the session went on over
+  LTE without a question, and came back to Wi-Fi the same way. The picture stood
+  still for 13 to 14 seconds each time.
+- A new guest with the phone on LTE only: asking after 1.4 seconds, in after 4.2.
+- The application wiped away with a guest there: the guest's session ended at once,
+  the notification and the process were gone, nothing crashed, and it opened again
+  at the first try.
 
 The same day, on emulators of Android 17 on GitHub's machines (`mobile.yml`), with
 a debug build and Android's software encoder. What came of a step was read off the
@@ -242,12 +254,10 @@ Not yet:
   froze the process: the window was replaced by a command instead.
 - Whether the host itself refuses the input of a guest with view only: the guest's
   own runtime does not send it.
-- A session over mobile data. During the 75 seconds without Wi-Fi the guest did
-  not get through.
-- A call with a guest there. One came while the screen was shown to nobody, and
-  the showing went on.
-- A screen that forbids capture, wiping the application away in a session, and a
-  phone without a hardware encoder.
+- A call of the mobile network with a guest there: the one tried was WhatsApp's.
+  One came while the screen was shown to nobody, and the showing went on.
+- A session over mobile data without a VPN.
+- A phone without a hardware encoder.
 - Android before 13 on a real phone: on an emulator of Android 12 the picture, a
   tap, typing in both alphabets, Back, Home and turning worked, once.
 - The desktop's own window as the guest, and a phone watching a phone with real
