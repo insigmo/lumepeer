@@ -35,7 +35,7 @@ for _ in $(seq 60); do
   sleep 0.5
 done
 adb forward tcp:9222 "localabstract:webview_devtools_remote_${pid}"
-E2E_SCREENSHOT="adb exec-out screencap -p" \
+E2E_ADB=adb E2E_SCREENSHOT="adb exec-out screencap -p" \
   node apps/mobile/e2e.mjs http://127.0.0.1:9222 "${code}" "${out}" --linked
 
 # What the application says it did, from outside of it.

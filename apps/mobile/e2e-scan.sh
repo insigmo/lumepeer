@@ -17,16 +17,29 @@ fail() {
   echo "FAIL $1"
   adb exec-out screencap -p > "${out}/scan-failed.png"
   adb logcat -b crash -d | head -40
-  if adb logcat -d | grep "finishDrawing of relaunch.*${app}"; then
-    echo "Android created the activity anew, and the scanner does not always live through that (ADR 0208)"
-  fi
   exit 1
 }
-trap 'adb logcat -d > "${out}/scan-logcat.txt" || true' EXIT
+trap 'adb logcat -d > "${out}/scan-logcat.txt" || true
+  adb shell "settings put system font_scale 1.0; wm density reset"' EXIT
 
 # Whether the system says that the application holds the camera.
 held() {
   adb shell dumpsys media.camera | sed -n '/^Active Camera Clients/,/^\]/p' | grep -q "${app}"
+}
+
+# Which activity there is. Android calls it by another name once it has made it
+# anew, whatever that was for.
+window() {
+  adb shell dumpsys activity "${app}/.MainActivity" | sed -n 's/.*Local Activity \([0-9a-f]*\).*/\1/p'
+}
+
+# Changes a size as the settings do, which has to leave the activity alone: the
+# scanner would go on with the one from before and stay shut (ADR 0208).
+change() {
+  echo "     $*"
+  adb shell "$@"
+  sleep 3
+  [ "$(window)" = "${first}" ] || fail "the activity was made anew"
 }
 
 # Presses the page's first button until the camera is $1. By keyboard: the
@@ -58,6 +71,10 @@ adb logcat -c
 adb shell am start -W -n "${app}/.MainActivity"
 sleep 10
 started="$(adb shell pidof "${app}")"
+first="$(window)"
+[ -n "${first}" ] || fail "no activity"
+change settings put system font_scale 1.3
+change wm density 500
 adb exec-out screencap -p > "${out}/scan-form.png"
 press_until open
 sleep 2

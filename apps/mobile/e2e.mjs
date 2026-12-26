@@ -12,18 +12,22 @@
 // it is the port of WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. With E2E_UDID, a
 // simulator, and E2E_BUNDLE, the application in it, the address is Appium's.
 //
+// With E2E_ADB, how to call `adb`, the sizes of the text and of the display are
+// changed during the session, and it has to live through that (ADR 0208).
+//
 // What the host received is on the rig's stderr.
+import { execSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { appium, devtools } from './e2e-drivers.mjs';
+import { activityOf, appium, devtools, LARGER } from './e2e-drivers.mjs';
 
 const [address, code, shots, linked] = process.argv.slice(2);
 const MEASURE_MS = 10_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = 0;
 
-const { E2E_UDID: udid, E2E_BUNDLE: bundle } = process.env;
+const { E2E_UDID: udid, E2E_BUNDLE: bundle, E2E_ADB: adb } = process.env;
 const page = udid
   ? await appium(address, { udid, bundle, link: `lumepeer://c#${code}` })
   : await devtools(address);
@@ -54,8 +58,9 @@ async function until(what, expression, ms = 30_000) {
     before = answer?.at;
   }
   failed += 1;
-  console.log(`FAIL ${what}; the page shows: ${await evaluate('document.body.innerText.slice(0, 300)')}`);
-  console.log(`     clicked last: ${await evaluate('window.clicked')}`);
+  const says = (expression) => evaluate(expression).catch(({ message }) => message);
+  console.log(`FAIL ${what}; the page shows: ${await says('document.body.innerText.slice(0, 300)')}`);
+  console.log(`     clicked last: ${await says('window.clicked')}`);
   return undefined;
 }
 
@@ -157,6 +162,29 @@ const measured = await evaluate(`(async () => {
   };
 })()`);
 console.log(JSON.stringify(measured));
+
+if (adb) {
+  const activity = activityOf(adb);
+  for (const [what, larger, before, size] of LARGER) {
+    const was = await evaluate(size);
+    execSync(`${adb} shell ${larger}`);
+    await until(`a larger ${what}`, `${size} > ${was * 1.1}`);
+    if (failed === 0) {
+      const seen = await evaluate('window.pictures.length');
+      await until('the picture goes on', `!document.querySelector('#view').hidden && window.pictures.length > ${seen + 20}`);
+    }
+    if (activity === undefined || activityOf(adb) !== activity) {
+      failed += 1;
+      console.log('FAIL the activity was made anew');
+    }
+    await shoot(`2-larger-${what}`);
+    execSync(`${adb} shell ${before}`);
+    if (failed > 0) {
+      await finish(1);
+    }
+    await until(`the ${what} as before`, `Math.abs(${size} - ${was}) < ${was * 0.02}`);
+  }
+}
 
 // A finger, which `view-touch.ts` turns into a click, and a key.
 await page.touch('#screen');

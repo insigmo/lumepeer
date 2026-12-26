@@ -12,6 +12,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { alike, APP, checks, Device, HOME, ids, lastSize, RECENTS, sizeOfPng, wait, words } from './e2e-device.mjs';
+import { activityOf, LARGER } from './e2e-drivers.mjs';
 
 const [serial, rig, out] = process.argv.slice(2);
 const phone = new Device(serial);
@@ -195,6 +196,19 @@ for (let turn = 1; turn <= TURNS; turn += 1) {
   await check('its picture turned with it', () => guest.sees());
 }
 writeFileSync(join(out, 'control.png'), phone.screen());
+
+await phone.open(`-n ${APP}/.MainActivity`);
+const adb = `adb -s ${serial}`;
+const activity = activityOf(adb);
+for (const [what, larger, before, size] of LARGER) {
+  const was = await evaluate(size);
+  phone.shell(larger);
+  await check(`a larger ${what}`, async () => (await evaluate(`${size} > ${was * 1.1}`)) || evaluate(size));
+  await check('it sees that', () => guest.sees());
+  await check('in the same activity', () => activity !== undefined && activityOf(adb) === activity, 1);
+  phone.shell(before);
+}
+await check('it is still in', () => guest.status === null || guest.said.slice(-200), 1);
 await guest.leave();
 
 // --- view only, answered from the notification, ended by the person ---------------------

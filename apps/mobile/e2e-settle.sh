@@ -2,9 +2,9 @@
 #
 # Android says that it has started, and then its interface puts the colours of the
 # wallpaper over the resources of every application, up to a minute and a half
-# later on GitHub's machines. Android creates every activity anew for that, and
-# ours does not live through it: the scanner may stay shut and a session is gone
-# (ADR 0208, a known defect). The interface itself has died in that time too.
+# later on GitHub's machines. Android creates every activity anew for that which
+# does not say that it takes the change itself, as ours does (ADR 0208), and the
+# interface itself has died in that time.
 
 # How often the resources have changed, and which process the interface is.
 state_of() {

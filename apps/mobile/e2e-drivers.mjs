@@ -23,6 +23,36 @@ async function patiently(what, ask) {
   throw new Error(`no ${what}`);
 }
 
+/** In a page: how wide a line of text is there, which grows with the system's text size. */
+const LINE = `(() => {
+  const line = document.createElement('span');
+  line.textContent = 'as wide as the system wants it';
+  line.style.cssText = 'position: absolute; white-space: nowrap; font: 20px sans-serif';
+  document.body.append(line);
+  const { width } = line.getBoundingClientRect();
+  line.remove();
+  return width;
+})()`;
+
+/**
+ * What a person makes larger in the settings: by which command, by which it is
+ * as before, and what of it a page shows.
+ */
+export const LARGER = [
+  ['text', 'settings put system font_scale 1.3', 'settings put system font_scale 1.0', LINE],
+  ['display', 'wm density 500', 'wm density reset', 'devicePixelRatio'],
+];
+
+/**
+ * The name `adb` has for the application's activity. Another one is an activity
+ * made anew, whose page started over (ADR 0208). The page from before says
+ * nothing about that: it goes on where nobody sees it.
+ */
+export const activityOf = (adb) =>
+  execSync(`${adb} shell dumpsys activity io.insigmo.lumepeer/.MainActivity`)
+    .toString()
+    .match(/Local Activity (\w+)/)?.[1];
+
 /** The devtools protocol at `address`. */
 export async function devtools(address) {
   const page = await patiently('page to attach to', async () => {
@@ -52,6 +82,10 @@ export async function devtools(address) {
   };
   const call = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        reject(new Error('the page is gone'));
+        return;
+      }
       id += 1;
       const late = setTimeout(() => reject(new Error(`no answer to ${method}`)), ANSWER_MS);
       pending.set(id, (message) => {
