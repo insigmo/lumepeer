@@ -197,8 +197,9 @@ async function start(): Promise<void> {
   );
   try {
     take((await core.invoke<string[] | null>('plugin:deep-link|get_current'))?.[0]);
-  } catch {
-    // A window on a computer, where no link leads here.
+  } catch (why) {
+    // The link is lost with this, which was not to be told from an empty form.
+    console.warn('the link that opened the application is unknown', why);
   }
   open(phone);
   void share?.look();
