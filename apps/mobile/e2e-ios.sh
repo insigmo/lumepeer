@@ -20,6 +20,11 @@ E2E_UDID="$(xcrun simctl list devices available --json \
 export E2E_UDID
 xcrun simctl boot "${E2E_UDID}"
 xcrun simctl bootstatus "${E2E_UDID}" -b
+# Nobody pushes anything here, but the service for it tries for ever and tells the
+# system's log about it: half a processor of three. Where one of the two cannot be
+# switched off, the check is only slower.
+xcrun simctl spawn "${E2E_UDID}" launchctl bootout system/com.apple.apsd || true
+if [ -n "${CI:-}" ]; then sudo mdutil -a -i off || true; fi
 # After its first start the system indexes itself for minutes, and nothing else
 # on the machine is answered in time.
 for _ in $(seq 48); do
@@ -41,8 +46,6 @@ code="$(head -1 "${out}/code.txt")"
 [ -n "${code}" ] || { echo "no host"; cat "${out}/host.log"; exit 1; }
 
 xcrun simctl install "${E2E_UDID}" "${app}"
-xcrun simctl spawn "${E2E_UDID}" log stream --level debug \
-  --predicate 'process == "Lumepeer"' > "${out}/device.log" 2>&1 &
 status=0
 node apps/mobile/e2e.mjs http://127.0.0.1:4723 "${code}" "${out}" --linked || status=$?
 echo '--- the host'

@@ -29,15 +29,29 @@ const page = udid
   : await devtools(address);
 const { evaluate } = page;
 
+/**
+ * Gives the page `ms` of its own time. On GitHub's Mac an answer has been a
+ * minute on its way and told of a picture that was not there when it left. A
+ * page that does not answer at all pays for the time by the clock here.
+ */
 async function until(what, expression, ms = 30_000) {
   const started = Date.now();
-  while (Date.now() - started < ms) {
-    const value = await evaluate(expression).catch(() => undefined);
-    if (value) {
+  let left = ms;
+  let before;
+  while (left > 0) {
+    const asked = Date.now();
+    const answer = await evaluate(`(async () => {
+      const at = Date.now();
+      const value = await (async () => (${expression}))().catch(() => false);
+      return { at, value: Boolean(value) };
+    })()`).catch(() => undefined);
+    if (answer?.value) {
       console.log(`ok   ${what} (${Date.now() - started} ms)`);
-      return value;
+      return true;
     }
     await wait(50);
+    left -= answer ? answer.at - (before ?? answer.at) : Date.now() - asked;
+    before = answer?.at;
   }
   failed += 1;
   console.log(`FAIL ${what}; the page shows: ${await evaluate('document.body.innerText.slice(0, 300)')}`);
@@ -75,6 +89,9 @@ async function finish(status) {
   process.exit(status);
 }
 
+// First of all: before the form is there, the page may still be the empty one that
+// the application's own takes the place of, with all that is put into it here.
+await until('the form', `document.querySelector('[data-testid=mobile-invite]')`);
 await evaluate(`{
   window.pictures = [];
   const { decode } = VideoDecoder.prototype;
@@ -88,7 +105,6 @@ await evaluate(`addEventListener('click', ({ target, clientX, clientY }) => {
 }, true)`);
 console.log(await evaluate('navigator.userAgent'));
 
-await until('the form', `document.querySelector('[data-testid=mobile-invite]')`);
 if (linked) {
   await until(
     'the invite of the link',

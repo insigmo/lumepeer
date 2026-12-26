@@ -33,6 +33,24 @@ devtools protocol another program can speak. The content security policy is
 switched off for that one build, because Appium runs its scripts in a way the
 policy forbids.
 
+**What looked like a page that hangs was the way to it (2026-12-26).** Five of eight
+runs in the simulator looked at failed, for two reasons:
+
+- Appium could be let in before the page had loaded. What `e2e.mjs` counts with went
+  into the empty page before it and was gone with that one, while the picture was
+  there. It now waits for the form first.
+- Appium gave up after 120 s without an answer. The page was not at a stand: while
+  one answer took 48 s, its own timer never paused for more than two, and the answer
+  told of the moment it was asked for. Answers share their way with the reports of
+  WebKit's inspector, and Appium asks for one about every request. A picture is a
+  request here: 15 000 reports and 10 MB in a minute. `mobile.yml` takes that out of
+  Appium's source, for which its driver has a fixed version, and nobody listens to
+  the simulator's log any more. The answer in the middle then takes 26 to 31 ms and
+  not 73 to 91. The first picture after a start of the simulator can still hold one
+  up, for 10 to 60 s in six runs. So `e2e.mjs` gives the page its time by the
+  page's own clock, and the simulator goes without its push service, which kept
+  half a processor busy with its complaints.
+
 **Nothing is published.** No release carries an iOS file: without a signature it
 would install nowhere.
 

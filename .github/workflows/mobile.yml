@@ -195,7 +195,16 @@ jobs:
       - name: Appium
         run: |
           npm install --global appium@3
-          appium driver install xcuitest
+          # This version, because its source is changed below.
+          appium driver install xcuitest@12.22.8
+          # It has the page report every request and every garbage collection. Here
+          # each picture is a request: 15 000 reports a minute, 10 MB, on the way
+          # that the page's answers take. One of those came after two minutes, which
+          # Appium calls a page that hangs (ADR 0204).
+          debugger="$(find ~/.appium/node_modules -path '*/appium-remote-debugger/build/lib/rpc/rpc-client.js' | head -1)"
+          reports="^ +'(Network|Heap)\\.enable',$"
+          [ "$(grep -cE "${reports}" "${debugger}")" -eq 2 ]
+          sed -i '' -E "/${reports}/d" "${debugger}"
           # Its agent, built before the simulator wants the machine for itself.
           xcodebuild build-for-testing -quiet -scheme WebDriverAgentRunner \
             -project ~/.appium/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj \

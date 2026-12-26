@@ -146,6 +146,9 @@ export async function appium(address, { bundle, udid, link }) {
         // A tap by the system and not an event made by a script.
         'appium:nativeWebTap': true,
         'appium:noReset': true,
+        // Whoever listens to the system's log takes one of the three processors
+        // of GitHub's Mac, whatever is said in it.
+        'appium:skipLogCapture': true,
         'appium:simulatorStartupTimeout': 600_000,
         // Its window is one more program for a small machine to draw.
         'appium:isHeadless': true,
