@@ -31,7 +31,7 @@ A number in brackets is the ADR with the reasons and the details.
 | FreeBSD | no | no | [ADR 0068](adr/0068-freebsd-is-not-a-supported-platform.md) |
 
 iPhones, iPads and browsers are guests only. An iPhone could show its screen, to
-look at, from iOS 27 on: [ADR 0213](adr/0213-an-iphone-can-show-its-screen-from-ios-27.md), not decided yet.
+look at, from iOS 27 on: [ADR 0213](adr/0213-an-iphone-can-show-its-screen-from-ios-27.md), on hold.
 
 ### An Android phone that can be used from a computer
 

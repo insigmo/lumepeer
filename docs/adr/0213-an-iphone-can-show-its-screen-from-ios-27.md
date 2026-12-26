@@ -1,6 +1,6 @@
 # ADR 0213 — An iPhone can show its screen, from iOS 27 on
 
-Status: proposed, waiting for the owner's yes
+Status: proposed, on hold since 2026-12-26 by the owner's decision
 Date: 2026-12-25
 
 Plan batch 18, step 3. Builds on
@@ -107,8 +107,10 @@ What decides whether this is good enough can be seen only on a real iPhone.
 
 A free Apple ID signs for the owner's own iPhone: the installation lasts 7 days
 and is then made again, with at most 3 such applications on a phone. Background
-modes are among what Apple lists for it. It takes a Mac with Xcode 27 next to
-the phone. The paid program is for giving the application to others.
+modes are among what Apple lists for it. Building it takes Xcode 27, which runs
+on Macs with Apple silicon only; GitHub's Macs do that. Installing it takes such
+a Mac next to the phone, or a Windows PC with a sideloading tool, which was not
+tried. The paid program is for giving the application to others.
 
 ## If the answer is yes
 
@@ -121,10 +123,23 @@ the phone. The paid program is for giving the application to others.
    Android's, the notification, the texts.
 3. The guest says "an iPhone can only be watched" and shows no control.
 
-## Needed from the owner
+## On hold
+
+The owner chose the trial first, and on 2026-12-26 put the iPhone off for now.
+The trial application is ready and was never run on a real iPhone, so the two
+questions above are still open. No code for an iPhone host goes into the product
+before they are answered.
+
+The trial is on the branch `spike/iphone-host`, in `spike/iphone/trial`; its
+README says how to install it, what to do for the fifteen minutes and how to
+read the report. In a simulator it passed. The branch is kept until the decision
+and is never merged.
+
+## Needed from the owner to go on
 
 - An iPhone or iPad with iOS 27.
-- A Mac with Xcode 27 and an Apple ID signed in there by the owner. The paid
+- An Apple ID, typed in by the owner, and a way to install the trial: a Mac with
+  Apple silicon and Xcode 27, or a Windows PC with a sideloading tool. The paid
   account is not needed for the trial.
 
 ## Not chosen
