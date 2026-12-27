@@ -624,8 +624,8 @@ function lanOnlyRow(locale: Locale, commands: SystemCommands): TemplateResult | 
 }
 
 /**
- * The H.265 switch (ADR 0190): only in a build that has H.265, and on until
- * the person turns it off. What it changes starts with the next connection.
+ * The H.265 switch (ADR 0190): only in a build that has H.265, and off until
+ * the person turns it on (ADR 0216). What it changes starts with the next connection.
  */
 function h265Row(locale: Locale, commands: SystemCommands): TemplateResult | string {
   const status = state.h265;

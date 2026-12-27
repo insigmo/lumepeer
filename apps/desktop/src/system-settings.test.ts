@@ -114,7 +114,7 @@ describe('the H.265 switch (ADR 0190)', () => {
     expect(container.querySelector('[data-testid="h265-toggle"]')).toBeNull();
   });
 
-  it('is on by default and turns off from the next connection', async () => {
+  it('shows where it stands and turns off from the next connection', async () => {
     const set = vi.fn().mockResolvedValue(undefined);
     commands.h265Status = vi.fn().mockResolvedValue(status);
     commands.h265Set = set;

@@ -1,13 +1,13 @@
 //! Whether this machine uses H.265 (ADR 0190).
 //!
-//! Two things can say no, and either is enough: the person, with the switch
-//! in the settings, and the update channel, with the `h265` field of the
+//! It does not until the person turns it on, with the switch in the settings
+//! (ADR 0216). The update channel can say no to that, with the `h265` field of the
 //! manifest every client already fetches. The channel can only turn H.265
 //! off. `true` there takes its own earlier "off" back and nothing more: it
 //! does not turn on what the person turned off, nor put H.265 into a build
 //! that has none.
 //!
-//! Each "no" is a file in the account's directory whose presence is the whole
+//! Each of the two is a file in the account's directory whose presence is the whole
 //! answer, so it holds offline and across restarts, and there is nothing in it
 //! to be damaged. A manifest that does not arrive, does not parse or does not
 //! name H.265 changes nothing: the last word heard stands.
@@ -19,8 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Says the person turned H.265 off.
-const OFF_BY_PERSON_FILE: &str = "h265-off";
+/// Says the person turned H.265 on. Off is what a machine starts with since
+/// ADR 0216; `h265-off` of the versions before it says nothing any more.
+const ON_BY_PERSON_FILE: &str = "h265-on";
 
 /// Says the update channel turned H.265 off.
 const OFF_BY_CHANNEL_FILE: &str = "h265-off-by-channel";
@@ -39,7 +40,7 @@ pub fn word_in(manifest: &serde_json::Value) -> Option<bool> {
     manifest.get(MANIFEST_FIELD)?.as_bool()
 }
 
-/// The two ways H.265 is turned off on this machine, kept on disk.
+/// What the person and the channel said about H.265, kept on disk.
 #[derive(Debug, Default)]
 pub struct H265Switch {
     directory: Option<PathBuf>,
@@ -48,7 +49,7 @@ pub struct H265Switch {
 
 #[derive(Debug, Default, Clone, Copy)]
 struct State {
-    off_by_person: bool,
+    on_by_person: bool,
     off_by_channel: bool,
     /// The last word the channel gave, as far as this process knows.
     channel: Option<bool>,
@@ -66,7 +67,7 @@ impl H265Switch {
         };
         let off_by_channel = said(OFF_BY_CHANNEL_FILE);
         let state = State {
-            off_by_person: said(OFF_BY_PERSON_FILE),
+            on_by_person: said(ON_BY_PERSON_FILE),
             off_by_channel,
             channel: off_by_channel.then_some(false),
         };
@@ -80,13 +81,13 @@ impl H265Switch {
     #[must_use]
     pub fn in_use(&self) -> bool {
         let state = self.state();
-        BUILT && !state.off_by_person && !state.off_by_channel
+        BUILT && state.on_by_person && !state.off_by_channel
     }
 
-    /// Where the person's own switch stands; on until they turn it off.
+    /// Where the person's own switch stands; off until they turn it on.
     #[must_use]
     pub fn on_by_person(&self) -> bool {
-        !self.state().off_by_person
+        self.state().on_by_person
     }
 
     /// Whether the update channel has turned H.265 off.
@@ -106,10 +107,10 @@ impl H265Switch {
     /// still holds for this run.
     pub fn set_by_person(&self, on: bool) -> bool {
         if let Ok(mut state) = self.state.lock() {
-            state.off_by_person = !on;
+            state.on_by_person = on;
         }
         tracing::info!(on, "H.265 switched in the settings");
-        self.keep(OFF_BY_PERSON_FILE, !on)
+        self.keep(ON_BY_PERSON_FILE, on)
     }
 
     /// Takes in what the channel said; `None` changes nothing.
@@ -136,7 +137,7 @@ impl H265Switch {
         // A poisoned lock says "off": H.265 is never needed for a picture.
         self.state.lock().map_or(
             State {
-                off_by_person: true,
+                on_by_person: false,
                 off_by_channel: true,
                 channel: None,
             },
@@ -225,7 +226,9 @@ mod tests {
     fn the_channels_off_is_kept_until_the_channel_lifts_it() {
         let directory = Scratch::new();
         let open = || H265Switch::open(Some(directory.path().to_path_buf()));
-        assert_eq!(open().in_use(), BUILT, "on until somebody says otherwise");
+        assert!(!open().in_use(), "off until the person turns it on");
+        assert!(open().set_by_person(true));
+        assert_eq!(open().in_use(), BUILT);
 
         open().heard(Some(false));
         let restarted = open();

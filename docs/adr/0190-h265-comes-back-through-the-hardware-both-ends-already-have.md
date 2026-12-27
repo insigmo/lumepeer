@@ -130,7 +130,8 @@ is restarted. No protocol change: every host that has H.265 speaks
 `EncoderSelect`. There is no software H.265 fallback anywhere, and the
 sandboxed decoder worker is never handed H.265.
 
-**One switch, "H.265 video", on by default**, in the settings, shown only in
+**One switch, "H.265 video", on by default** (off since
+[ADR 0216](0216-a-cut-has-to-help-and-h265-is-asked-for.md)), in the settings, shown only in
 a build with the feature. Off, the host does not offer it, the guest does not
 declare it and the main window does not probe for it. It is a file in the
 account's directory (`h265-off`), kept by the client and, through the

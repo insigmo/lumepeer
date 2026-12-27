@@ -616,6 +616,22 @@ const PROVEN_WINDOWS: usize = 10;
 /// that had carried 25-30 Mbit/s seconds before, and the way back then crept
 /// up in small steps towards that "failure" for half a minute.
 const OUTAGE_PERCENT: u32 = 50;
+/// Cuts in a row after which they are asked what they gained (ADR 0216).
+const FUTILE_CUTS: u32 = 4;
+/// Share of the bitrate the cuts started from, in percent, at and below which
+/// a queue the bitrate made would be gone.
+const FUTILE_BITRATE_PERCENT: u32 = 50;
+/// Share of the waiting the cuts started from, in percent, at and above which
+/// it is still the same waiting.
+const FUTILE_HELD_PERCENT: u32 = 75;
+/// Share of what was sent, in percent, the guest has to have received for the
+/// link to be carrying the picture.
+const CARRYING_PERCENT: u32 = 80;
+/// How much of a window the waiting has to take, in percent of the waiting
+/// that no bitrate changes, to be about the bitrate again.
+const OVER_BACKGROUND_PERCENT: u32 = 150;
+/// The most that asks for: a link that all but stopped is always pressed.
+const OVER_BACKGROUND_MAX_PERCENT: u32 = 90;
 
 /// Why [`LinkPressure`] moved the bitrate, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -632,6 +648,9 @@ pub enum LinkCause {
     Probing,
     /// No preset pins the bitrate any more: the cap is gone with it.
     Released,
+    /// Cut after cut left the waiting as it was, so it was not the bitrate's:
+    /// what they took is given back (ADR 0216).
+    Futile,
 }
 
 /// One change of the bitrate by [`LinkPressure`], and what the window that
@@ -720,6 +739,24 @@ pub struct LinkPressure {
     clear: u32,
     /// The bitrate the picture is held under, if any.
     cap_kbps: Option<u32>,
+    /// The current run of cuts, while it lasts.
+    cuts: Option<Cuts>,
+    /// Share of a window, in percent, spent waiting whatever the bitrate is:
+    /// a guest that takes long over each frame, not a queue (ADR 0216).
+    background_percent: u32,
+    /// Windows in a row that waited less than half of that.
+    without_background: usize,
+}
+
+/// A run of cuts with no clear window between them.
+#[derive(Debug, Clone, Copy)]
+struct Cuts {
+    /// The bitrate before the first.
+    from_kbps: u32,
+    /// The waiting that made the first.
+    held_percent: u32,
+    /// How many there were.
+    count: u32,
 }
 
 impl LinkPressure {
@@ -817,13 +854,7 @@ impl LinkPressure {
             delivered_kbps,
             fastest_kbps,
         };
-        if let Some(mean_frame) = bytes.checked_div(frames) {
-            let free = u64::try_from(elapsed.saturating_sub(held).as_millis())
-                .unwrap_or(u64::MAX)
-                .max(1);
-            let full_rate = mean_frame.saturating_mul(u64::from(fps)) * 8 / 1_000;
-            self.offered_kbps = Some((bytes.saturating_mul(8) / free).min(full_rate).max(1));
-        }
+        self.note_offer(bytes, frames, elapsed.saturating_sub(held), fps);
 
         let current = self
             .cap_kbps
@@ -842,6 +873,7 @@ impl LinkPressure {
         } else {
             STALLED_HELD_PERCENT
         };
+        let pressed_at = pressed_at.max(self.over_background(held_percent));
 
         if held * PERCENT >= elapsed * pressed_at && !wide_enough {
             self.clear = 0;
@@ -849,6 +881,13 @@ impl LinkPressure {
             self.heavy |= heavy;
             if self.pressed < PRESSED_WINDOWS {
                 return None;
+            }
+            if self.heavy
+                && delivered_kbps.saturating_mul(PERCENT)
+                    >= sent_kbps.saturating_mul(CARRYING_PERCENT)
+                && let Some(from_kbps) = self.undo_futile(current, ceiling_kbps, held_percent)
+            {
+                return Some(moved(from_kbps, LinkCause::Futile));
             }
             let probed = std::mem::take(&mut self.probed);
             let (lowered, cause) = if self.heavy {
@@ -876,9 +915,10 @@ impl LinkPressure {
             if lowered >= current {
                 return None;
             }
-            self.cap_kbps = Some(lowered);
+            self.cut(current, lowered, held_percent);
             return Some(moved(lowered, cause));
         }
+        self.cuts = None;
         self.pressed = 0;
         self.heavy = false;
         let Some(cap) = self.cap_kbps else {
@@ -887,6 +927,68 @@ impl LinkPressure {
         };
         let (kbps, cause) = self.cleared(cap, ceiling_kbps)?;
         Some(moved(kbps, cause))
+    }
+
+    /// What the encoder made: `bytes` in `frames`, in the `free` part of the
+    /// window that nothing held it back.
+    fn note_offer(&mut self, bytes: u64, frames: u64, free: Duration, fps: u8) {
+        if let Some(mean_frame) = bytes.checked_div(frames) {
+            let free = u64::try_from(free.as_millis()).unwrap_or(u64::MAX).max(1);
+            let full_rate = mean_frame.saturating_mul(u64::from(fps)) * 8 / 1_000;
+            self.offered_kbps = Some((bytes.saturating_mul(8) / free).min(full_rate).max(1));
+        }
+    }
+
+    /// One more cut, from `current` to `lowered`, for waiting `held_percent`
+    /// of a window.
+    fn cut(&mut self, current: u32, lowered: u32, held_percent: u32) {
+        self.cap_kbps = Some(lowered);
+        self.cuts
+            .get_or_insert(Cuts {
+                from_kbps: current,
+                held_percent,
+                count: 0,
+            })
+            .count += 1;
+    }
+
+    /// The waiting, in percent of a window, past what no bitrate changes.
+    /// Zero without any.
+    fn over_background(&mut self, held_percent: u32) -> u32 {
+        // Forgotten by halves once it is not seen any more, so a guest that got
+        // faster is not waited for as if it had not.
+        if held_percent.saturating_mul(2) >= self.background_percent {
+            self.without_background = 0;
+        } else {
+            self.without_background += 1;
+            if self.without_background >= PROVEN_WINDOWS {
+                self.without_background = 0;
+                self.background_percent /= 2;
+            }
+        }
+        (self.background_percent * OVER_BACKGROUND_PERCENT / PERCENT)
+            .min(OVER_BACKGROUND_MAX_PERCENT)
+    }
+
+    /// Gives back what the current run of cuts took, if it took much of the
+    /// bitrate and next to nothing of the waiting: a queue is the bitrate's and
+    /// shrinks with it. The bitrate from now on, if so.
+    fn undo_futile(&mut self, current: u32, ceiling: u32, held_percent: u32) -> Option<u32> {
+        let cuts = self.cuts.filter(|cuts| {
+            cuts.count >= FUTILE_CUTS
+                && current.saturating_mul(PERCENT)
+                    <= cuts.from_kbps.saturating_mul(FUTILE_BITRATE_PERCENT)
+                && held_percent.saturating_mul(PERCENT)
+                    >= cuts.held_percent.saturating_mul(FUTILE_HELD_PERCENT)
+        })?;
+        self.cuts = None;
+        self.background_percent = held_percent.max(cuts.held_percent);
+        self.failed_kbps = None;
+        self.probe_wait = 0;
+        self.probed = false;
+        self.pressed = 0;
+        self.cap_kbps = (cuts.from_kbps < ceiling).then_some(cuts.from_kbps);
+        Some(cuts.from_kbps.min(ceiling))
     }
 
     /// One more clear window under `cap`: a step back up once enough of them
@@ -1609,6 +1711,41 @@ mod tests {
             }
         }
         assert_eq!(link.cap_kbps(), None);
+    }
+
+    /// ADR 0216: a guest that takes long over every frame is waited for at any
+    /// bitrate. Everything arrives, so lowering it only spoils the picture: it
+    /// used to end at the floor and stay there.
+    #[test]
+    fn waiting_that_no_bitrate_changes_does_not_cost_the_picture() {
+        let mut link = LinkPressure::default();
+        let mut at = Instant::now();
+        let mut total = 0;
+        let mut kbps = 8_000;
+        let mut lowest = kbps;
+        let mut moves = Vec::new();
+        for second in 0..120u64 {
+            // Around 40 %, as measured: 29 to 55.
+            let held = 290 + second * 7 % 26 * 10;
+            let window = (held, kbps, kbps);
+            if let Some(moved) = measured_window(&mut link, &mut at, &mut total, window) {
+                kbps = moved.kbps;
+                lowest = lowest.min(kbps);
+                moves.push((second, moved.cause, kbps));
+            }
+        }
+        assert!(lowest >= 3_000, "{moves:?}");
+        assert_eq!(link.cap_kbps(), None, "{moves:?}");
+        assert!(
+            moves.iter().all(|&(second, _, _)| second < 15),
+            "it is learnt once: {moves:?}"
+        );
+
+        // And the link that then really fails is still answered.
+        for _ in 0..3 {
+            measured_window(&mut link, &mut at, &mut total, (950, 8_000, 1_000));
+        }
+        assert!(link.cap_kbps().is_some_and(|cap| cap < 2_000), "{link:?}");
     }
 
     /// ADR 0191: an encoder that makes twice its target is not a link that
