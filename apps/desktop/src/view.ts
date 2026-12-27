@@ -23,6 +23,7 @@ import {
 } from './chat';
 import { tauriFileCommands } from './file-transfers';
 import { detectLocale, dirOf, t, type Locale } from './i18n';
+import { InputOrder } from './input-order';
 import { rememberThumbnail, thumbnailFrom } from './peer-thumbnails';
 import { mountTerminal, type TerminalControls } from './terminal';
 import { followTheme } from './theme';
@@ -190,6 +191,8 @@ async function endSession(): Promise<void> {
 // pending move, so both still land where the pointer is.
 let pendingMove: { x: number; y: number; modifiers: number } | null = null;
 let moveFrame = 0;
+// One at a time: commands under way together may overtake each other.
+const inputOrder = new InputOrder();
 
 function flushMove(): void {
   if (moveFrame) {
@@ -199,7 +202,10 @@ function flushMove(): void {
   const move = pendingMove;
   pendingMove = null;
   if (move) {
-    void invoker().then((invoke) => invoke('input_pointer_move', { args: { peer, ...move } }));
+    inputOrder.putMove(async () => {
+      const invoke = await invoker();
+      await invoke('input_pointer_move', { args: { peer, ...move } });
+    });
   }
 }
 
@@ -213,13 +219,17 @@ const sink: InputSink = {
   },
   press(logical, scancode, modifiers, pressed) {
     flushMove();
-    void invoker().then((invoke) =>
-      invoke('input_press', { args: { peer, logical, scancode, modifiers, pressed } }),
-    );
+    inputOrder.put(async () => {
+      const invoke = await invoker();
+      await invoke('input_press', { args: { peer, logical, scancode, modifiers, pressed } });
+    });
   },
   wheel(dx, dy, modifiers) {
     flushMove();
-    void invoker().then((invoke) => invoke('input_wheel', { args: { peer, dx, dy, modifiers } }));
+    inputOrder.put(async () => {
+      const invoke = await invoker();
+      await invoke('input_wheel', { args: { peer, dx, dy, modifiers } });
+    });
   },
 };
 
