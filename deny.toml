@@ -38,6 +38,11 @@ ignore = [
     # (rust-toolchain.toml), so the faulty code is in no release. Accepted by
     # the owner 2026-12-03; drop this once spake2 moves to dalek 5.
     "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3, AVX-512 backend nightly-only
+    # RUSTSEC-2026-0724: another program on the same computer can cut this one
+    # off from D-Bus. Linux only, denial of service only, and no zbus 5 has the
+    # fix; the reasons are in .cargo/audit.toml. Accepted by the owner
+    # 2026-12-27; drop it once tauri-plugin-single-instance moves to zbus 6.
+    "RUSTSEC-2026-0724", # zbus 5
 ]
 
 [licenses]

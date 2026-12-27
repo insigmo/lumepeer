@@ -40,6 +40,12 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant, unmaintained
     "RUSTSEC-2026-0371", # zbus_names, unmaintained
     "RUSTSEC-2026-0372", # zvariant_derive, unmaintained
+    # RUSTSEC-2026-0724: a message with an unknown header field makes zbus stop
+    # reading, so a program on the same computer can cut this one off from
+    # D-Bus. Linux only, denial of service only. Fixed in zbus 6.9, and
+    # tauri-plugin-single-instance has no release on zbus 6. Accepted by the
+    # owner 2026-12-27; drop it once that plugin moves to zbus 6.
+    "RUSTSEC-2026-0724", # zbus 5
     # chrono reaches us only through wmi (netwatch, via iroh) on Windows.
     # Unmaintained only, no CVE and no successor that wmi accepts; drop it
     # once wmi moves off chrono.
