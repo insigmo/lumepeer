@@ -339,9 +339,63 @@ export interface DecodeOutcome {
   /**
    * Whether this batch's codec failed in the decoder itself: an error from
    * `VideoDecoder`, or a configuration it threw on. For H.265 that is the
-   * window's cue to ask the host for another codec (ADR 0190).
+   * window's cue to ask the host for another codec (ADR 0190). An H.265
+   * decoder that works but stays behind the stream counts as well.
    */
   failed: boolean;
+}
+
+/** How long a picture may be in the decoder before it counts as behind. */
+export const DECODE_BEHIND_MS = 250;
+/**
+ * How long an H.265 decoder may stay behind before the window leaves H.265.
+ * A decoder's slow start is over well within it (ADR 0190).
+ */
+export const DECODE_BEHIND_LIMIT_MS = 3000;
+/**
+ * The most one gap between two batches adds to that: a machine that slept, or
+ * a screen that stood still, says nothing about the decoder.
+ */
+const DECODE_BEHIND_STEP_MS = 100;
+
+/**
+ * Whether a decoder keeps up with the stream it is given (ADR 0190).
+ *
+ * `VideoDecoder` queues without a bound, and the host is told a frame arrived,
+ * not that it was shown, so nothing else notices a decoder slower than the
+ * stream: every picture is shown later than the one before, and a click is
+ * answered on screen seconds after it was made.
+ */
+class DecodeLag {
+  /** Frames inside the decoder, oldest first. */
+  #waiting: { timestampUs: number; at: number }[] = [];
+  #behindMs = 0;
+  #lastCheck: number | null = null;
+
+  submitted(timestampUs: number, now: number): void {
+    this.#waiting.push({ timestampUs, at: now });
+  }
+
+  /** The picture came out, and with it everything handed in before it. */
+  decoded(timestampUs: number): void {
+    const at = this.#waiting.findIndex((frame) => frame.timestampUs === timestampUs);
+    this.#waiting.splice(0, at + 1);
+  }
+
+  /** Whether the decoder has been behind for too long; asked once a batch. */
+  tooFarBehind(now: number): boolean {
+    const step = Math.min(now - (this.#lastCheck ?? now), DECODE_BEHIND_STEP_MS);
+    this.#lastCheck = now;
+    const oldest = this.#waiting[0];
+    this.#behindMs = oldest && now - oldest.at > DECODE_BEHIND_MS ? this.#behindMs + step : 0;
+    return this.#behindMs >= DECODE_BEHIND_LIMIT_MS;
+  }
+
+  reset(): void {
+    this.#waiting = [];
+    this.#behindMs = 0;
+    this.#lastCheck = null;
+  }
 }
 
 /**
@@ -596,6 +650,8 @@ export class NativeDecoder {
   #codec: WireCodec | null = null;
   /** The size the current decoder was told, which only H.265 needs. */
   #size: ReturnType<typeof hevcPictureSize> = null;
+  /** Whether the current decoder keeps up, asked of H.265 only. */
+  readonly #lag = new DecodeLag();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -625,6 +681,7 @@ export class NativeDecoder {
     this.#decoder = null;
     this.#broken = false;
     this.#meter?.reset();
+    this.#lag.reset();
     if (!decoder) {
       return;
     }
@@ -663,6 +720,17 @@ export class NativeDecoder {
     this.#codec = codec;
     let needKeyframe = false;
     let failed = false;
+    // Before this batch goes in, so that it says nothing about itself.
+    // H.265 only: it is the codec a window can leave for a lighter one.
+    if (
+      codec === WireCodec.H265 &&
+      frames.length > 0 &&
+      this.#decoder &&
+      this.#lag.tooFarBehind(performance.now())
+    ) {
+      this.reset();
+      return { painted: this.#painted, needKeyframe: true, failed: true };
+    }
     for (const frame of frames) {
       if (this.#decoder && !this.#broken && frame.keyframe && this.#outgrown(frame)) {
         this.reset();
@@ -720,7 +788,10 @@ export class NativeDecoder {
     }
     try {
       const decoder = new VideoDecoder({
-        output: (frame) => this.#paint(frame),
+        output: (frame) => {
+          this.#lag.decoded(frame.timestamp);
+          this.#paint(frame);
+        },
         error: () => {
           this.#broken = true;
         },
@@ -749,7 +820,9 @@ export class NativeDecoder {
       return false;
     }
     try {
-      this.#meter?.submitted(frame.timestampUs, performance.now());
+      const now = performance.now();
+      this.#meter?.submitted(frame.timestampUs, now);
+      this.#lag.submitted(frame.timestampUs, now);
       decoder.decode(
         new EncodedVideoChunk({
           type: frame.keyframe ? 'key' : 'delta',

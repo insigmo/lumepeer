@@ -1168,8 +1168,8 @@ async function nativeTick(): Promise<void> {
       needKeyframe = true;
     }
     if (outcome.failed && chunk.codec === WireCodec.H265) {
-      // The probe said yes and the decoder says no: this window cannot show
-      // the host's H.265 after all (ADR 0190).
+      // The probe said yes and the decoder says no, or cannot keep up: this
+      // window cannot show the host's H.265 after all (ADR 0190).
       h265Failed = true;
       leaveH265(invoke);
     }

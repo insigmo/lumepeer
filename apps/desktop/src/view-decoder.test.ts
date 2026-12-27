@@ -543,6 +543,90 @@ describe('NativeDecoder configuration', () => {
     }
   });
 
+  /**
+   * Pushes a frame every 16 ms for `seconds` through a decoder that takes
+   * `decodeMs` for each, one after another. The time of the first batch that
+   * said `failed`, or `null`.
+   */
+  function playThrough(
+    codec: WireCodec,
+    head: number[],
+    decodeMs: (frame: number) => number,
+    seconds: number,
+    pauseAt: number | null = null,
+  ): number | null {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const scope = globalThis as { VideoDecoder?: unknown; EncodedVideoChunk?: unknown };
+    let due: { at: number; emit: () => void }[] = [];
+    let taken = 0;
+    scope.VideoDecoder = class {
+      state = 'unconfigured';
+      #freeAt = 0;
+      readonly #output: (frame: unknown) => void;
+      constructor(init: { output: (frame: unknown) => void }) {
+        this.#output = init.output;
+      }
+      configure() {
+        this.state = 'configured';
+      }
+      decode(chunk: { timestamp: number }) {
+        this.#freeAt = Math.max(this.#freeAt, now) + decodeMs(taken);
+        taken += 1;
+        const picture = { timestamp: chunk.timestamp, displayWidth: 0, displayHeight: 0, close() {} };
+        due.push({ at: this.#freeAt, emit: () => this.#output(picture) });
+      }
+      close() {}
+    };
+    scope.EncodedVideoChunk = class {
+      constructor(init: Record<string, unknown>) {
+        Object.assign(this, init);
+      }
+    };
+    try {
+      const decoder = new NativeDecoder(document.createElement('canvas'), () => {});
+      for (let frame = 0; frame * 16 < seconds * 1000; frame += 1) {
+        now += frame === pauseAt ? 60_000 : 16;
+        for (const picture of due.filter((one) => one.at <= now)) {
+          picture.emit();
+        }
+        due = due.filter((one) => one.at > now);
+        const chunk = { keyframe: frame === 0, timestampUs: frame * 16_000, data: new Uint8Array(head) };
+        if (decoder.push([chunk], codec).failed) {
+          return now;
+        }
+      }
+      return null;
+    } finally {
+      clock.mockRestore();
+      delete scope.VideoDecoder;
+      delete scope.EncodedVideoChunk;
+    }
+  }
+
+  it('leaves H.265 when the decoder is slower than the stream (ADR 0190)', () => {
+    // 25 ms a picture against one every 16: the delay only grows.
+    const at = playThrough(WireCodec.H265, H265_1080P_HEAD, () => 25, 20);
+    expect(at).toBeGreaterThan(3000);
+    expect(at).toBeLessThan(5000);
+  });
+
+  it('keeps H.265 when the decoder starts slowly, stutters or the machine sleeps', () => {
+    // The first picture takes a second, the queue behind it is worked off.
+    expect(playThrough(WireCodec.H265, H265_1080P_HEAD, (n) => (n === 0 ? 1000 : 2), 20)).toBeNull();
+    // Half a second lost every five.
+    expect(
+      playThrough(WireCodec.H265, H265_1080P_HEAD, (n) => (n % 300 === 299 ? 500 : 2), 20),
+    ).toBeNull();
+    // A minute passes between two batches with a picture still inside.
+    expect(playThrough(WireCodec.H265, H265_1080P_HEAD, () => 14, 20, 400)).toBeNull();
+  });
+
+  it('leaves a slow H.264 decoder alone: there is no lighter codec to ask for', () => {
+    const sps = [0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x28, 0x00];
+    expect(playThrough(WireCodec.H264, sps, () => 25, 20)).toBeNull();
+  });
+
   it('says so when the decoder will not even take the H.265 configuration', () => {
     const scope = globalThis as { VideoDecoder?: unknown; EncodedVideoChunk?: unknown };
     scope.VideoDecoder = class {

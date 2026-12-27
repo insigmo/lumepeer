@@ -150,6 +150,34 @@ release workflow carries the field over from the previous manifest, so a new
 release does not drop it. How to use it is in
 [docs/h265-remote-off.md](../h265-remote-off.md).
 
+## Amended 2026-12-27: a worse picture and late answers
+
+A person reported that since H.265 the picture is much worse and that clicks
+seem to do nothing. Neither was reproduced: there is no log and no reading of
+the statistics from that session. Two causes were found in the code.
+
+**The same figure is not the same picture.** A preset names one bitrate for
+every codec. In the table under Context, at the same bitrate *asked for*, H.265
+scored below H.264 in six of nine rows, above it in two and level in one,
+because the AMD H.264 encoder spends about twice what it is asked for. H.265 is
+therefore asked for 150 % of the preset's figure, up to 40 Mbit/s, the most of
+level 5.1, which the guest's decoder is configured for. That is still less than H.264 spent on
+that machine. On a host whose H.264 encoder keeps to its target it is half as
+much traffic again. The guest's own ceiling (ADR 0196) and `LinkPressure`
+(ADR 0144) hold it as before; the adaptive controller without a preset is
+unchanged.
+
+**Nothing noticed a decoder that is too slow.** The host is told that a frame
+arrived, not that it was shown, and `VideoDecoder` queues without a bound. With
+a decoder slower than the stream every picture is shown later than the one
+before, so a click works and its result is seen seconds afterwards. A window
+whose H.265 decoder has held a picture for more than 250 ms for three seconds
+on end now leaves H.265 as it does when the decoder fails, and the host goes on
+in H.264. One slow start or a stutter does not count.
+
+Not measured: the picture at 150 % on a real encoder, and the leaving on a guest
+that is really too slow, which is tested against a model of a decoder only.
+
 ## What the patents cost
 
 Read on 2026-12-20, from the pools' own pages where they could be opened. This

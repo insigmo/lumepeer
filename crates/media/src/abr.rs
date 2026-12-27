@@ -21,6 +21,8 @@ use lumepeer_core::constants::{
     ENCODE_DEFAULT_BITRATE_KBPS, ENCODE_DEFAULT_FPS, SHARP_REFERENCE_FPS, SHARP_REFERENCE_PIXELS,
 };
 
+use crate::encode::VideoCodec;
+
 /// Loss above which the controller halves the bitrate outright.
 const HEAVY_LOSS: f32 = 0.05;
 /// Loss above which the controller shaves the bitrate back gently.
@@ -130,6 +132,29 @@ pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8)
     u32::try_from(scaled)
         .unwrap_or(u32::MAX)
         .max(reference_kbps)
+}
+
+/// Bits an H.265 picture is given for every hundred the preset names
+/// (ADR 0190, "The same figure is not the same picture").
+const H265_BITRATE_PERCENT: u32 = 150;
+/// The most H.265's extra bits lift a preset to: what level 5.1 allows, the
+/// level the guest's decoder is configured for.
+const H265_BITRATE_LIFT_MAX_KBPS: u32 = 40_000;
+
+/// `kbps` as a preset names it, for a picture encoded in `codec` (ADR 0190).
+///
+/// A preset's figure was chosen by looking at H.264, and the H.264 encoder it
+/// was chosen on spends about twice what it is asked for. H.265 keeps to the
+/// figure, so at the same one its picture came out worse. The guest's own
+/// ceiling (ADR 0196) is applied after this, never lifted by it.
+#[must_use]
+pub fn codec_bitrate_kbps(codec: VideoCodec, kbps: u32) -> u32 {
+    match codec {
+        VideoCodec::H265 => (kbps.saturating_mul(H265_BITRATE_PERCENT) / 100)
+            .min(H265_BITRATE_LIFT_MAX_KBPS)
+            .max(kbps),
+        VideoCodec::H264 | VideoCodec::Av1 => kbps,
+    }
 }
 
 /// The frame rate a session runs at when nothing holds it back: the host
@@ -1255,6 +1280,23 @@ mod tests {
         assert_eq!(sharp_bitrate_kbps(reference, 1280, 720, 30), reference);
         // The same screen at 144 is past the reference again.
         assert_eq!(sharp_bitrate_kbps(reference, 1366, 768, 144), 19_427);
+    }
+
+    /// ADR 0190: H.265 is asked for more than the preset's figure, up to what
+    /// its level allows and never less than the figure itself.
+    #[test]
+    fn h265_gets_more_bits_than_the_preset_names() {
+        for (named, given) in [
+            (8_000, 12_000),
+            (16_000, 24_000),
+            (32_000, 40_000),
+            (64_000, 64_000),
+            (u32::MAX, u32::MAX),
+        ] {
+            assert_eq!(codec_bitrate_kbps(VideoCodec::H265, named), given);
+            assert_eq!(codec_bitrate_kbps(VideoCodec::H264, named), named);
+            assert_eq!(codec_bitrate_kbps(VideoCodec::Av1, named), named);
+        }
     }
 
     /// No preset at all: nothing is pinned and the adaptive controller is

@@ -42,7 +42,8 @@ pub use lumepeer_guest::reception::MediaReport;
 use lumepeer_guest::reception::ReceptionWindow;
 use lumepeer_media::abr::{
     AbrController, EncodeSpeed, FULL_SCALE_PERCENT, LinkCause, LinkMove, LinkPressure,
-    QualityTarget, ReceiverFeedback, ceiling_fps, defended_fps, pinned_target, sharp_bitrate_kbps,
+    QualityTarget, ReceiverFeedback, ceiling_fps, codec_bitrate_kbps, defended_fps, pinned_target,
+    sharp_bitrate_kbps,
 };
 use lumepeer_media::audio_meter::AudioMeter;
 use lumepeer_media::capture::{CaptureController, Frame, InputInjector, PixelFormat};
@@ -2221,7 +2222,9 @@ pub(crate) fn spawn_encode_loop_with(
                 .map_or(ENCODE_DEFAULT_BITRATE_KBPS, |reference| {
                     sharp_bitrate_kbps(reference, timing.size.0, timing.size.1, preset_fps)
                 });
-            let preset_kbps = control.under_ceiling(preset_kbps);
+            // H.265 needs more than the figure to look as good as H.264 does
+            // at it (ADR 0190).
+            let preset_kbps = control.under_ceiling(codec_bitrate_kbps(codec, preset_kbps));
             let preset = pinned_target(control.manual_cap(), preset_fps, preset_kbps);
             let moved = ceiling_moved.take();
             let settled = match preset {
