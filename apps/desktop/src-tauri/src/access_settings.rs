@@ -506,7 +506,9 @@ mod tests {
 
         assert!(editor.set_password("short").is_err(), "the policy of §8");
         editor.set_password("a long enough password").unwrap();
-        assert!(editor.status().unwrap().enabled);
+        let status = editor.status().unwrap();
+        assert!(status.enabled);
+        assert_eq!(status.role, Role::FullControl, "ADR 0219");
         assert!(editor.set_totp(true).unwrap().is_some());
         assert!(editor.status().unwrap().totp_enabled);
         editor.set_role(Role::ControlLimited).unwrap();
@@ -517,7 +519,7 @@ mod tests {
         assert!(!status.enabled && !status.totp_enabled);
         assert_eq!(
             status.role,
-            Role::ViewOnly,
+            Role::FullControl,
             "the role goes with the password"
         );
         assert!(

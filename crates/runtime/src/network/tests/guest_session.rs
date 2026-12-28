@@ -265,7 +265,7 @@ async fn a_front_ends_guest_proves_the_device_password() {
         .password(DEVICE_PASSWORD.to_owned(), None)
         .await
         .unwrap();
-    assert_eq!(guest.until_granted().await, Role::ViewOnly);
+    assert_eq!(guest.until_granted().await, Role::FullControl);
 }
 
 /// A sink that says what it was given, and only once it is whole.

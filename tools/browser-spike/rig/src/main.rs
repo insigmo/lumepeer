@@ -509,6 +509,8 @@ async fn host(
         }
     );
     if password {
+        // A new password would grant full control whatever the rig was asked for.
+        host.unattended_set_role(role).await?;
         host.unattended_set_password(PASSWORD.to_owned()).await?;
     }
     let mut trusted = Vec::new();

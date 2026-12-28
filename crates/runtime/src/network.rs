@@ -17463,17 +17463,21 @@ impl Actor {
     /// discovering that after a restart is the worst moment to discover it.
     fn on_unattended_set_password(&mut self, password: &str) -> Result<(), ActorError> {
         let previous = self.unattended.stored_secret().map(ToOwned::to_owned);
+        let role = self.unattended.role();
         self.unattended
             .set_password(password)
             .map_err(ActorError::Unattended)?;
         if let Err(error) = self.unattended_store.save_password(&self.unattended) {
-            match previous {
-                Some(phc) => self.unattended.restore_password_hash(&phc),
-                None => self.unattended.disable(),
+            if let Some(phc) = previous {
+                self.unattended.restore_password_hash(&phc);
+            } else {
+                self.unattended.disable();
+                // Chosen for the password that comes next, not for this one.
+                self.unattended.set_role(role);
             }
             return Err(ActorError::Net(error));
         }
-        tracing::info!("the unattended device password was set");
+        tracing::info!(?role, "the unattended device password was set");
         Ok(())
     }
 
@@ -25603,7 +25607,11 @@ mod tests {
             .iter()
             .find(|row| row.label == label && row.state == SessionStateDto::Active)
             .expect("the admitted session is active on the host");
-        assert_eq!(session.role, Role::ViewOnly, "the host's configured role");
+        assert_eq!(
+            session.role,
+            Role::FullControl,
+            "the host's role, not the invite's"
+        );
         assert!(
             rows.iter().all(|row| row.state != SessionStateDto::Pending),
             "the credential that admitted the guest also answered the dialog"
@@ -26145,7 +26153,7 @@ mod tests {
             _ => None,
         })
         .await;
-        assert_eq!(role, Role::ViewOnly, "the proof admitted the guest");
+        assert_eq!(role, Role::FullControl, "the proof admitted the guest");
     }
 
     /// ADR 0123: a host that only takes the password itself — built before
@@ -26252,7 +26260,11 @@ mod tests {
 
         let status = host.unattended_status().await.unwrap();
         assert!(!status.enabled);
-        assert_eq!(status.role, Role::ViewOnly, "deny-by-default");
+        assert_eq!(
+            status.role,
+            Role::FullControl,
+            "what a new password grants (ADR 0219)"
+        );
 
         // A second factor before a password is refused.
         assert!(host.unattended_set_totp(true).await.is_err());

@@ -93,7 +93,7 @@ wants a one-time code too is still answered by the person.
 
 - **Full control as what a new password gives.** It would have spared the owner
   this report, and it widens what every password on every computer means. That is
-  for the owner to decide, not for a fix.
+  for the owner to decide, not for a fix. The owner decided the same day: ADR 0219.
 - **A separate word for "the display is off" in the protocol.** The host mends it
   within two seconds, and older guests could not read it.
 

@@ -44,9 +44,15 @@ impl UnattendedStore {
     pub fn restore(&self, access: &mut UnattendedAccess) {
         let phc = match self.store.load_secret(UNATTENDED_PASSWORD_ENTRY) {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return,
+            Ok(None) => {
+                // Off. A role chosen ahead of the password is still the one
+                // it will grant; with none chosen, a new password's own.
+                self.restore_role(access, UnattendedAccess::NEW_PASSWORD_ROLE);
+                return;
+            }
             Err(error) => {
                 tracing::warn!(%error, "cannot read the unattended password; unattended access stays off");
+                access.set_role(Role::ViewOnly);
                 return;
             }
         };
@@ -54,6 +60,7 @@ impl UnattendedStore {
             tracing::warn!(
                 "the stored unattended password hash is not text; unattended access stays off"
             );
+            access.set_role(Role::ViewOnly);
             return;
         };
         access.restore_password_hash(&phc);
@@ -81,28 +88,37 @@ impl UnattendedStore {
             }
         }
 
-        // The role is the least dangerous of the three to lose, and the safe
-        // direction is down: an unreadable slot leaves `UnattendedAccess`'s own
-        // `ViewOnly` default in place rather than guessing at what the host
-        // last chose.
-        match self.store.load_secret(UNATTENDED_ROLE_ENTRY) {
-            Ok(Some(bytes)) => {
-                if let Ok(role) = postcard::from_bytes::<Role>(&bytes) {
-                    access.set_role(role);
-                } else {
-                    tracing::warn!(
-                        "the stored unattended role is unreadable; falling back to view-only"
-                    );
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "cannot read the unattended role; falling back to view-only");
-            }
-        }
+        // A password with no role beside it was set before ADR 0219, when that
+        // meant view-only: an update must not widen what it grants.
+        self.restore_role(access, Role::ViewOnly);
     }
 
-    /// Writes `access`'s password hash to the keystore.
+    /// Fills the role from its slot, `absent` when there is nothing in it.
+    ///
+    /// The role is the least dangerous of the three to lose, and the safe
+    /// direction is down: an unreadable slot means view-only rather than a
+    /// guess at what the host last chose.
+    fn restore_role(&self, access: &mut UnattendedAccess, absent: Role) {
+        let role = match self.store.load_secret(UNATTENDED_ROLE_ENTRY) {
+            Ok(Some(bytes)) => postcard::from_bytes::<Role>(&bytes).unwrap_or_else(|_| {
+                tracing::warn!(
+                    "the stored unattended role is unreadable; falling back to view-only"
+                );
+                Role::ViewOnly
+            }),
+            Ok(None) => absent,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the unattended role; falling back to view-only");
+                Role::ViewOnly
+            }
+        };
+        access.set_role(role);
+    }
+
+    /// Writes `access`'s password hash to the keystore, and the role it grants.
+    ///
+    /// The role goes first: a password on its own reads as one from before
+    /// ADR 0219, and a role on its own grants nothing.
     ///
     /// # Errors
     /// [`lumepeer_net::NetError`] if the keystore refuses the write. The
@@ -110,9 +126,11 @@ impl UnattendedStore {
     /// persist would be discovered at the worst possible moment.
     pub fn save_password(&self, access: &UnattendedAccess) -> Result<(), lumepeer_net::NetError> {
         match access.stored_secret() {
-            Some(phc) => self
-                .store
-                .store_secret(UNATTENDED_PASSWORD_ENTRY, phc.as_bytes()),
+            Some(phc) => {
+                self.save_role(access)?;
+                self.store
+                    .store_secret(UNATTENDED_PASSWORD_ENTRY, phc.as_bytes())
+            }
             None => self.store.delete_secret(UNATTENDED_PASSWORD_ENTRY),
         }
     }
@@ -154,7 +172,6 @@ impl UnattendedStore {
         self.restore(&mut stored);
         let Some(phc) = stored.stored_secret() else {
             access.disable();
-            // The role goes with the password it was chosen for (ADR 0033).
             access.set_role(stored.role());
             return;
         };
@@ -219,7 +236,7 @@ mod tests {
             restored
                 .admit(Some("correct horse battery staple"), None)
                 .unwrap(),
-            Role::ViewOnly
+            Role::FullControl
         );
     }
 
@@ -262,43 +279,95 @@ mod tests {
     }
 
     #[test]
-    fn the_role_survives_a_restart_and_defaults_to_view_only() {
+    fn the_role_survives_a_restart() {
         let store = store();
         let mut saved = UnattendedAccess::new();
         saved.set_password("passphrase").unwrap();
         store.save_password(&saved).unwrap();
-
-        let mut restored = UnattendedAccess::new();
-        store.restore(&mut restored);
-        assert_eq!(
-            restored.role(),
-            Role::ViewOnly,
-            "nothing stored means the least"
-        );
-
-        saved.set_role(Role::FullControl);
-        store.save_role(&saved).unwrap();
         let mut restored = UnattendedAccess::new();
         store.restore(&mut restored);
         assert_eq!(restored.role(), Role::FullControl);
+
+        saved.set_role(Role::ViewOnly);
+        store.save_role(&saved).unwrap();
+        store.restore(&mut restored);
+        assert_eq!(restored.role(), Role::ViewOnly);
+    }
+
+    /// ADR 0219: a password set before it, with no role beside it, meant
+    /// view-only. Neither an update nor a change of that password widens it.
+    #[test]
+    fn a_password_from_before_the_wider_default_stays_view_only() {
+        let store = store();
+        let mut old = UnattendedAccess::new();
+        old.set_password("passphrase").unwrap();
+        store
+            .store
+            .store_secret(
+                UNATTENDED_PASSWORD_ENTRY,
+                old.stored_secret().unwrap().as_bytes(),
+            )
+            .unwrap();
+
+        let mut access = UnattendedAccess::new();
+        store.restore(&mut access);
+        assert_eq!(access.role(), Role::ViewOnly);
+
+        access.set_password("another passphrase").unwrap();
+        store.save_password(&access).unwrap();
+        store.reload(&mut access);
+        assert_eq!(access.role(), Role::ViewOnly);
+    }
+
+    /// A role that cannot be read is never the wide one.
+    #[test]
+    fn an_unreadable_role_means_view_only() {
+        let store = store();
+        let mut saved = UnattendedAccess::new();
+        saved.set_password("passphrase").unwrap();
+        store.save_password(&saved).unwrap();
+        store
+            .store
+            .store_secret(UNATTENDED_ROLE_ENTRY, &[0xff])
+            .unwrap();
+        let mut restored = UnattendedAccess::new();
+        store.restore(&mut restored);
+        assert_eq!(restored.role(), Role::ViewOnly);
+    }
+
+    /// View-only picked while unattended access is still off is what the
+    /// password set after it grants.
+    #[test]
+    fn a_role_chosen_before_the_password_is_kept() {
+        let store = store();
+        let mut access = UnattendedAccess::new();
+        access.set_role(Role::ViewOnly);
+        store.save_role(&access).unwrap();
+        store.reload(&mut access);
+        assert_eq!(access.role(), Role::ViewOnly);
+
+        access.set_password("passphrase").unwrap();
+        store.save_password(&access).unwrap();
+        store.reload(&mut access);
+        assert!(access.enabled());
+        assert_eq!(access.role(), Role::ViewOnly);
     }
 
     /// The role must not outlive the password it was chosen for: a host that
     /// turns unattended access off and later sets a new password starts from
-    /// view-only again, not from whatever the old setup granted.
+    /// what a new password grants, not from whatever the old setup granted.
     #[test]
     fn clearing_drops_the_role_with_the_credentials() {
         let store = store();
         let mut saved = UnattendedAccess::new();
         saved.set_password("passphrase").unwrap();
-        saved.set_role(Role::FullControl);
+        saved.set_role(Role::ViewOnly);
         store.save_password(&saved).unwrap();
-        store.save_role(&saved).unwrap();
 
         store.clear().unwrap();
         let mut restored = UnattendedAccess::new();
         store.restore(&mut restored);
-        assert_eq!(restored.role(), Role::ViewOnly);
+        assert_eq!(restored.role(), UnattendedAccess::NEW_PASSWORD_ROLE);
     }
 
     /// ADR 0169 §5: what another process wrote is what a reload leaves in
@@ -320,14 +389,14 @@ mod tests {
         host.restore(&mut access);
 
         written.set_password("the new password").unwrap();
-        written.set_role(Role::FullControl);
+        written.set_role(Role::ViewOnly);
         written.set_totp_secret([4u8; 20]);
         editor.save_password(&written).unwrap();
         editor.save_role(&written).unwrap();
         editor.save_totp(&written).unwrap();
         host.reload(&mut access);
         assert_eq!(access.stored_secret(), written.stored_secret());
-        assert_eq!(access.role(), Role::FullControl);
+        assert_eq!(access.role(), Role::ViewOnly);
         assert_eq!(access.stored_totp_secret(), Some(&[4u8; 20]));
 
         editor.clear().unwrap();
@@ -336,7 +405,7 @@ mod tests {
         assert!(!access.code_required());
         assert_eq!(
             access.role(),
-            Role::ViewOnly,
+            UnattendedAccess::NEW_PASSWORD_ROLE,
             "the role went with the password"
         );
     }

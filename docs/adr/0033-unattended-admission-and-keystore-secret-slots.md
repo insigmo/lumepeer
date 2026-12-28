@@ -74,7 +74,8 @@ gets no role at all rather than a default one.
 
 The role a successful admission is granted is host-configured and snapshotted
 into the session at grant time, exactly like `set_control_policy`: changing it
-never widens a session already running. It starts at `ViewOnly`.
+never widens a session already running. It starts at `ViewOnly`
+(full control since ADR 0219).
 
 ### 4. A password policy, because leaving one out is also a policy
 

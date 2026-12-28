@@ -237,8 +237,7 @@ pub struct UnattendedAccess {
     /// Optional second factor secret.
     totp_secret: Option<[u8; 20]>,
     /// Role a successful admission is granted (§8.2). Host-configured, and
-    /// `ViewOnly` until the host says otherwise: an unattended session that
-    /// nobody watched being set up starts from the least it can do.
+    /// [`Self::NEW_PASSWORD_ROLE`] until the host says otherwise.
     role: Role,
     /// Failed [`Self::verify_full`] calls since the last success.
     failed_attempts: u32,
@@ -259,13 +258,17 @@ impl Default for UnattendedAccess {
 }
 
 impl UnattendedAccess {
+    /// What a new device password grants until the host chooses otherwise: the
+    /// owner sets one to work on the computer from elsewhere (ADR 0219).
+    pub const NEW_PASSWORD_ROLE: Role = Role::FullControl;
+
     /// Creates an access gate with nothing configured: everything is denied.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             password_hash: None,
             totp_secret: None,
-            role: Role::ViewOnly,
+            role: Self::NEW_PASSWORD_ROLE,
             failed_attempts: 0,
             lockouts: 0,
             locked_until: None,
@@ -354,10 +357,12 @@ impl UnattendedAccess {
     }
 
     /// Turns unattended access off: no password, no second factor, and every
-    /// later `verify_full`/`admit` refuses with `NotConfigured`.
+    /// later `verify_full`/`admit` refuses with `NotConfigured`. The role goes
+    /// with the password it was chosen for (ADR 0033).
     pub fn disable(&mut self) {
         self.password_hash = None;
         self.totp_secret = None;
+        self.role = Self::NEW_PASSWORD_ROLE;
         self.failed_attempts = 0;
         self.lockouts = 0;
         self.locked_until = None;
@@ -1014,17 +1019,17 @@ mod tests {
     fn admit_hands_back_the_configured_role_only_on_success() {
         let mut access = UnattendedAccess::new();
         access.set_password("right enough").unwrap();
-        // Deny-by-default: nobody set a role, so the least one applies.
-        assert_eq!(access.role(), Role::ViewOnly);
-        assert_eq!(
-            access.admit(Some("right enough"), None).unwrap(),
-            Role::ViewOnly
-        );
-
-        access.set_role(Role::FullControl);
+        // Nobody chose a role: a new password controls the computer (ADR 0219).
+        assert_eq!(access.role(), Role::FullControl);
         assert_eq!(
             access.admit(Some("right enough"), None).unwrap(),
             Role::FullControl
+        );
+
+        access.set_role(Role::ViewOnly);
+        assert_eq!(
+            access.admit(Some("right enough"), None).unwrap(),
+            Role::ViewOnly
         );
         // A refusal yields no role at all, not a lesser one.
         assert!(matches!(
@@ -1063,7 +1068,7 @@ mod tests {
         assert!(access.enabled());
         assert_eq!(
             access.admit(Some("passphrase"), None).unwrap(),
-            Role::ViewOnly
+            Role::FullControl
         );
     }
 
@@ -1199,7 +1204,7 @@ mod tests {
         ));
         assert_eq!(
             prove(&mut access, "passphrase", Some(&code), &node(1)).unwrap(),
-            Role::ViewOnly
+            Role::FullControl
         );
     }
 
