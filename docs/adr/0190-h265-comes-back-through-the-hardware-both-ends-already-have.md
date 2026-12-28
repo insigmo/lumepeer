@@ -130,8 +130,7 @@ is restarted. No protocol change: every host that has H.265 speaks
 `EncoderSelect`. There is no software H.265 fallback anywhere, and the
 sandboxed decoder worker is never handed H.265.
 
-**One switch, "H.265 video", on by default** (off since
-[ADR 0216](0216-a-cut-has-to-help-and-h265-is-asked-for.md)), in the settings, shown only in
+**One switch, "H.265 video", on by default**, in the settings, shown only in
 a build with the feature. Off, the host does not offer it, the guest does not
 declare it and the main window does not probe for it. It is a file in the
 account's directory (`h265-off`), kept by the client and, through the
@@ -161,7 +160,8 @@ the statistics from that session. Two causes were found in the code.
 every codec. In the table under Context, at the same bitrate *asked for*, H.265
 scored below H.264 in six of nine rows, above it in two and level in one,
 because the AMD H.264 encoder spends about twice what it is asked for. H.265 is
-therefore asked for 150 % of the preset's figure, up to 40 Mbit/s, the most of
+therefore asked for 150 % (200 % since
+[ADR 0217](0217-h265-is-given-what-h264-really-spends.md)) of the preset's figure, up to 40 Mbit/s, the most of
 level 5.1, which the guest's decoder is configured for. That is still less than H.264 spent on
 that machine. On a host whose H.264 encoder keeps to its target it is half as
 much traffic again. The guest's own ceiling (ADR 0196) and `LinkPressure`

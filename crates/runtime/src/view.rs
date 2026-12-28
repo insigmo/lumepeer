@@ -6289,6 +6289,27 @@ mod tests {
         );
     }
 
+    /// ADR 0217: a link that is too narrow stays answered. A cut that is not
+    /// followed by an empty queue at once must not be taken for a useless one.
+    #[test]
+    fn a_narrow_link_is_never_given_the_whole_bitrate_back() {
+        for width in [1_500, 3_000, 4_000, 6_000, 8_000] {
+            for stalls in [Vec::new(), jitter(12_000, 90_000)] {
+                let seconds = simulate(
+                    90,
+                    |at| if at < 10_000 { 60_000 } else { width },
+                    &stalls,
+                    |_| false,
+                );
+                let settled: Vec<u32> = seconds[16..].iter().map(|second| second.kbps).collect();
+                assert!(
+                    settled.iter().all(|&kbps| u64::from(kbps) < width * 2),
+                    "{width} kbit/s: {settled:?}"
+                );
+            }
+        }
+    }
+
     /// The bottleneck goes, and the bitrate comes back.
     #[test]
     fn a_bottleneck_that_goes_gives_the_bitrate_back() {

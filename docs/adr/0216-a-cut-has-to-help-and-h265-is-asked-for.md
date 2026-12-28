@@ -1,6 +1,7 @@
 # ADR 0216 — A cut of the bitrate has to help, and H.265 is asked for
 
-Status: accepted
+Status: accepted; the switch of H.265 taken back a day later by
+[ADR 0217](0217-h265-is-given-what-h264-really-spends.md)
 Date: 2026-12-27
 
 Amends ADR 0191 (`LinkPressure`) and ADR 0190 (the H.265 switch).

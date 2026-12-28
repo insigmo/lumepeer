@@ -135,13 +135,15 @@ pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8)
 }
 
 /// Bits an H.265 picture is given for every hundred the preset names
-/// (ADR 0190, "The same figure is not the same picture").
-const H265_BITRATE_PERCENT: u32 = 150;
+/// (ADR 0217): as many as the H.264 encoder it is compared with really spends.
+/// At 150 its picture was still short of H.264's.
+const H265_BITRATE_PERCENT: u32 = 200;
 /// The most H.265's extra bits lift a preset to: what level 5.1 allows, the
 /// level the guest's decoder is configured for.
 const H265_BITRATE_LIFT_MAX_KBPS: u32 = 40_000;
 
-/// `kbps` as a preset names it, for a picture encoded in `codec` (ADR 0190).
+/// `kbps` as a preset names it, for a picture encoded in `codec` (ADR 0190,
+/// ADR 0217).
 ///
 /// A preset's figure was chosen by looking at H.264, and the H.264 encoder it
 /// was chosen on spends about twice what it is asked for. H.265 keeps to the
@@ -616,8 +618,12 @@ const PROVEN_WINDOWS: usize = 10;
 /// that had carried 25-30 Mbit/s seconds before, and the way back then crept
 /// up in small steps towards that "failure" for half a minute.
 const OUTAGE_PERCENT: u32 = 50;
-/// Cuts in a row after which they are asked what they gained (ADR 0216).
-const FUTILE_CUTS: u32 = 4;
+/// Windows that show a cut gained nothing, after which what the cuts took is
+/// given back (ADR 0216): a queue is gone in the first one or two.
+const FUTILE_WINDOWS: u32 = 4;
+/// How many of those a clear window takes back. A link that is too narrow has
+/// more clear windows than pressed ones once it is cut to its width.
+const FUTILE_PER_CLEAR: u32 = 2;
 /// Share of the bitrate the cuts started from, in percent, at and below which
 /// a queue the bitrate made would be gone.
 const FUTILE_BITRATE_PERCENT: u32 = 50;
@@ -627,11 +633,27 @@ const FUTILE_HELD_PERCENT: u32 = 75;
 /// Share of what was sent, in percent, the guest has to have received for the
 /// link to be carrying the picture.
 const CARRYING_PERCENT: u32 = 80;
+/// The same from above: more than this is a queue on its way out.
+const DRAINING_PERCENT: u32 = 130;
+/// How fast the best quarter of a second may arrive, in percent of what was
+/// sent, without a queue behind it. On the stand a link that drained one was at
+/// 310 to 340, and a guest slow by itself at 116 to 170 (ADR 0217).
+const DRAINING_BURST_PERCENT: u32 = 230;
 /// How much of a window the waiting has to take, in percent of the waiting
 /// that no bitrate changes, to be about the bitrate again.
 const OVER_BACKGROUND_PERCENT: u32 = 150;
 /// The most that asks for: a link that all but stopped is always pressed.
 const OVER_BACKGROUND_MAX_PERCENT: u32 = 90;
+
+/// Whether what was sent in a window arrived as it was sent: nothing stuck, and
+/// no queue on its way out (ADR 0217).
+fn steady(sent: u32, delivered: u32, fastest: u32) -> bool {
+    let of_sent = |percent: u32| u64::from(sent) * u64::from(percent);
+    let hundredfold = |kbps: u32| u64::from(kbps) * u64::from(PERCENT);
+    sent > 0
+        && (of_sent(CARRYING_PERCENT)..=of_sent(DRAINING_PERCENT)).contains(&hundredfold(delivered))
+        && hundredfold(fastest) <= of_sent(DRAINING_BURST_PERCENT)
+}
 
 /// Why [`LinkPressure`] moved the bitrate, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -739,7 +761,7 @@ pub struct LinkPressure {
     clear: u32,
     /// The bitrate the picture is held under, if any.
     cap_kbps: Option<u32>,
-    /// The current run of cuts, while it lasts.
+    /// What the cap took so far, while there is one.
     cuts: Option<Cuts>,
     /// Share of a window, in percent, spent waiting whatever the bitrate is:
     /// a guest that takes long over each frame, not a queue (ADR 0216).
@@ -748,15 +770,18 @@ pub struct LinkPressure {
     without_background: usize,
 }
 
-/// A run of cuts with no clear window between them.
+/// The cuts since the picture was last under no cap. A clear window or a step
+/// back up between them does not start over: with one now and then the
+/// bitrate still ended at the floor (ADR 0216).
 #[derive(Debug, Clone, Copy)]
 struct Cuts {
     /// The bitrate before the first.
     from_kbps: u32,
-    /// The waiting that made the first.
+    /// The least waiting that made one while the bitrate was still above half
+    /// of that: what the lowered bitrate is compared with.
     held_percent: u32,
-    /// How many there were.
-    count: u32,
+    /// Windows that showed the cuts gained nothing.
+    futile: u32,
 }
 
 impl LinkPressure {
@@ -879,15 +904,14 @@ impl LinkPressure {
             self.clear = 0;
             self.pressed = self.pressed.saturating_add(1);
             self.heavy |= heavy;
-            if self.pressed < PRESSED_WINDOWS {
-                return None;
-            }
             if self.heavy
-                && delivered_kbps.saturating_mul(PERCENT)
-                    >= sent_kbps.saturating_mul(CARRYING_PERCENT)
+                && steady(sent_kbps, delivered_kbps, fastest_kbps)
                 && let Some(from_kbps) = self.undo_futile(current, ceiling_kbps, held_percent)
             {
                 return Some(moved(from_kbps, LinkCause::Futile));
+            }
+            if self.pressed < PRESSED_WINDOWS {
+                return None;
             }
             let probed = std::mem::take(&mut self.probed);
             let (lowered, cause) = if self.heavy {
@@ -918,10 +942,10 @@ impl LinkPressure {
             self.cut(current, lowered, held_percent);
             return Some(moved(lowered, cause));
         }
-        self.cuts = None;
         self.pressed = 0;
         self.heavy = false;
         let Some(cap) = self.cap_kbps else {
+            self.cuts = None;
             self.clear = 0;
             return None;
         };
@@ -943,13 +967,14 @@ impl LinkPressure {
     /// of a window.
     fn cut(&mut self, current: u32, lowered: u32, held_percent: u32) {
         self.cap_kbps = Some(lowered);
-        self.cuts
-            .get_or_insert(Cuts {
-                from_kbps: current,
-                held_percent,
-                count: 0,
-            })
-            .count += 1;
+        let cuts = self.cuts.get_or_insert(Cuts {
+            from_kbps: current,
+            held_percent,
+            futile: 0,
+        });
+        if current > cuts.from_kbps / 2 {
+            cuts.held_percent = cuts.held_percent.min(held_percent);
+        }
     }
 
     /// The waiting, in percent of a window, past what no bitrate changes.
@@ -970,17 +995,22 @@ impl LinkPressure {
             .min(OVER_BACKGROUND_MAX_PERCENT)
     }
 
-    /// Gives back what the current run of cuts took, if it took much of the
+    /// Gives back what the cuts took, if it took much of the
     /// bitrate and next to nothing of the waiting: a queue is the bitrate's and
     /// shrinks with it. The bitrate from now on, if so.
     fn undo_futile(&mut self, current: u32, ceiling: u32, held_percent: u32) -> Option<u32> {
-        let cuts = self.cuts.filter(|cuts| {
-            cuts.count >= FUTILE_CUTS
-                && current.saturating_mul(PERCENT)
-                    <= cuts.from_kbps.saturating_mul(FUTILE_BITRATE_PERCENT)
-                && held_percent.saturating_mul(PERCENT)
-                    >= cuts.held_percent.saturating_mul(FUTILE_HELD_PERCENT)
-        })?;
+        let cuts = self.cuts.as_mut()?;
+        if current.saturating_mul(PERCENT) > cuts.from_kbps.saturating_mul(FUTILE_BITRATE_PERCENT)
+            || held_percent.saturating_mul(PERCENT)
+                < cuts.held_percent.saturating_mul(FUTILE_HELD_PERCENT)
+        {
+            return None;
+        }
+        cuts.futile += 1;
+        if cuts.futile < FUTILE_WINDOWS {
+            return None;
+        }
+        let cuts = *cuts;
         self.cuts = None;
         self.background_percent = held_percent.max(cuts.held_percent);
         self.failed_kbps = None;
@@ -994,6 +1024,9 @@ impl LinkPressure {
     /// One more clear window under `cap`: a step back up once enough of them
     /// ran.
     fn cleared(&mut self, cap: u32, ceiling_kbps: u32) -> Option<(u32, LinkCause)> {
+        if let Some(cuts) = &mut self.cuts {
+            cuts.futile = cuts.futile.saturating_sub(FUTILE_PER_CLEAR);
+        }
         self.clear = self.clear.saturating_add(1);
         let needed = if self.near_failed(cap) {
             self.probe_wait()
@@ -1389,8 +1422,8 @@ mod tests {
     #[test]
     fn h265_gets_more_bits_than_the_preset_names() {
         for (named, given) in [
-            (8_000, 12_000),
-            (16_000, 24_000),
+            (8_000, 16_000),
+            (16_000, 32_000),
             (32_000, 40_000),
             (64_000, 64_000),
             (u32::MAX, u32::MAX),
@@ -1734,7 +1767,7 @@ mod tests {
                 moves.push((second, moved.cause, kbps));
             }
         }
-        assert!(lowest >= 3_000, "{moves:?}");
+        assert!(lowest >= 2_500, "{moves:?}");
         assert_eq!(link.cap_kbps(), None, "{moves:?}");
         assert!(
             moves.iter().all(|&(second, _, _)| second < 15),
@@ -1746,6 +1779,57 @@ mod tests {
             measured_window(&mut link, &mut at, &mut total, (950, 8_000, 1_000));
         }
         assert!(link.cap_kbps().is_some_and(|cap| cap < 2_000), "{link:?}");
+    }
+
+    /// ADR 0217: the seconds of the stand's log in which a link had just
+    /// narrowed to 4 Mbit/s. The cuts are right there, and giving them back
+    /// left 600 ms of queue in front of every picture.
+    #[test]
+    fn a_queue_on_its_way_out_is_not_a_cut_that_gained_nothing() {
+        for (sent, delivered, fastest) in [
+            (1_908, 1_660, 5_918),
+            (2_793, 3_358, 8_295),
+            (1_459, 2_466, 4_898),
+            (0, 0, 0),
+        ] {
+            assert!(!steady(sent, delivered, fastest), "{sent} {delivered}");
+        }
+        for (sent, delivered, fastest) in [
+            (1_080, 1_158, 1_769),
+            (539, 578, 664),
+            (330, 377, 523),
+            (199, 200, 252),
+        ] {
+            assert!(steady(sent, delivered, fastest), "{sent} {delivered}");
+        }
+    }
+
+    /// The same with a clear second now and then, which used to start the count
+    /// over just above the floor.
+    #[test]
+    fn a_clear_second_now_and_then_does_not_leave_the_picture_at_the_floor() {
+        for every in 5..12u64 {
+            let mut link = LinkPressure::default();
+            let mut at = Instant::now();
+            let mut total = 0;
+            let mut kbps = 8_000;
+            let mut at_floor = 0;
+            for second in 0..120u64 {
+                // The seconds of the stand's log, cut by cut down to 300.
+                let held = if second % every == every - 1 { 50 } else { 360 };
+                let window = (held, kbps, kbps * 2 / 3);
+                let window = if second < 14 {
+                    window
+                } else {
+                    (held, kbps, kbps)
+                };
+                if let Some(moved) = measured_window(&mut link, &mut at, &mut total, window) {
+                    kbps = moved.kbps;
+                }
+                at_floor += u32::from(second > 60 && kbps < 4_000);
+            }
+            assert_eq!(at_floor, 0, "clear every {every}: {kbps} kbit/s, {link:?}");
+        }
     }
 
     /// ADR 0191: an encoder that makes twice its target is not a link that

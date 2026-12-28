@@ -1,8 +1,8 @@
 # Switching H.265 off on every installed copy (ADR 0190)
 
-Every release since v0.0.196, and the Windows x86-64 one since v0.0.195, can use
-H.265 through the machine's own encoder and decoder. Since ADR 0216 it does so only
-where the person turned it on. If it has to stop — a letter about patents, a driver that breaks
+Every release since v0.0.196, and the Windows x86-64 one since v0.0.195, uses
+H.265 through the machine's own encoder and
+decoder. If it has to stop — a letter about patents, a driver that breaks
 pictures — it can be switched off on every installed copy without a new
 release, through the update manifest the clients already read.
 
@@ -41,12 +41,12 @@ on the `beta` release).
   it as a guest. A session that is running keeps its codec; the next session,
   or the next redial, is H.264 or AV1.
 - The word is kept on disk (`h265-off-by-channel` in the account's directory,
-  beside the person's own `h265-on`). It holds offline, across restarts and
+  beside the person's own `h265-off`). It holds offline, across restarts and
   across updates, until a manifest says `"h265": true`. A manifest without the
   field, one that does not parse or one that cannot be fetched changes
   nothing.
 - `"h265": true` only lifts the channel's own "off". It does not turn on H.265
-  for a person who has it off, and a build without H.265 has none to turn
+  for a person who switched it off, and a build without H.265 has none to turn
   on.
 - A new release keeps the field: the `manifest` job copies it from `beta.json`
   into the new `latest.json`. So there is no need to repeat the switch after a

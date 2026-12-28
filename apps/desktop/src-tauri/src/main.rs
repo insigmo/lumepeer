@@ -117,6 +117,9 @@ pub struct AppState {
     /// Whether this machine uses H.265 (ADR 0190), as the settings show it
     /// and the update check hears it.
     pub h265: std::sync::Arc<lumepeer_runtime::h265::H265Switch>,
+    /// Whether the main window has said yet which codecs it decodes; a
+    /// connect waits for it (ADR 0217).
+    pub codecs_reported: tokio::sync::watch::Sender<bool>,
 }
 
 /// The platform's host-role guard, or a placeholder where there is none.
@@ -555,6 +558,7 @@ fn setup_app(
         host_panel,
         tray,
         h265,
+        codecs_reported: tokio::sync::watch::Sender::new(false),
     });
     // Managed separately from `AppState` because it needs an `AppHandle` of
     // its own to reach the actor from the grab's drain task, and `AppState`

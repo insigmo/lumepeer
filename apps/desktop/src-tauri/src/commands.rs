@@ -1258,6 +1258,7 @@ pub async fn history_connect(
         }
         return Ok(());
     }
+    codecs_reported(&state).await;
     state.network.history_connect(args.peer, surface).await?;
     Ok(())
 }
@@ -1587,6 +1588,25 @@ pub async fn connect_cancel(
     Ok(())
 }
 
+/// How long a connect waits for the main window to say what it decodes. A
+/// hardware decoder's first start takes seconds on some machines.
+const CODECS_REPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits until [`report_decoder_codecs`] was called once, or
+/// [`CODECS_REPORT_WAIT`] (ADR 0217). What a guest decodes is said when it
+/// dials and holds for the session, so one that dialed first went without
+/// H.265 to the end of it.
+async fn codecs_reported(state: &AppState) {
+    let mut reported = state.codecs_reported.subscribe();
+    let known = reported.wait_for(|reported| *reported);
+    if tokio::time::timeout(CODECS_REPORT_WAIT, known)
+        .await
+        .is_err()
+    {
+        tracing::warn!("connecting before the window said what it decodes");
+    }
+}
+
 /// What one [`report_decoder_codecs`] call carries.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DecoderCodecsArgs {
@@ -1614,6 +1634,7 @@ pub async fn report_decoder_codecs(
 ) -> Result<(), IpcError> {
     check_window(&window)?;
     state.network.report_decoder_codecs(args.codecs).await?;
+    state.codecs_reported.send_replace(true);
     Ok(())
 }
 
@@ -1692,6 +1713,7 @@ pub async fn invite_connect(
     args: InviteConnectArgs,
 ) -> Result<(), IpcError> {
     check_window(&window)?;
+    codecs_reported(&state).await;
     state.network.invite_connect(args.ticket).await?;
     Ok(())
 }
