@@ -654,4 +654,8 @@ export const en: Dictionary = {
   'toolbar.phone.recents': 'Recent apps',
   'view.watchOnly.phone':
     'You can only watch this phone. Either you were let in to view only, or Lumepeer is off in the phone’s accessibility settings.',
+  'view.watchOnly.computer': (path) =>
+    `View only: this computer does not let you control it. To change that, on the computer: ${path}.`,
+  'view.noPicture':
+    'No picture right now: the other computer’s screen is off, locked or showing an administrator prompt.',
 };

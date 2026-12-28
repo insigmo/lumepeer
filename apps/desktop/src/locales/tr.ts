@@ -627,4 +627,8 @@ export const tr: Dictionary = {
   'toolbar.phone.recents': 'Son uygulamalar',
   'view.watchOnly.phone':
     'Bu telefonu yalnızca izleyebilirsiniz. Ya size yalnızca izleme izni verildi ya da Lumepeer telefonun erişilebilirlik ayarlarında kapalı.',
+  'view.watchOnly.computer': (path) =>
+    `Yalnızca görüntüleme: bu bilgisayar onu denetlemenize izin vermiyor. Bilgisayarın kendisinde değiştirilir: ${path}.`,
+  'view.noPicture':
+    'Şu anda görüntü yok: diğer bilgisayarın ekranı kapalı, kilitli ya da bir yönetici istemi gösteriyor.',
 };

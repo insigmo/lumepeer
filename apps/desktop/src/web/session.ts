@@ -126,6 +126,8 @@ export interface SessionHooks {
   cannotDecode(): void;
   /** Whether this guest's last click landed in a text field of the host. */
   textField(focused: boolean): void;
+  /** The host said what it is called and what system it runs. */
+  named(name: string, os: string): void;
 }
 
 /** The pieces of a browser the session uses, for tests to replace. */
@@ -454,8 +456,8 @@ export class WebSession {
     this.#hooks.filesChanged();
   }
 
-  async password(password: string, code: string): Promise<void> {
-    await this.#guest.password(password, code === '' ? undefined : code);
+  async password(password: string, code: string, remember = false): Promise<void> {
+    await this.#guest.password(password, code === '' ? undefined : code, remember);
   }
 
   async leave(): Promise<void> {
@@ -920,6 +922,7 @@ export class WebSession {
         break;
       case 'DeviceInfo':
         this.#hostOs = fields['os'] as string;
+        this.#hooks.named(fields['name'] as string, this.#hostOs);
         break;
       case 'TextField':
         this.#hooks.textField(fields['focused'] === true);

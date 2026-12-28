@@ -217,6 +217,106 @@ pub(crate) async fn host_identity(app: &AppHandle) -> Result<iroh::SecretKey, Ne
     load_or_create(&mut store as &mut dyn IdentityStore).await
 }
 
+/// What the password of `host` is kept under.
+fn password_name(host: &str) -> String {
+    format!("-password-{host}")
+}
+
+/// The password kept for `host`, if there is one.
+///
+/// # Errors
+/// What the system says of a keystore that does not open.
+#[cfg(target_os = "android")]
+pub(crate) async fn kept_password(app: &AppHandle, host: &str) -> io::Result<Option<String>> {
+    let which = Identity {
+        name: password_name(host),
+        key: None,
+    };
+    let kept: Identity = app.state::<Device>().call("loadIdentity", which).await?;
+    let Some(password) = kept.key else {
+        return Ok(None);
+    };
+    data_encoding::BASE64
+        .decode(password.as_bytes())
+        .ok()
+        .and_then(|password| String::from_utf8(password).ok())
+        .map(Some)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+}
+
+/// Keeps the password of `host`, in place of the one before it.
+///
+/// # Errors
+/// As [`kept_password`].
+#[cfg(target_os = "android")]
+pub(crate) async fn keep_password(app: &AppHandle, host: &str, password: &str) -> io::Result<()> {
+    let kept = Identity {
+        name: password_name(host),
+        key: Some(data_encoding::BASE64.encode(password.as_bytes())),
+    };
+    app.state::<Device>()
+        .call::<serde_json::Value>("storeIdentity", kept)
+        .await
+        .map(drop)
+}
+
+/// Forgets the password of `host`.
+///
+/// # Errors
+/// As [`kept_password`].
+#[cfg(target_os = "android")]
+pub(crate) async fn forget_password(app: &AppHandle, host: &str) -> io::Result<()> {
+    let which = Identity {
+        name: password_name(host),
+        key: None,
+    };
+    app.state::<Device>()
+        .call::<serde_json::Value>("forgetIdentity", which)
+        .await
+        .map(drop)
+}
+
+/// Where passwords are kept off Android: the keychain of an iPhone, and in a
+/// window on a computer only as long as it is open.
+#[cfg(not(target_os = "android"))]
+fn with_passwords<T>(
+    act: impl FnOnce(&dyn lumepeer_net::keystore::Keystore) -> Result<T, NetError>,
+) -> io::Result<T> {
+    #[cfg(target_os = "ios")]
+    let store = lumepeer_net::keystore::open().map_err(io::Error::other)?;
+    #[cfg(not(target_os = "ios"))]
+    static STORE: std::sync::LazyLock<std::sync::Mutex<Box<dyn lumepeer_net::keystore::Keystore>>> =
+        std::sync::LazyLock::new(|| {
+            std::sync::Mutex::new(Box::new(lumepeer_net::keystore::MemoryKeystore::new()))
+        });
+    #[cfg(not(target_os = "ios"))]
+    let store = STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    act(store.as_ref()).map_err(io::Error::other)
+}
+
+#[cfg(not(target_os = "android"))]
+#[allow(clippy::unused_async, reason = "Android waits for its answer")]
+pub(crate) async fn kept_password(_: &AppHandle, host: &str) -> io::Result<Option<String>> {
+    with_passwords(|store| store.load_secret(&password_name(host)))?
+        .map(String::from_utf8)
+        .transpose()
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+}
+
+#[cfg(not(target_os = "android"))]
+#[allow(clippy::unused_async, reason = "Android waits for its answer")]
+pub(crate) async fn keep_password(_: &AppHandle, host: &str, password: &str) -> io::Result<()> {
+    with_passwords(|store| store.store_secret(&password_name(host), password.as_bytes()))
+}
+
+#[cfg(not(target_os = "android"))]
+#[allow(clippy::unused_async, reason = "Android waits for its answer")]
+pub(crate) async fn forget_password(_: &AppHandle, host: &str) -> io::Result<()> {
+    with_passwords(|store| store.delete_secret(&password_name(host)))
+}
+
 /// The key of this name, sealed by one that never leaves Android's keystore.
 #[cfg(target_os = "android")]
 struct AndroidKeystore(AppHandle, &'static str);

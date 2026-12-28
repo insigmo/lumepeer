@@ -14,7 +14,8 @@ declare module '#guest-core' {
     send(json: string): Promise<void>;
     chat(message: string): Promise<void>;
     clipboard(content: string): Promise<void>;
-    password(password: string, code?: string): Promise<void>;
+    /** `remember` is for a guest that can keep a password: a browser cannot. */
+    password(password: string, code?: string, remember?: boolean): Promise<void>;
     offer_file(file: File): Promise<number>;
     answer_file(kept?: (file: Blob) => void): Promise<void>;
     cancel_file(id: number, incoming: boolean): Promise<void>;

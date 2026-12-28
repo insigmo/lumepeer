@@ -612,4 +612,8 @@ export const ja: Dictionary = {
   'toolbar.phone.home': 'ホーム',
   'toolbar.phone.recents': '最近使ったアプリ',
   'view.watchOnly.phone': 'このスマートフォンは見ることしかできません。表示のみが許可されたか、スマートフォンのユーザー補助の設定で Lumepeer がオフになっています。',
+  'view.watchOnly.computer': (path) =>
+    `閲覧のみ: このコンピューターは操作を許可していません。変更はそのコンピューターで行います: ${path}`,
+  'view.noPicture':
+    '現在、映像がありません。相手のコンピューターの画面がオフか、ロック中か、管理者の確認を表示しています。',
 };

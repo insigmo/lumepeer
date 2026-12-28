@@ -14,17 +14,21 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 
 /** The host: what it runs, what it shows, and what it lets this guest do. */
-let host: { os: string | null; width: number; height: number; input: boolean };
+let host: { os: string | null; width: number; height: number; input: boolean; status: number };
+/** `ViewStatus::code`. */
+const LIVE = 1;
+const RECONNECTING = 2;
+const SECURE_DESKTOP = 6;
 /** What `view_window_fit` answers: whether the window is done with that shape. */
 let settled: boolean;
 let shown = 0;
 
 function frame(): ArrayBuffer {
-  const { width, height, input } = host;
+  const { width, height, input, status } = host;
   shown += 1;
   const answer = new ArrayBuffer(VIEW_RESPONSE_HEADER_BYTES + width * height * 4);
   const header = new DataView(answer);
-  header.setUint8(0, 1);
+  header.setUint8(0, status);
   header.setUint8(1, input ? VIEW_FLAG_INPUT : 0);
   header.setUint32(2, width, true);
   header.setUint32(6, height, true);
@@ -50,7 +54,7 @@ const asked = (command: string) =>
   invoke.mock.calls.filter(([name]) => name === command).map(([, params]) => params);
 
 beforeEach(() => {
-  host = { os: 'android', width: 9, height: 20, input: true };
+  host = { os: 'android', width: 9, height: 20, input: true, status: LIVE };
   settled = true;
   localStorage.clear();
   document.body.innerHTML = /<body>([\s\S]*)<script/.exec(viewMarkup)?.[1] ?? '';
@@ -200,10 +204,36 @@ it('says it for a while, and again to whoever presses all the same', async () =>
   expect(note().hidden).toBe(false);
 });
 
-it('says nothing of the kind over a computer', async () => {
+it('says over a computer where on it control is allowed', async () => {
+  const note = () => document.querySelector<HTMLElement>('#watch-only')!;
   Object.assign(host, { os: 'windows', input: false });
+  await open(true, 412, 915);
+  await vi.waitFor(() => expect(note().hidden).toBe(false));
+  expect(note().textContent).toContain('Unattended access → Access level → full control');
+  host.input = true;
+  await vi.waitFor(() => expect(note().hidden).toBe(true));
+});
+
+it('does not take a lost link for a computer that only shows itself', async () => {
+  Object.assign(host, { os: 'windows', input: true });
   await open(false);
-  await vi.waitFor(() => expect(asked('view_next_frame').length).toBeGreaterThan(5));
-  document.querySelector('#screen')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  await vi.waitFor(() => expect(asked('view_host_os')).toHaveLength(1));
+  Object.assign(host, { status: RECONNECTING, input: false });
+  const before = asked('view_next_frame').length;
+  await vi.waitFor(() => expect(asked('view_next_frame').length).toBeGreaterThan(before + 5));
   expect(document.querySelector<HTMLElement>('#watch-only')!.hidden).toBe(true);
+});
+
+it('says that there is no picture once there was none for a while', async () => {
+  const overlay = () => document.querySelector('#overlay')!.textContent;
+  const later = vi.spyOn(globalThis, 'setTimeout');
+  host.status = SECURE_DESKTOP;
+  await open(false);
+  const waits = () => later.mock.calls.filter(([, ms]) => ms === 3000);
+  await vi.waitFor(() => expect(waits()).toHaveLength(1));
+  expect(overlay()).not.toContain(t('en', 'view.noPicture'));
+  (waits()[0]![0] as () => void)();
+  expect(overlay()).toContain(t('en', 'view.noPicture'));
+  host.status = LIVE;
+  await vi.waitFor(() => expect(overlay()).not.toContain(t('en', 'view.noPicture')));
 });

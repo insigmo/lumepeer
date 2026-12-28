@@ -626,4 +626,8 @@ export const es: Dictionary = {
   'toolbar.phone.recents': 'Aplicaciones recientes',
   'view.watchOnly.phone':
     'Solo puedes ver este teléfono. O te han permitido únicamente ver, o Lumepeer está desactivado en los ajustes de accesibilidad del teléfono.',
+  'view.watchOnly.computer': (path) =>
+    `Solo visualización: este equipo no permite que lo controles. Se cambia en el propio equipo: ${path}.`,
+  'view.noPicture':
+    'Ahora no hay imagen: la pantalla del otro equipo está apagada, bloqueada o muestra una solicitud de administrador.',
 };

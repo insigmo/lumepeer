@@ -106,14 +106,18 @@ function inOrder(invoke: Bridge['invoke']) {
   };
 }
 
-/** Starts a session. Rejects with a word, as the browser's `connect` does. */
+/**
+ * Starts a session. Rejects with a word, as the browser's `connect` does.
+ * `dialed` hears what Rust calls the host, before anything of the host's.
+ */
 export async function connect(
   bridge: Bridge,
   code: string,
   features: readonly string[],
+  dialed: (host: string) => void = () => undefined,
 ): Promise<Guest> {
   const { invoke } = bridge;
-  await invoke('connect', { code, features });
+  dialed(await invoke<string>('connect', { code, features }));
   const ordered = inOrder(invoke);
   /** An empty answer means the session is over. */
   const next = async <T>(command: string, read: (answer: ArrayBuffer) => T) => {
@@ -131,7 +135,8 @@ export async function connect(
     send: ordered.send,
     chat: (message) => ordered.run('chat', { message }),
     clipboard: (content) => ordered.run('clipboard', { content }),
-    password: (password, code) => ordered.run('password', { password, code }),
+    password: (password, code, remember = false) =>
+      ordered.run('password', { password, code, remember }),
     offer_file: (file) =>
       invoke('offer_file', {
         name: file.name,

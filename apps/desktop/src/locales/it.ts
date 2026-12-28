@@ -628,4 +628,8 @@ export const it: Dictionary = {
   'toolbar.phone.recents': 'App recenti',
   'view.watchOnly.phone':
     'Puoi solo guardare questo telefono. O ti è stata consentita la sola visione, oppure Lumepeer è disattivato nelle impostazioni di accessibilità del telefono.',
+  'view.watchOnly.computer': (path) =>
+    `Solo visualizzazione: questo computer non ti permette di controllarlo. Si cambia sul computer stesso: ${path}.`,
+  'view.noPicture':
+    'Al momento non c’è immagine: lo schermo dell’altro computer è spento, bloccato o mostra una richiesta di amministratore.',
 };

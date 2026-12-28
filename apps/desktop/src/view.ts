@@ -7,7 +7,7 @@
 // This file is only wiring: everything with a decision in it lives in
 // `view-window.ts` and `view-hotkeys.ts`, which the tests drive directly.
 
-import { render } from 'lit-html';
+import { html, render } from 'lit-html';
 
 // The emulator's own stylesheet, imported statically so the bundler emits it
 // as a file this page links: a dynamic CSS import would arrive as an inline
@@ -809,19 +809,37 @@ let mayAct: boolean | null = null;
 let watchOnlyTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * Says for a while why nothing here moves an Android phone, or takes that back
- * once something does (ADR 0214). The phone names no reason, so the note has
- * both: the person let this guest only look, or the service that touches for it
- * is off.
+ * Why nothing here moves the host, or `null` while something does or the host
+ * has not said what it is.
+ *
+ * An Android phone names no reason, so its note has both (ADR 0214): the person
+ * let this guest only look, or the service that touches for it is off. A
+ * computer has one, and the note says where on it that is changed (ADR 0217).
  */
+function whyWatching(): string | null {
+  // While the link is being made again the grant is only away with it.
+  if (mayAct !== false || status === 'reconnecting') {
+    return null;
+  }
+  if (hostKind === 'computer') {
+    const path = (['unattended.heading', 'unattended.role.label', 'status.role.fullControl'] as const)
+      .map((key) => t(locale, key))
+      .join(' → ');
+    return t(locale, 'view.watchOnly.computer', path);
+  }
+  return hostOs === 'android' ? t(locale, 'view.watchOnly.phone') : null;
+}
+
+/** Says {@link whyWatching} for a while, or takes it back. */
 function explainWatching(): void {
   if (!watchOnlyNote) {
     return;
   }
   clearTimeout(watchOnlyTimer);
-  watchOnlyNote.hidden = !(hostOs === 'android' && mayAct === false);
-  if (!watchOnlyNote.hidden) {
-    watchOnlyNote.textContent = t(locale, 'view.watchOnly.phone');
+  const why = whyWatching();
+  watchOnlyNote.hidden = why === null;
+  if (why !== null) {
+    watchOnlyNote.textContent = why;
     watchOnlyTimer = setTimeout(() => {
       watchOnlyNote.hidden = true;
     }, WATCH_ONLY_NOTE_MS);
@@ -834,11 +852,11 @@ function hostLearned(kind: HostKind): void {
   touch?.abandon();
   touchPick.learned(kind);
   toolbar?.redraw();
+  explainWatching();
   if (kind !== 'phone') {
     return;
   }
   void shapeWindow();
-  explainWatching();
   if (coarse && Math.min(window.innerWidth, window.innerHeight) < NARROW_WINDOW_PX) {
     // One phone's screen on another's: the system's bars of this one are all
     // that would keep the picture from filling it.
@@ -982,6 +1000,33 @@ function toggleStats(): void {
   statsElement.hidden = true;
 }
 
+/** How long a host may have nothing to show before this window says so. */
+const NO_PICTURE_AFTER_MS = 3000;
+let noPictureTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Says that there is no picture for now, if there was none for a while.
+ *
+ * A host behind a secure desktop sends a picture of it twice a second, and its
+ * status goes back and forth with each: that is what a note at once would
+ * flicker with (ADR 0063). One that has nothing to send stays silent, and so
+ * did this window (ADR 0217).
+ */
+function watchForNoPicture(): void {
+  clearTimeout(noPictureTimer);
+  if (status !== 'secure-desktop') {
+    return;
+  }
+  noPictureTimer = setTimeout(() => {
+    if (overlay && !stopped) {
+      render(
+        html`<p class="view-banner" role="status">${t(locale, 'view.noPicture')}</p>`,
+        overlay,
+      );
+    }
+  }, NO_PICTURE_AFTER_MS);
+}
+
 function renderOverlay(): void {
   if (!overlay) {
     return;
@@ -1089,6 +1134,7 @@ function applySessionFlags(frame: {
   if (frame.status !== status) {
     status = frame.status;
     renderOverlay();
+    watchForNoPicture();
   }
   // The grant is live: a host that lowered the role mid-session takes the
   // listeners away again on the very next answer (§8.1).

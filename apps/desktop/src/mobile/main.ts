@@ -11,6 +11,7 @@ import { back, begin, draw, locale, open, type Place, used } from '../web/page';
 import { grabKeys, screenBy } from '../web/tauri';
 import { connect } from './guest';
 import { deviceOf } from './device';
+import { type Host, type HostActions, hostList, Hosts } from './hosts';
 import { Share } from './share';
 import './mobile.css';
 
@@ -23,6 +24,11 @@ const LINK = 'lumepeer.link';
 
 let problem: TranslationKey | null = null;
 let scanning = false;
+
+/** The computers this phone has been in. */
+const hosts = new Hosts(localStorage);
+/** The one it is asked about whether to remove it. */
+let asked: string | null = null;
 
 const device = deviceOf(navigator.userAgent);
 /** This phone's own screen for a computer: Android lets an application do it. */
@@ -90,6 +96,29 @@ async function scan(): Promise<void> {
   }
 }
 
+const onHosts: HostActions = {
+  connect({ code }) {
+    localStorage.setItem(INVITE, code);
+    go();
+  },
+  remove(host) {
+    asked = null;
+    hosts.remove(host.id);
+    // Or the field would offer it again.
+    if (invite() === host.code) {
+      localStorage.removeItem(INVITE);
+    }
+    draw();
+    core.invoke('forget_password', { host: host.id }).catch((why: unknown) => {
+      console.warn('the password of a removed computer is still kept', why);
+    });
+  },
+  ask(host: Host | null) {
+    asked = host?.id ?? null;
+    draw();
+  },
+};
+
 function form() {
   if (scanning) {
     return html`
@@ -102,9 +131,19 @@ function form() {
   if (share?.on) {
     return share.panel();
   }
+  const known = hosts.list();
+  // One in the list is a tap away there.
+  const typed = known.some((host) => host.code === invite()) ? '' : invite();
   return html`
-    <p>${t(locale, 'mobile.lead')}</p>
-    <button type="button" class="primary" data-testid="mobile-scan" @click=${() => void scan()}>
+    ${known.length === 0
+      ? html`<p>${t(locale, 'mobile.lead')}</p>`
+      : hostList(known, asked, locale, onHosts)}
+    <button
+      type="button"
+      class=${known.length === 0 ? 'primary' : ''}
+      data-testid="mobile-scan"
+      @click=${() => void scan()}
+    >
       ${t(locale, 'mobile.scan')}
     </button>
     ${problem === null
@@ -128,7 +167,7 @@ function form() {
           spellcheck="false"
           required
           placeholder=${t(locale, 'invite.connectPlaceholder')}
-          .value=${invite()}
+          .value=${typed}
         />
       </label>
       <button type="submit" data-testid="mobile-connect">${t(locale, 'invite.connect')}</button>
@@ -143,6 +182,7 @@ let leaving: Promise<core.PluginListener> | null = null;
 function watching(on: boolean): void {
   void core.invoke('keep_awake', { on }).catch(() => undefined);
   if (on) {
+    hosts.entered();
     leaving = app.onBackButtonPress(back);
     leaving.catch(() => undefined);
   } else {
@@ -162,7 +202,14 @@ const phone: Place = {
       { invoke: core.invoke, channel: (hear) => new core.Channel(hear) },
       code,
       features,
+      (host) => {
+        hosts.dialed(host, code);
+        // What `view.ts` files the picture of this computer under.
+        history.replaceState(null, '', `?host=${host}`);
+      },
     ),
+  remembers: true,
+  named: (name, os) => hosts.named(name, os),
   // Never called: `answer_file` puts the file away.
   save: () => undefined,
   watching,

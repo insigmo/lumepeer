@@ -10,8 +10,9 @@
 //!
 //! 1. [`OpenWindowStationW`]/[`SetProcessWindowStation`] onto `WinSta0`,
 //!    the one interactive window station.
-//! 2. [`OpenDesktopW`]/[`SetThreadDesktop`] onto `Winlogon`, the secure
-//!    desktop inside it.
+//! 2. [`OpenInputDesktop`]/[`SetThreadDesktop`] onto the secure desktop inside
+//!    it: `Winlogon`, or on Windows 11 26H2 the one a UAC prompt gets of its
+//!    own, whose name is a new GUID every time (ADR 0217).
 //! 3. An ordinary GDI screen capture (`CreateDCW`/`StretchBlt`/
 //!    `CreateDIBSection`) — the same technique `crates/media`'s Windows
 //!    backend already uses for its own first-frame snapshot, reimplemented
@@ -30,7 +31,7 @@
 //!
 //! [`OpenWindowStationW`]: windows::Win32::System::StationsAndDesktops::OpenWindowStationW
 //! [`SetProcessWindowStation`]: windows::Win32::System::StationsAndDesktops::SetProcessWindowStation
-//! [`OpenDesktopW`]: windows::Win32::System::StationsAndDesktops::OpenDesktopW
+//! [`OpenInputDesktop`]: windows::Win32::System::StationsAndDesktops::OpenInputDesktop
 //! [`SetThreadDesktop`]: windows::Win32::System::StationsAndDesktops::SetThreadDesktop
 
 #![allow(
@@ -44,9 +45,9 @@ use windows::Win32::Graphics::Gdi::{
     StretchBlt,
 };
 use windows::Win32::System::StationsAndDesktops::{
-    CloseDesktop, CloseWindowStation, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
-    DESKTOP_WRITEOBJECTS, GetProcessWindowStation, GetThreadDesktop, OpenDesktopW,
-    OpenWindowStationW, SetProcessWindowStation, SetThreadDesktop,
+    CloseDesktop, CloseWindowStation, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS,
+    DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, GetProcessWindowStation, GetThreadDesktop, HDESK,
+    OpenDesktopW, OpenInputDesktop, OpenWindowStationW, SetProcessWindowStation, SetThreadDesktop,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
@@ -117,16 +118,71 @@ const WINSTA_ALL_ACCESS: u32 = 0x37F;
 
 use lumepeer_service::wide;
 
-/// Captures one frame of `Winsta0\Winlogon`.
+/// The desktop an ordinary session works on, which is not a secure one.
+const ORDINARY_DESKTOP: &str = "Default";
+
+/// Whether the desktop receiving input is one a guest is shown as secure.
+///
+/// By what it is not: a UAC prompt is on `Winlogon` on some versions of Windows
+/// and on a desktop named by a new GUID on others, so there is no list of names
+/// to check against (ADR 0217). One without a name is not taken for secure.
+fn is_secure_desktop(name: Option<&str>) -> bool {
+    name.is_some_and(|name| !name.eq_ignore_ascii_case(ORDINARY_DESKTOP))
+}
+
+/// Opens the secure desktop that is in front, or `None` if there is none.
+///
+/// Where the system does not say which desktop has the input, `Winlogon` is
+/// tried, as it always was. Call it with the process on `WinSta0`.
+fn open_secure_desktop() -> Option<HDESK> {
+    let access = DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0;
+    // SAFETY: no arguments beyond flags; the returned handle is owned here and
+    // either closed below or handed to the caller, who closes it.
+    let in_front = unsafe {
+        OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(access),
+        )
+    };
+    match in_front {
+        Ok(desktop) => {
+            if is_secure_desktop(crate::secure_desktop_input::desktop_name(desktop).as_deref()) {
+                return Some(desktop);
+            }
+            // SAFETY: `desktop` is live and owned here, and not used again.
+            unsafe {
+                let _ = CloseDesktop(desktop);
+            }
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot open the desktop receiving input; trying Winlogon");
+            let name = wide("Winlogon");
+            // SAFETY: `name` is a null-terminated wide string that outlives
+            // the call; the returned handle is the caller's to close.
+            unsafe {
+                OpenDesktopW(
+                    PCWSTR(name.as_ptr()),
+                    DESKTOP_CONTROL_FLAGS(0),
+                    false,
+                    access,
+                )
+            }
+            .inspect_err(|error| tracing::warn!(%error, "cannot open the secure desktop"))
+            .ok()
+        }
+    }
+}
+
+/// Captures one frame of the secure desktop in front.
 ///
 /// `None` on any failure — a window station or desktop this process cannot
 /// open, a GDI step that fails, or a zero-sized result — collapsing every
 /// reason to the same "no frame this poll", exactly as every other failure
 /// in this crate's client-facing surface does. This is read-only: nothing
-/// here changes what desktop is active or draws anything, so calling it
-/// when the secure desktop is not actually showing is harmless — it only
-/// ever produces a picture of whatever `Winlogon` currently holds, which is
-/// nothing in particular outside a real secure-desktop transition.
+/// here changes what desktop is active or draws anything, and while no secure
+/// desktop is in front there is nothing to take and the answer is `None`.
 #[must_use]
 pub fn capture() -> Option<(u32, u32, Vec<u8>)> {
     // SAFETY: `GetProcessWindowStation`/`GetThreadDesktop` read this
@@ -137,7 +193,7 @@ pub fn capture() -> Option<(u32, u32, Vec<u8>)> {
     let original_winsta = unsafe { GetProcessWindowStation() }.ok();
     let original_desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) }.ok();
 
-    let result = capture_on_winlogon();
+    let result = capture_on_secure_desktop();
 
     // Restore both, regardless of whether the capture above succeeded: a
     // `LocalSystem` process should hold a live handle onto the interactive
@@ -167,7 +223,7 @@ pub fn capture() -> Option<(u32, u32, Vec<u8>)> {
 /// The actual switch-and-capture, isolated so [`capture`] can restore the
 /// original window station and desktop on every exit path with one `?`-free
 /// block rather than duplicating the restore in each failure branch.
-fn capture_on_winlogon() -> Option<(u32, u32, Vec<u8>)> {
+fn capture_on_secure_desktop() -> Option<(u32, u32, Vec<u8>)> {
     let winsta_name = wide("WinSta0");
     // SAFETY: `winsta_name` is a null-terminated wide string that outlives
     // the call; the returned handle is owned by this function and closed
@@ -188,21 +244,7 @@ fn capture_on_winlogon() -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
 
-    let desktop_name = wide("Winlogon");
-    // SAFETY: `desktop_name` is a null-terminated wide string that outlives
-    // the call; this only runs after the process is on `WinSta0`, the
-    // window station `Winlogon` lives inside.
-    let desktop = unsafe {
-        OpenDesktopW(
-            PCWSTR(desktop_name.as_ptr()),
-            DESKTOP_CONTROL_FLAGS(0),
-            false,
-            DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0,
-        )
-    }
-    .inspect_err(|error| tracing::warn!(%error, "cannot open the secure desktop"))
-    .ok();
-    let Some(desktop) = desktop else {
+    let Some(desktop) = open_secure_desktop() else {
         // SAFETY: `winsta` is live and owned here.
         unsafe {
             let _ = CloseWindowStation(winsta);
@@ -407,6 +449,18 @@ mod tests {
                 "{width}x{height} became {fitted_width}x{fitted_height}, a different shape"
             );
         }
+    }
+
+    /// The names a service log had: the prompts on a desktop of their own were
+    /// all refused while only `Winlogon` was looked at.
+    #[test]
+    fn a_prompt_on_a_desktop_of_its_own_is_a_secure_one() {
+        assert!(is_secure_desktop(Some("Winlogon")));
+        assert!(is_secure_desktop(Some(
+            "{7B19195C-AD4A-4541-9AED-FD696ED29B5C}"
+        )));
+        assert!(!is_secure_desktop(Some("Default")));
+        assert!(!is_secure_desktop(None));
     }
 
     /// `capture` never panics, on a machine with no active secure-desktop

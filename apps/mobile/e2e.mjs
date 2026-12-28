@@ -242,8 +242,10 @@ await shoot('3-files');
 await evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide'))`);
 await until('the way out', `document.querySelector('[data-testid=web-ended]')?.textContent`);
 await shoot('4-ended');
-// A second session in the same application: the form comes back and works.
-await click('[data-testid=mobile-connect]');
+// A second session in the same application: the computer is in the list now,
+// under the name it said, and a tap away.
+await until('the host in the list', `document.querySelector('[data-testid=mobile-host] .peer-label')?.textContent`);
+await click('[data-testid=mobile-host]');
 await until('a second session', `document.querySelector('#view') && !document.querySelector('#view').hidden`, 60_000);
 await shoot('5-again');
 console.log(failed === 0 ? 'all of it works' : `${failed} did not work`);
