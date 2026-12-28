@@ -627,4 +627,8 @@ export const pl: Dictionary = {
   'toolbar.phone.recents': 'Ostatnie aplikacje',
   'view.watchOnly.phone':
     'Ten telefon można tylko oglądać. Zezwolono tylko na podgląd albo Lumepeer jest wyłączony w ułatwieniach dostępu telefonu.',
+  'view.watchOnly.computer': (path) =>
+    `Tylko podgląd: ten komputer nie pozwala sobą sterować. Można to zmienić na samym komputerze: ${path}.`,
+  'view.noPicture':
+    'W tej chwili brak obrazu: ekran drugiego komputera jest wyłączony, zablokowany lub pokazuje monit administratora.',
 };

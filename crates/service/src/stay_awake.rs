@@ -1,4 +1,5 @@
-//! Keeping the machine out of sleep while a guest is connected to it.
+//! Keeping the machine out of sleep while a guest is connected to it, and its
+//! display on while a guest is watching it.
 //!
 //! A host whose power plan puts it to sleep after N idle minutes fell asleep
 //! under a guest who was only watching, or whose input could not reset the
@@ -7,12 +8,14 @@
 //! a picture that died.
 //!
 //! A system-required power request is exactly "do not sleep for idleness" and
-//! nothing more: the display still turns off, and the screen still locks, on
-//! whatever schedule the owner set. Unlike `SetThreadExecutionState` it belongs
-//! to a handle rather than to a thread, so it stays in force whichever worker
-//! thread the host's actor happens to be running on. Windows lists it by name
-//! in `powercfg /requests`, so the owner can see what is keeping the machine
-//! up.
+//! nothing more. A display-required one keeps the display on: Windows gives no
+//! picture of a desktop whose display is off, so a guest who only watched lost
+//! the picture at the owner's timeout and could not get it back (ADR 0217).
+//! Neither turns on a display that is off already. Unlike
+//! `SetThreadExecutionState` they belong to a handle rather than to a thread,
+//! so they stay in force whichever worker thread the host's actor happens to
+//! be running on. Windows lists them by name in `powercfg /requests`, so the
+//! owner can see what is keeping the machine up.
 
 #![allow(
     unsafe_code,
@@ -23,7 +26,8 @@
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Power::{
-    PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest,
+    POWER_REQUEST_TYPE, PowerClearRequest, PowerCreateRequest, PowerRequestDisplayRequired,
+    PowerRequestSystemRequired, PowerSetRequest,
 };
 use windows::Win32::System::Threading::{
     POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
@@ -38,11 +42,12 @@ const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
 /// What `powercfg /requests` shows next to this process.
 const REASON: &str = "Lumepeer: a remote session is connected to this computer";
 
-/// A held request that keeps the machine from sleeping for idleness; released
-/// when dropped.
+/// A held request that keeps the machine, or its display, from going off for
+/// idleness; released when dropped.
 #[derive(Debug)]
 pub struct StayAwake {
     request: HANDLE,
+    kind: POWER_REQUEST_TYPE,
 }
 
 // SAFETY: a power request handle is a kernel handle; any thread may set,
@@ -54,6 +59,16 @@ impl StayAwake {
     /// dropped; `None`, logged, if it refused.
     #[must_use]
     pub fn hold() -> Option<Self> {
+        Self::request(PowerRequestSystemRequired)
+    }
+
+    /// Asks Windows to leave the display on, likewise.
+    #[must_use]
+    pub fn hold_display() -> Option<Self> {
+        Self::request(PowerRequestDisplayRequired)
+    }
+
+    fn request(kind: POWER_REQUEST_TYPE) -> Option<Self> {
         let mut reason: Vec<u16> = REASON.encode_utf16().chain(std::iter::once(0)).collect();
         let context = REASON_CONTEXT {
             Version: POWER_REQUEST_CONTEXT_VERSION,
@@ -73,7 +88,7 @@ impl StayAwake {
             }
         };
         // SAFETY: `request` is the live handle just created.
-        if let Err(error) = unsafe { PowerSetRequest(request, PowerRequestSystemRequired) } {
+        if let Err(error) = unsafe { PowerSetRequest(request, kind) } {
             tracing::warn!(%error, "Windows refused the power request; the host may sleep under its guest");
             // SAFETY: as above, and not used again.
             unsafe {
@@ -81,7 +96,7 @@ impl StayAwake {
             }
             return None;
         }
-        Some(Self { request })
+        Some(Self { request, kind })
     }
 }
 
@@ -90,7 +105,7 @@ impl Drop for StayAwake {
         // SAFETY: `self.request` is the live handle `hold` set, owned by this
         // value and not used after this.
         unsafe {
-            let _ = PowerClearRequest(self.request, PowerRequestSystemRequired);
+            let _ = PowerClearRequest(self.request, self.kind);
             let _ = CloseHandle(self.request);
         }
     }
@@ -105,12 +120,11 @@ mod tests {
     #[test]
     fn a_power_request_is_held_and_released() {
         for _ in 0..3 {
-            let held = StayAwake::hold();
+            let (system, display) = (StayAwake::hold(), StayAwake::hold_display());
             assert!(
-                held.is_some(),
-                "Windows refused a system-required power request"
+                system.is_some() && display.is_some(),
+                "Windows refused a power request"
             );
-            drop(held);
         }
     }
 }

@@ -88,6 +88,7 @@ beforeEach(async () => {
     mute: vi.fn(),
     cannotDecode: vi.fn(),
     textField: vi.fn(),
+    named: vi.fn(),
   };
   around = {
     readClipboard: vi.fn(async () => 'copied here'),

@@ -44,3 +44,120 @@ body #toolbar-root.is-autohide:not(:hover, :focus-within) {
   border: 0;
   border-block-start: 1px solid var(--border);
 }
+
+/* The computers this phone has been in (ADR 0217). */
+#gate .hosts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#gate .hosts li {
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+#gate .hosts .host,
+#gate .hosts .host-remove {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font-weight: 400;
+}
+
+#gate .hosts .host:active,
+#gate .hosts .host-remove:active {
+  background: var(--surface-2);
+}
+
+#gate .host {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  text-align: start;
+}
+
+.host-picture {
+  flex: none;
+  width: 80px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+
+.host-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.host-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.host-text .peer-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.host-text .peer-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-text .peer-os {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+.host-seen {
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+#gate .host-remove {
+  flex: none;
+  width: 48px;
+  padding: 0;
+  font-size: 1.25rem;
+  color: var(--text-2);
+}
+
+.host-question {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+}
+
+.host-question p {
+  flex: 1 1 100%;
+}
+
+#gate .host-question .danger {
+  color: var(--on-danger);
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+}

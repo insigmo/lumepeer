@@ -629,4 +629,8 @@ export const de: Dictionary = {
   'toolbar.phone.recents': 'Letzte Apps',
   'view.watchOnly.phone':
     'Du kannst dieses Smartphone nur ansehen. Entweder wurde dir nur das Zusehen erlaubt, oder Lumepeer ist in den Bedienungshilfen des Smartphones ausgeschaltet.',
+  'view.watchOnly.computer': (path) =>
+    `Nur Ansicht: Dieser Computer lässt sich von Ihnen nicht steuern. Ändern lässt sich das am Computer selbst: ${path}.`,
+  'view.noPicture':
+    'Gerade kein Bild: Der Bildschirm des anderen Computers ist aus, gesperrt oder zeigt eine Administratorabfrage.',
 };

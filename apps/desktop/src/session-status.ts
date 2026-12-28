@@ -20,6 +20,7 @@ import type { ConnectionStats } from './connection-quality';
 import { connectionQuality } from './connection-quality';
 import type { FileCommands, FileTransfers } from './file-transfers';
 import { forgetThumbnail, thumbnailOf } from './peer-thumbnails';
+import { relativeTime } from './relative-time';
 import { askFirst } from './ask-first';
 import { fileTransferPanel, tauriFileCommands } from './file-transfers';
 import { peerDisplayName, peerName } from './peer-name';
@@ -673,31 +674,6 @@ function terminalIndicator(session: SessionStatus, locale: Locale): TemplateResu
         <span class="terminal-dot" aria-hidden="true"></span>${t(locale, 'status.terminal.active')}
       </span>`
     : '';
-}
-
-const MINUTE_SECS = 60;
-const HOUR_SECS = 60 * MINUTE_SECS;
-const DAY_SECS = 24 * HOUR_SECS;
-
-/**
- * Coarse "how long ago" for a history row; exact enough for a sidebar list.
- *
- * Worded as "last seen", not "ended": a row is written at connect time now,
- * not only at disconnect (docs/bugs/03-connection-list.md, task 4), so a
- * value from a session still in progress must not claim the session ended.
- */
-function relativeTime(lastSeenAtUnix: number, locale: Locale): string {
-  const elapsed = Math.max(0, Date.now() / 1000 - lastSeenAtUnix);
-  if (elapsed < MINUTE_SECS) {
-    return t(locale, 'status.lastSeenJustNow');
-  }
-  if (elapsed < HOUR_SECS) {
-    return t(locale, 'status.lastSeenMinutesAgo', String(Math.floor(elapsed / MINUTE_SECS)));
-  }
-  if (elapsed < DAY_SECS) {
-    return t(locale, 'status.lastSeenHoursAgo', String(Math.floor(elapsed / HOUR_SECS)));
-  }
-  return t(locale, 'status.lastSeenDaysAgo', String(Math.floor(elapsed / DAY_SECS)));
 }
 
 const roleKey: Record<Role, 'status.role.viewOnly' | 'status.role.controlLimited' | 'status.role.fullControl'> = {

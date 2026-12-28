@@ -844,6 +844,18 @@ pub trait InputInjector: Send + std::fmt::Debug {
     fn keep_awake(&mut self) -> Result<()> {
         Ok(())
     }
+
+    /// Turns the display of an idle desktop back on, for a guest who gets no
+    /// picture while it is off (ADR 0217). Leaves a desktop alone that had
+    /// input lately: its display is on.
+    ///
+    /// Returns whether anything was done. Never where nothing needs it.
+    ///
+    /// # Errors
+    /// [`MediaError::InputUnavailable`] if the platform refused it.
+    fn wake_display(&mut self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Injector that refuses everything, for a session that degraded to view-only

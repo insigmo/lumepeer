@@ -19,6 +19,7 @@ use tokio::sync::{Mutex, OnceCell, mpsc};
 
 use crate::device;
 use crate::files::{PageFile, Parts, Wanted};
+use crate::passwords::{self, Given, Then};
 
 /// The first byte of a picture: drop the decoder's state.
 const RESTARTED: u8 = 0;
@@ -45,6 +46,10 @@ pub(crate) struct Guests {
 #[derive(Debug)]
 struct Current {
     session: Session,
+    /// The host, as [`host_id`] names it.
+    host: String,
+    /// The password the host is deciding about.
+    given: StdMutex<Given>,
     events: Mutex<mpsc::Receiver<Event>>,
     pictures: Mutex<mpsc::Receiver<Picture>>,
     sound: Mutex<mpsc::Receiver<AudioChunk>>,
@@ -90,7 +95,16 @@ fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Bytes of a host's key it is told apart by on this phone.
+const HOST_ID_BYTES: usize = 8;
+
+/// What this phone calls a host: the same for every invite of one computer.
+fn host_id(key: iroh::PublicKey) -> String {
+    data_encoding::HEXLOWER.encode(&key.as_bytes()[..HOST_ID_BYTES])
+}
+
 /// Starts a session with the host `code` names, ending the one before it.
+/// Returns what the host is called here.
 ///
 /// # Errors
 /// The word the page has a sentence for: [`wire::refusal`].
@@ -100,7 +114,7 @@ pub(crate) async fn connect(
     guests: State<'_, Guests>,
     code: String,
     features: Vec<String>,
-) -> Result<(), &'static str> {
+) -> Result<String, &'static str> {
     let refused = |error: NetError| {
         tracing::warn!(%error, "no session");
         wire::refusal(&error)
@@ -111,9 +125,10 @@ pub(crate) async fn connect(
     }
     // Before the endpoint, which takes a while to bind: a mistyped code is
     // said at once.
-    InviteTicket::from_code(&code)
+    let host = InviteTicket::from_code(&code)
         .and_then(|ticket| ticket.verify_issuer())
         .map_err(refused)?;
+    let host = host_id(host.id);
     // iOS asks by itself, at the first packet (`Info.ios.plist`).
     #[cfg(target_os = "android")]
     app.state::<device::Device>().local_network().await;
@@ -130,21 +145,56 @@ pub(crate) async fn connect(
     .map_err(refused)?;
     *lock(&guests.current) = Some(Arc::new(Current {
         session,
+        host: host.clone(),
+        given: StdMutex::default(),
         events: Mutex::new(events),
         pictures: Mutex::new(picture),
         sound: Mutex::new(audio),
         offered: StdMutex::default(),
     }));
-    Ok(())
+    Ok(host)
+}
+
+/// Does what `event` asks of the kept passwords. `true` if the host has its
+/// answer by that, and the page need not hear of the question.
+async fn settle_password(app: &AppHandle, current: &Current, event: &Event) -> bool {
+    let host = &current.host;
+    let then = passwords::after(event, &mut lock(&current.given));
+    let done = match then {
+        Then::Pass => return false,
+        Then::Keep(password) => device::keep_password(app, host, &password).await,
+        Then::Forget => device::forget_password(app, host).await,
+        Then::Answer => match device::kept_password(app, host).await {
+            Ok(Some(password)) => {
+                *lock(&current.given) = Given::Kept;
+                return current.session.password(password, None).await.is_ok();
+            }
+            Ok(None) => return false,
+            Err(error) => Err(error),
+        },
+    };
+    if let Err(error) = done {
+        // The person types it again: nothing else is lost by it.
+        tracing::warn!(%error, "the kept password was not to be had");
+    }
+    false
 }
 
 /// The next thing the host caused: the length of its JSON as four bytes, the
 /// JSON, and what does not belong in JSON. Nothing once the session is over.
 #[tauri::command]
-pub(crate) async fn next_event(guests: State<'_, Guests>) -> Result<Response, String> {
+pub(crate) async fn next_event(
+    app: AppHandle,
+    guests: State<'_, Guests>,
+) -> Result<Response, String> {
     let current = guests.current()?;
-    let Some(event) = current.events.lock().await.recv().await else {
-        return Ok(Response::new(Vec::new()));
+    let event = loop {
+        let Some(event) = current.events.lock().await.recv().await else {
+            return Ok(Response::new(Vec::new()));
+        };
+        if !settle_password(&app, &current, &event).await {
+            break event;
+        }
     };
     if let Event::FileOffered { name, .. } = &event {
         lock(&current.offered).push_back(name.clone());
@@ -227,15 +277,28 @@ pub(crate) async fn clipboard(guests: State<'_, Guests>, content: String) -> Res
     current.session.clipboard(content).await.map_err(text)
 }
 
-/// Answers the host's question about its password.
+/// Answers the host's question about its password, and with `remember` has it
+/// kept for the next time once the host has taken it.
 #[tauri::command]
 pub(crate) async fn password(
     guests: State<'_, Guests>,
     password: String,
     code: Option<String>,
+    remember: bool,
 ) -> Result<(), String> {
     let current = guests.current()?;
+    *lock(&current.given) = if remember {
+        Given::Typed(password.clone())
+    } else {
+        Given::Nothing
+    };
     current.session.password(password, code).await.map_err(text)
+}
+
+/// Forgets the password kept for `host`, if there is one.
+#[tauri::command]
+pub(crate) async fn forget_password(app: AppHandle, host: String) -> Result<(), String> {
+    device::forget_password(&app, &host).await.map_err(text)
 }
 
 /// Offers the host a file the page holds and hands over in parts, as `parts`

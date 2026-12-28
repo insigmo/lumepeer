@@ -13,6 +13,9 @@
 //! came: the other half of a check of the whole page (ADR 0203). With
 //! `--direct` its invite names no relay and no address of iroh's, only the
 //! direct transport: a host on a network that lets no relay through (ADR 0208).
+//! With `--password` it lets a guest in by hand once and trusts it from then on:
+//! the next time it wants the device password, `correct horse`, and lets the
+//! guest only watch, as a computer does until its owner says more (ADR 0217).
 //!
 //! `guest <code> [secs] [--saver]` is the same runtime as the guest, for the
 //! numbers the browser is compared with; `--saver` asks for the data saver
@@ -48,6 +51,9 @@ const FPS: u64 = 60;
 /// Timestamps are whole milliseconds plus the last pointer move's count in
 /// microseconds, so the encoder still sees the true frame rate.
 const STAMP: u64 = 1_000;
+
+/// What `--password` wants of a guest it has met.
+const PASSWORD: &str = "correct horse";
 
 type Outcome<T> = Result<T, Failure>;
 
@@ -448,6 +454,7 @@ async fn host(
     busy: Option<Texture>,
     talk: bool,
     direct: bool,
+    password: bool,
     secs: u64,
 ) -> Outcome<()> {
     let mut talk = talk.then(Talk::new).transpose()?;
@@ -501,12 +508,27 @@ async fn host(
             code
         }
     );
+    if password {
+        host.unattended_set_password(PASSWORD.to_owned()).await?;
+    }
+    let mut trusted = Vec::new();
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
         for session in host.status().await? {
+            if password && trusted.contains(&session.label) {
+                continue;
+            }
             if session.state == SessionStateDto::Pending {
                 eprintln!("letting {} in as {role:?}", session.label);
                 host.grant(session.label, role).await?;
+            } else if password {
+                let label = session.label.clone();
+                host.address_book_upsert(label, "guest".to_owned(), Vec::new(), String::new())
+                    .await?;
+                host.address_book_set_trusted(session.label.clone(), true)
+                    .await?;
+                eprintln!("{} needs the password from now on", session.label);
+                trusted.push(session.label);
             } else if let Some(talk) = &mut talk {
                 talk.turn(&host, &session.label).await?;
             }
@@ -891,6 +913,7 @@ async fn run() -> Outcome<()> {
                 busy,
                 has("--talk"),
                 has("--direct"),
+                has("--password"),
                 secs,
             )
             .await

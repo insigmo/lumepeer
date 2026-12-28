@@ -31,7 +31,7 @@
 
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, DESKTOP_JOURNALPLAYBACK,
-    DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, GetThreadDesktop, OpenInputDesktop,
+    DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, GetThreadDesktop, HDESK, OpenInputDesktop,
     SetThreadDesktop,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -135,9 +135,9 @@ pub fn perform(action: InjectAction) -> bool {
     performed
 }
 
-/// The name of the desktop currently receiving input — `"Winlogon"` for a
-/// real secure desktop, `"Default"` for an ordinary one — or `None` when this
-/// process cannot ask.
+/// The name of the desktop currently receiving input — `"Default"` for an
+/// ordinary one, `"Winlogon"` or a GUID for a secure one (ADR 0217) — or
+/// `None` when this process cannot ask.
 ///
 /// The one fact that tells a genuine secure-desktop episode from the several
 /// other things that refuse `DuplicateOutput` in exactly the same way: a
@@ -153,8 +153,6 @@ pub fn perform(action: InjectAction) -> bool {
 /// session cannot open `Winlogon`.
 #[must_use]
 pub fn input_desktop_name() -> Option<String> {
-    use windows::Win32::System::StationsAndDesktops::{GetUserObjectInformationW, UOI_NAME};
-
     // SAFETY: no arguments beyond flags; the handle is owned here and closed
     // before returning.
     let desktop = unsafe {
@@ -165,6 +163,18 @@ pub fn input_desktop_name() -> Option<String> {
         )
     }
     .ok()?;
+    let name = desktop_name(desktop);
+    // SAFETY: `desktop` is live and owned here, and is not used again.
+    unsafe {
+        let _ = CloseDesktop(desktop);
+    }
+    name
+}
+
+/// The name of an open desktop, or `None` if the system does not give it.
+#[must_use]
+pub fn desktop_name(desktop: HDESK) -> Option<String> {
+    use windows::Win32::System::StationsAndDesktops::{GetUserObjectInformationW, UOI_NAME};
 
     // Desktop names are short; 64 wide characters is far more than any of
     // them needs and the call reports its own truncation rather than writing
@@ -182,10 +192,6 @@ pub fn input_desktop_name() -> Option<String> {
             Some(&raw mut needed),
         )
     };
-    // SAFETY: `desktop` is live and owned here, and is not used again.
-    unsafe {
-        let _ = CloseDesktop(desktop);
-    }
     asked.ok()?;
     let end = name
         .iter()
@@ -219,7 +225,7 @@ pub fn input_desktop_name() -> Option<String> {
 /// The name is a historical one — journal playback is the old hook-based way
 /// of feeding synthetic input, and `SendInput` inherited its access check.
 /// Nothing here plays back a journal.
-fn attach_to_input_desktop() -> Option<windows::Win32::System::StationsAndDesktops::HDESK> {
+fn attach_to_input_desktop() -> Option<HDESK> {
     // SAFETY: no arguments beyond flags; the returned handle is owned by this
     // function's caller and closed there.
     let desktop = unsafe {

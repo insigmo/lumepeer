@@ -6343,6 +6343,10 @@ struct Actor {
     /// (`reconcile_stay_awake`).
     #[cfg(target_os = "windows")]
     stay_awake: Option<lumepeer_service::stay_awake::StayAwake>,
+    /// Host side: the request that keeps this machine's display on while a
+    /// guest is sent its picture (ADR 0217).
+    #[cfg(target_os = "windows")]
+    display_on: Option<lumepeer_service::stay_awake::StayAwake>,
     /// Whether the last turn counted this machine as hosting, so a request
     /// Windows refused is not asked for again on every turn.
     #[cfg(target_os = "windows")]
@@ -6960,7 +6964,10 @@ impl Actor {
                     self.rebind_restored_obfuscated();
                 }
                 _ = locate.tick() => self.refresh_saved_hosts(),
-                _ = keep_awake.tick() => self.keep_desktop_awake(),
+                _ = keep_awake.tick() => {
+                    self.keep_desktop_awake();
+                    self.wake_dark_display();
+                }
             }
             // One place, after every turn, rather than at each of the half
             // dozen paths that start or end a session: a consent, a revoke, a
@@ -7107,11 +7114,18 @@ impl Actor {
     /// Counted wider than the bar on purpose: a session inside its reconnect
     /// window is still somebody's, and a host that fell asleep during the
     /// drop would turn a resumable blip into the end of the session — or, on
-    /// a lock screen, into a picture that died. The request only stops idle
-    /// sleep; the display still turns off and the screen still locks on the
-    /// owner's schedule.
+    /// a lock screen, into a picture that died.
+    ///
+    /// The display is held on only while a picture is being sent: a shell or a
+    /// file manager needs none, and without a display there is no picture to
+    /// send (ADR 0217). Afterwards it goes off on the owner's schedule again.
     #[cfg(target_os = "windows")]
     fn reconcile_stay_awake(&mut self) {
+        if self.media.is_empty() {
+            self.display_on = None;
+        } else if self.display_on.is_none() {
+            self.display_on = lumepeer_service::stay_awake::StayAwake::hold_display();
+        }
         let hosting = !self.sessions.active().is_empty();
         if hosting == self.stay_awake_hosting {
             return;
@@ -11148,6 +11162,7 @@ impl Actor {
     fn on_media_fault(&mut self, peer: NodeId, reason: MediaUnavailableReason) {
         if matches!(reason, MediaUnavailableReason::SecureDesktopActive) {
             self.announce_media_fault(peer, reason);
+            self.wake_dark_display();
             return;
         }
         if self.leave_h265(peer, reason) {
@@ -12063,6 +12078,45 @@ impl Actor {
             && let Err(error) = injector.keep_awake()
         {
             tracing::debug!(%error, "the desktop refused the keep-awake");
+        }
+    }
+
+    /// Host side: turns this machine's display back on if it may be off while
+    /// a guest waits for a picture (ADR 0217).
+    ///
+    /// Windows refuses to duplicate a desktop whose display is off in the same
+    /// words as one behind a UAC prompt. A guest who may not send input could
+    /// never end that: the picture stayed away until somebody touched the
+    /// machine. Nothing here depends on the guest's role, because nothing of
+    /// the guest's is performed.
+    fn wake_dark_display(&mut self) {
+        if !cfg!(target_os = "windows")
+            || !self
+                .media
+                .values()
+                .any(|session| session.control.secure_desktop_blocked())
+        {
+            return;
+        }
+        if self.injector.is_none() {
+            match platform_injector() {
+                Ok(injector) => self.injector = Some(injector),
+                Err(error) => {
+                    tracing::debug!(%error, "no input adapter to wake the display with");
+                    return;
+                }
+            }
+        }
+        match self
+            .injector
+            .as_mut()
+            .map(|injector| injector.wake_display())
+        {
+            Some(Ok(true)) => {
+                tracing::info!("a guest is watching an idle desktop: turning its display on");
+            }
+            Some(Err(error)) => tracing::debug!(%error, "the display was not woken"),
+            Some(Ok(false)) | None => {}
         }
     }
 
@@ -21064,6 +21118,8 @@ pub fn spawn_actor_with(
         host_bar_up: false,
         #[cfg(target_os = "windows")]
         stay_awake: None,
+        #[cfg(target_os = "windows")]
+        display_on: None,
         #[cfg(target_os = "windows")]
         stay_awake_hosting: false,
         history,

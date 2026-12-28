@@ -21,6 +21,7 @@ mod guest;
 mod host;
 #[cfg(any(target_os = "android", test))]
 mod orders;
+mod passwords;
 
 /// Runs the application until it is closed.
 ///
@@ -60,6 +61,7 @@ pub fn run() {
             guest::chat,
             guest::clipboard,
             guest::password,
+            guest::forget_password,
             guest::offer_file,
             guest::file_part,
             guest::answer_file,

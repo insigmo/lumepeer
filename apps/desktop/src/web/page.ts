@@ -54,6 +54,10 @@ export interface Place {
   connect(code: string, features: readonly string[]): Promise<Guest>;
   /** Puts an accepted file where a person finds it. */
   save(name: string, file: Blob): void;
+  /** Whether a password can be kept here. */
+  readonly remembers?: boolean;
+  /** The host said what it is called and what system it runs. */
+  named?(name: string, os: string): void;
   /** The picture came up, or went away for good. */
   watching?(on: boolean): void;
   readonly around: Omit<Surroundings, 'now'>;
@@ -159,7 +163,11 @@ function passwordForm(asked: Stage & { name: 'password' }): TemplateResult {
         const typed = new FormData(form);
         form.reset();
         go({ name: 'password', code: asked.code, checking: true });
-        void session?.password(String(typed.get('password')), String(typed.get('code') ?? ''));
+        void session?.password(
+          String(typed.get('password')),
+          String(typed.get('code') ?? ''),
+          typed.has('remember'),
+        );
       }}
     >
       <label>
@@ -171,6 +179,14 @@ function passwordForm(asked: Stage & { name: 'password' }): TemplateResult {
             <label>
               ${t(locale, 'creds.code.label')}
               <input name="code" inputmode="numeric" autocomplete="one-time-code" required />
+            </label>
+          `
+        : nothing}
+      ${place.remembers
+        ? html`
+            <label class="remember">
+              <input name="remember" type="checkbox" data-testid="remember-password" />
+              ${t(locale, 'creds.remember')}
             </label>
           `
         : nothing}
@@ -241,6 +257,7 @@ export async function begin(): Promise<void> {
           over(place.noDecoder);
           void session?.leave();
         },
+        named: (name, os) => place.named?.(name, os),
         textField: (focused) => void import('../view').then((view) => view.hostTextField(focused)),
       },
       { ...place.around, now: () => performance.now() },

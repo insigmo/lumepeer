@@ -602,4 +602,8 @@ export const zh: Dictionary = {
   'toolbar.phone.home': '主屏幕',
   'toolbar.phone.recents': '最近使用的应用',
   'view.watchOnly.phone': '目前只能查看这部手机：对方只允许了查看，或者手机的无障碍设置中未开启 Lumepeer。',
+  'view.watchOnly.computer': (path) =>
+    `仅查看：这台电脑不允许你控制它。可在那台电脑上更改：${path}。`,
+  'view.noPicture':
+    '暂时没有画面：对方电脑的屏幕已关闭、已锁定或正在显示管理员提示。',
 };

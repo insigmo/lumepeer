@@ -4037,6 +4037,22 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             // screen saver and the lock all run on (measured, ADR 0123).
             Self::mouse(0, 0, MOUSEEVENTF_MOVE)
         }
+
+        fn wake_display(&mut self) -> Result<bool> {
+            if !may_be_dark(desktop_idle_ms()) {
+                return Ok(false);
+            }
+            // The same move of nothing. A power request keeps a display on but
+            // does not turn one on; input does (measured, ADR 0217).
+            Self::mouse(0, 0, MOUSEEVENTF_MOVE).map(|()| true)
+        }
+    }
+
+    /// Whether a desktop idle for `idle_ms` may have turned its display off:
+    /// past the point [`keep_awake_due`] stops at, which is under the shortest
+    /// timeout there is.
+    fn may_be_dark(idle_ms: Option<u64>) -> bool {
+        idle_ms.is_some_and(|ms| ms >= KEEP_AWAKE_MAX_IDLE_MS)
     }
 
     /// Whether a desktop idle for `idle_ms` gets the keep-awake (ADR 0123):
@@ -4161,6 +4177,14 @@ float4 reduce(float4 position : SV_Position) : SV_Target {
             assert!(keep_awake_due(Some(KEEP_AWAKE_MAX_IDLE_MS - 1)));
             assert!(!keep_awake_due(Some(KEEP_AWAKE_MAX_IDLE_MS)));
             assert!(!keep_awake_due(Some(u64::from(u32::MAX))));
+        }
+
+        /// A desktop is either kept awake or woken, never both.
+        #[test]
+        fn only_a_desktop_idle_past_the_keep_awake_is_woken() {
+            assert!(!may_be_dark(None));
+            assert!(!may_be_dark(Some(KEEP_AWAKE_MAX_IDLE_MS - 1)));
+            assert!(may_be_dark(Some(KEEP_AWAKE_MAX_IDLE_MS)));
         }
 
         /// Windows allows exactly one duplication of a given output per

@@ -41,5 +41,18 @@ E2E_ADB=adb E2E_SCREENSHOT="adb exec-out screencap -p" \
 # What the application says it did, from outside of it.
 adb shell ls -l /sdcard/Download/ | tee "${out}/downloads.txt"
 grep -q from-the-host "${out}/downloads.txt"
+
+# A computer with a device password, for an application that knows nobody yet:
+# the list, the password in the phone's keystore and its end (ADR 0217).
+"${rig}" host --film --password 300 > "${out}/password-code.txt" 2> "${out}/password-host.log" &
+for _ in $(seq 60); do grep -q lumepeer1 "${out}/password-code.txt" && break; sleep 0.5; done
+adb shell pm clear "${app}"
+adb shell pm grant "${app}" android.permission.ACCESS_LOCAL_NETWORK || true
+adb shell am start -W -n "${app}/${app}.MainActivity"
+pid="$(adb shell pidof "${app}" | tr -d '\r')"
+adb forward tcp:9223 "localabstract:webview_devtools_remote_${pid}"
+mkdir -p "${out}/password"
+E2E_SCREENSHOT="adb exec-out screencap -p" node apps/mobile/e2e-password.mjs \
+  http://127.0.0.1:9223 "$(head -1 "${out}/password-code.txt")" "${out}/password"
 echo '--- the host'
 tail -20 "${out}/host.log"

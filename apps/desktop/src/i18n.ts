@@ -688,7 +688,9 @@ export type TranslationKey =
   | 'toolbar.phone.back'
   | 'toolbar.phone.home'
   | 'toolbar.phone.recents'
-  | 'view.watchOnly.phone';
+  | 'view.watchOnly.phone'
+  | 'view.watchOnly.computer'
+  | 'view.noPicture';
 
 export type Dictionary = Record<TranslationKey, string | ((arg: string) => string)>;
 

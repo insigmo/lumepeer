@@ -255,7 +255,8 @@ class Device(private val activity: Activity) : Plugin(activity) {
   //
   // iroh signs with it, so it cannot stay in the keystore itself. It lies in
   // the application's own storage, sealed by a key that does. There are two:
-  // the guest's, whose name is empty, and the host's.
+  // the guest's, whose name is empty, and the host's. The passwords of the
+  // computers this phone goes to are kept the same way (ADR 0217).
 
   private val kept = activity.getSharedPreferences("identity", Context.MODE_PRIVATE)
 
@@ -304,6 +305,20 @@ class Device(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (error: Exception) {
       invoke.reject("the keystore did not keep the key: ${error.javaClass.simpleName}")
+    }
+  }
+
+  @Command
+  fun forgetIdentity(invoke: Invoke) {
+    try {
+      val name = invoke.parseArgs(IdentityArgs::class.java).name
+      if (!kept.edit().remove("sealed$name").commit()) {
+        throw IOException("not written")
+      }
+      keystore().run { if (containsAlias(SEAL + name)) deleteEntry(SEAL + name) }
+      invoke.resolve()
+    } catch (error: Exception) {
+      invoke.reject("the keystore did not forget the key: ${error.javaClass.simpleName}")
     }
   }
 
