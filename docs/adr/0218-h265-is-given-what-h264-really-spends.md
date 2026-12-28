@@ -1,4 +1,4 @@
-# ADR 0217 — H.265 is given what H.264 really spends, and is on again
+# ADR 0218 — H.265 is given what H.264 really spends, and is on again
 
 Status: accepted by the owner
 Date: 2026-12-28

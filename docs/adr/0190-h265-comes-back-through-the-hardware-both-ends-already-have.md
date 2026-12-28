@@ -161,7 +161,7 @@ every codec. In the table under Context, at the same bitrate *asked for*, H.265
 scored below H.264 in six of nine rows, above it in two and level in one,
 because the AMD H.264 encoder spends about twice what it is asked for. H.265 is
 therefore asked for 150 % (200 % since
-[ADR 0217](0217-h265-is-given-what-h264-really-spends.md)) of the preset's figure, up to 40 Mbit/s, the most of
+[ADR 0218](0218-h265-is-given-what-h264-really-spends.md)) of the preset's figure, up to 40 Mbit/s, the most of
 level 5.1, which the guest's decoder is configured for. That is still less than H.264 spent on
 that machine. On a host whose H.264 encoder keeps to its target it is half as
 much traffic again. The guest's own ceiling (ADR 0196) and `LinkPressure`

@@ -118,7 +118,7 @@ pub struct AppState {
     /// and the update check hears it.
     pub h265: std::sync::Arc<lumepeer_runtime::h265::H265Switch>,
     /// Whether the main window has said yet which codecs it decodes; a
-    /// connect waits for it (ADR 0217).
+    /// connect waits for it (ADR 0218).
     pub codecs_reported: tokio::sync::watch::Sender<bool>,
 }
 

@@ -1593,7 +1593,7 @@ pub async fn connect_cancel(
 const CODECS_REPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Waits until [`report_decoder_codecs`] was called once, or
-/// [`CODECS_REPORT_WAIT`] (ADR 0217). What a guest decodes is said when it
+/// [`CODECS_REPORT_WAIT`] (ADR 0218). What a guest decodes is said when it
 /// dials and holds for the session, so one that dialed first went without
 /// H.265 to the end of it.
 async fn codecs_reported(state: &AppState) {

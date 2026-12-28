@@ -135,7 +135,7 @@ pub fn sharp_bitrate_kbps(reference_kbps: u32, width: u32, height: u32, fps: u8)
 }
 
 /// Bits an H.265 picture is given for every hundred the preset names
-/// (ADR 0217): as many as the H.264 encoder it is compared with really spends.
+/// (ADR 0218): as many as the H.264 encoder it is compared with really spends.
 /// At 150 its picture was still short of H.264's.
 const H265_BITRATE_PERCENT: u32 = 200;
 /// The most H.265's extra bits lift a preset to: what level 5.1 allows, the
@@ -143,7 +143,7 @@ const H265_BITRATE_PERCENT: u32 = 200;
 const H265_BITRATE_LIFT_MAX_KBPS: u32 = 40_000;
 
 /// `kbps` as a preset names it, for a picture encoded in `codec` (ADR 0190,
-/// ADR 0217).
+/// ADR 0218).
 ///
 /// A preset's figure was chosen by looking at H.264, and the H.264 encoder it
 /// was chosen on spends about twice what it is asked for. H.265 keeps to the
@@ -637,7 +637,7 @@ const CARRYING_PERCENT: u32 = 80;
 const DRAINING_PERCENT: u32 = 130;
 /// How fast the best quarter of a second may arrive, in percent of what was
 /// sent, without a queue behind it. On the stand a link that drained one was at
-/// 310 to 340, and a guest slow by itself at 116 to 170 (ADR 0217).
+/// 310 to 340, and a guest slow by itself at 116 to 170 (ADR 0218).
 const DRAINING_BURST_PERCENT: u32 = 230;
 /// How much of a window the waiting has to take, in percent of the waiting
 /// that no bitrate changes, to be about the bitrate again.
@@ -646,7 +646,7 @@ const OVER_BACKGROUND_PERCENT: u32 = 150;
 const OVER_BACKGROUND_MAX_PERCENT: u32 = 90;
 
 /// Whether what was sent in a window arrived as it was sent: nothing stuck, and
-/// no queue on its way out (ADR 0217).
+/// no queue on its way out (ADR 0218).
 fn steady(sent: u32, delivered: u32, fastest: u32) -> bool {
     let of_sent = |percent: u32| u64::from(sent) * u64::from(percent);
     let hundredfold = |kbps: u32| u64::from(kbps) * u64::from(PERCENT);
@@ -1781,7 +1781,7 @@ mod tests {
         assert!(link.cap_kbps().is_some_and(|cap| cap < 2_000), "{link:?}");
     }
 
-    /// ADR 0217: the seconds of the stand's log in which a link had just
+    /// ADR 0218: the seconds of the stand's log in which a link had just
     /// narrowed to 4 Mbit/s. The cuts are right there, and giving them back
     /// left 600 ms of queue in front of every picture.
     #[test]

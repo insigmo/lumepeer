@@ -6289,7 +6289,7 @@ mod tests {
         );
     }
 
-    /// ADR 0217: a link that is too narrow stays answered. A cut that is not
+    /// ADR 0218: a link that is too narrow stays answered. A cut that is not
     /// followed by an empty queue at once must not be taken for a useless one.
     #[test]
     fn a_narrow_link_is_never_given_the_whole_bitrate_back() {
