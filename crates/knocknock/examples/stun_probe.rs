@@ -9,13 +9,13 @@
 //! invite.
 //!
 //! ```text
-//! cargo run -p lumepeer-net --example stun_probe
-//! cargo run -p lumepeer-net --example stun_probe -- stun.cloudflare.com:3478
+//! cargo run -p knocknock --example stun_probe
+//! cargo run -p knocknock --example stun_probe -- stun.cloudflare.com:3478
 //! ```
 
 use std::net::{ToSocketAddrs as _, UdpSocket};
 
-use lumepeer_net::stun;
+use knocknock::stun;
 
 /// STUN servers tried in order until one answers. Overridable by CLI argument.
 /// These are public reflectors, not relays: they see one request and reply with

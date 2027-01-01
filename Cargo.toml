@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/core",
+    "crates/knocknock",
     "crates/net",
     "crates/media",
     "crates/aom-sys",
@@ -35,6 +36,9 @@ license = "LicenseRef-Lumepeer-Proprietary"
 # prefixed to avoid collisions with `core`/`net`/`media` in the Rust namespace.
 lumepeer-core = { path = "crates/core" }
 lumepeer-net = { path = "crates/net" }
+# The transport under `lumepeer-net`, MIT and without a Lumepeer crate under
+# it: it moves to a repository of its own (ADR 0218).
+knocknock = { path = "crates/knocknock" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
 lumepeer-guest = { path = "crates/guest" }

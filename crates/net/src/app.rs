@@ -6,9 +6,10 @@
 //! changing one cuts them off. `golden/wire.json` records them and
 //! `tests/wire_frozen.rs` holds this module to it.
 
+use knocknock::keystore;
+
 use crate::constants::SIGNAL_EVENT_KIND;
 use crate::settings::{AppSettings, KeyContexts, KeystoreNames};
-use crate::transport_keystore as keystore;
 
 /// Control channel ALPN: `Hello`/consent/input/clipboard. Opened first (§4.1).
 pub const ALPN_CONTROL: &[u8] = b"rd/control/1";
@@ -246,11 +247,87 @@ pub use relay::{
 /// The settings as installed builds used them; see `tests/wire_frozen.rs`.
 #[cfg(all(test, not(target_family = "wasm")))]
 mod wire_frozen {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::Value;
+
+    use crate::settings::{AppSettings, KeyContexts, KeystoreNames};
+
+    fn text(value: &Value) -> &str {
+        value.as_str().unwrap()
+    }
+
     /// Every protocol, key context, keystore name and the signal kind at
     /// once: a value changed here alone cuts installed builds off.
     #[test]
     fn wire_frozen_application_settings() {
-        assert_eq!(&super::LUMEPEER, crate::settings::from_golden());
+        let golden: Value = serde_json::from_str(include_str!("../golden/wire.json")).unwrap();
+        // Taken apart with no `..`: a setting the transport gains does not
+        // compile here until it is held to the golden file too.
+        let AppSettings {
+            alpns,
+            control_alpn,
+            key_contexts,
+            keystore,
+            signal_event_kind,
+        } = super::LUMEPEER;
+        let KeyContexts {
+            obfuscation_host_to_guest,
+            obfuscation_guest_to_host,
+            rendezvous_seal,
+            rendezvous_host_salt,
+            rendezvous_knock_key,
+            rendezvous_topic,
+            rendezvous_host_signature,
+            keystore_file,
+        } = key_contexts;
+        let KeystoreNames {
+            service,
+            attribute,
+            label_prefix,
+            identity_entry,
+        } = keystore;
+
+        let expected: Vec<&[u8]> = golden["alpn"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|alpn| text(alpn).as_bytes())
+            .collect();
+        assert_eq!(alpns, expected);
+        assert_eq!(control_alpn, expected[0]);
+
+        for (context, module, what) in [
+            (obfuscation_host_to_guest, "obfuscate", "host-to-guest"),
+            (obfuscation_guest_to_host, "obfuscate", "guest-to-host"),
+            (rendezvous_seal, "rendezvous", "record sealing key"),
+            (rendezvous_host_salt, "rendezvous", "host record salt"),
+            (rendezvous_knock_key, "rendezvous", "knock signing seed"),
+            (rendezvous_topic, "rendezvous", "Nostr topic"),
+            (keystore_file, "keystore", "encrypted-file key"),
+        ] {
+            let entry = golden["derived_keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["module"] == module && text(&entry["use"]).starts_with(what))
+                .unwrap();
+            assert_eq!(context, text(&entry["string"]), "{module}: {what}");
+        }
+        assert_eq!(
+            rendezvous_host_signature,
+            text(&golden["rendezvous"]["signature_context"]).as_bytes()
+        );
+
+        let names = &golden["keystore"];
+        assert_eq!(service, text(&names["service"]));
+        assert_eq!(attribute, text(&names["attribute"]));
+        assert_eq!(format!("{label_prefix}{{entry}}"), text(&names["label"]));
+        assert_eq!(identity_entry, text(&names["identity_entry"]));
+        assert_eq!(
+            u64::from(signal_event_kind),
+            golden["nostr_kind"].as_u64().unwrap()
+        );
     }
 }
 

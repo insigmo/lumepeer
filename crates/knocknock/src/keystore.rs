@@ -103,10 +103,6 @@ pub trait Keystore: Send + std::fmt::Debug {
 ///
 /// # Errors
 /// [`TransportError::Keystore`] if the store cannot be read or written.
-#[allow(
-    unreachable_pub,
-    reason = "the transport's own API; an application publishes it with its entry filled in"
-)]
 pub fn load_or_create(store: &dyn Keystore, entry: &str) -> Result<iroh::SecretKey> {
     if let Some(existing) = store.load_identity(entry)? {
         return Ok(existing);
@@ -169,10 +165,6 @@ pub const fn platform_backend() -> Backend {
 /// not implemented yet. Falling back to the encrypted file would weaken the
 /// storage of §11.2 without the user being told, so it is refused instead;
 /// callers that accept the fallback construct [`FileKeystore`] explicitly.
-#[allow(
-    unreachable_pub,
-    reason = "the transport's own API; an application publishes it with its names filled in"
-)]
 pub fn open(names: &'static KeystoreNames) -> Result<Box<dyn Keystore>> {
     // A build without a platform store has no use for them.
     let _ = names;

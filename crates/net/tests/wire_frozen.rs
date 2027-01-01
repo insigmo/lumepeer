@@ -159,9 +159,23 @@ fn wire_frozen_keystore_entry_names_and_file_fallback() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// The transport's crate keeps a copy of the golden file and of its checker
+/// for its own tests; while both live in one repository they are one file.
+#[test]
+fn wire_frozen_golden_file_is_the_transports_too() {
+    assert_eq!(
+        include_str!("../golden/wire.json"),
+        include_str!("../../knocknock/golden/wire.json")
+    );
+    assert_eq!(
+        include_str!("../golden/check_wire.mjs"),
+        include_str!("../../knocknock/golden/check_wire.mjs")
+    );
+}
+
 /// The platform stores are compiled one per system and reach the real
-/// keystore, so the names are checked in the settings, and that each store
-/// files under them in the source, on every system.
+/// keystore, so the names are checked in the settings. That each store files
+/// under the names it is handed is the transport's own frozen test.
 #[test]
 fn wire_frozen_keystore_platform_names() {
     let golden = golden();
@@ -176,30 +190,6 @@ fn wire_frozen_keystore_platform_names() {
         app.contains("keystore::open(&LUMEPEER.keystore)"),
         "the platform store is not opened under these names"
     );
-    let source = include_str!("../src/keystore.rs");
-    assert_eq!(
-        source.matches("Keystore::new(names),").count(),
-        3,
-        "every platform store is handed the names"
-    );
-    assert_eq!(
-        source
-            .matches("_generic_password(self.names.service, entry")
-            .count(),
-        3,
-        "the Keychain reads, writes and deletes under the service name"
-    );
-    for declaration in [
-        "Entry::new(self.names.service, name)".to_owned(),
-        "HashMap::from([(names.attribute, entry)])".to_owned(),
-        "&names.item_label(&entry),".to_owned(),
-        format!(
-            "const CONTENT_TYPE: &str = \"{}\";",
-            text(&keystore["content_type"])
-        ),
-    ] {
-        assert!(source.contains(&declaration), "missing: {declaration}");
-    }
 }
 
 /// Entry names the application adds to the same store.

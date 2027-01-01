@@ -99,8 +99,8 @@ pub(crate) const TEST_SETTINGS: AppSettings = AppSettings {
 
 /// The settings installed builds use, as `golden/wire.json` records
 /// them: the `wire_frozen_*` tests beside the formats check the bytes with
-/// these, and `tests/wire_frozen.rs` checks that the application still hands
-/// the transport exactly these.
+/// these. The application that made the file checks for itself that it still
+/// hands the transport exactly these.
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) fn from_golden() -> &'static AppSettings {
     use std::sync::OnceLock;
