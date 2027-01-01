@@ -16,6 +16,7 @@ on:
       - "apps/desktop/view.html"
       - "crates/core/**"
       - "crates/guest/**"
+      - "crates/knocknock/**"
       - "crates/media/src/capture/android.rs"
       - "crates/media/src/encode/android_mediacodec.rs"
       - "crates/net/**"

@@ -18,6 +18,7 @@ on:
       - "apps/desktop/package*.json"
       - "crates/core/**"
       - "crates/guest/**"
+      - "crates/knocknock/**"
       - "crates/net/**"
       - "crates/webguest/**"
       - "ci/build-web.sh"

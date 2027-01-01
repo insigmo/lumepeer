@@ -4,7 +4,7 @@
 //! belongs to `lumepeer-core` (§2.3).
 //!
 //! The transport underneath is `knocknock`, which knows nothing of Lumepeer
-//! (ADR 0218); its modules are re-exported here under the names they had in
+//! (ADR 0220); its modules are re-exported here under the names they had in
 //! this crate. What is Lumepeer's own — protocols, key contexts, keystore
 //! names, relay variables — is in [`app`] and reaches the transport as
 //! [`AppSettings`].

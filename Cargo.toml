@@ -37,7 +37,7 @@ license = "LicenseRef-Lumepeer-Proprietary"
 lumepeer-core = { path = "crates/core" }
 lumepeer-net = { path = "crates/net" }
 # The transport under `lumepeer-net`, MIT and without a Lumepeer crate under
-# it: it moves to a repository of its own (ADR 0218).
+# it: it moves to a repository of its own (ADR 0220).
 knocknock = { path = "crates/knocknock" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
