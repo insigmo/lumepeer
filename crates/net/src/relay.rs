@@ -646,3 +646,26 @@ mod tests {
         assert!(read_cache(Path::new("no-such-file-anywhere.json")).is_none());
     }
 }
+
+/// The relay measurement an installed build left on disk; see
+/// `tests/wire_frozen.rs`.
+#[cfg(test)]
+mod wire_frozen {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn wire_frozen_relay_cache_file() {
+        let golden: Value = serde_json::from_str(include_str!("../golden/wire.json")).unwrap();
+        let stored = golden["relay_cache"]["json"].as_str().unwrap();
+
+        let cached: Cached = serde_json::from_str(stored).unwrap();
+
+        assert_eq!(cached.measured_at, 1_800_000_000);
+        assert_eq!(cached.ranked.len(), 2);
+        assert_eq!(serde_json::to_string(&cached).unwrap(), stored);
+    }
+}

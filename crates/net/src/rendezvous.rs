@@ -827,3 +827,108 @@ mod tests {
         );
     }
 }
+
+/// The rendezvous formats as installed builds write them; see
+/// `tests/wire_frozen.rs`.
+#[cfg(test)]
+mod wire_frozen {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::Value;
+
+    use super::*;
+
+    fn golden() -> Value {
+        serde_json::from_str(include_str!("../golden/wire.json")).unwrap()
+    }
+
+    fn text(value: &Value) -> &str {
+        value.as_str().unwrap()
+    }
+
+    fn unhex(value: &Value) -> Vec<u8> {
+        HEXLOWER.decode(text(value).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn wire_frozen_rendezvous_key_derivations() {
+        let golden = golden();
+        let rendezvous = &golden["rendezvous"];
+        let invite_id: [u8; INVITE_ID_BYTES] =
+            unhex(&rendezvous["invite_id_hex"]).try_into().unwrap();
+        let derived: Vec<&Value> = golden["derived_keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["module"] == "rendezvous")
+            .collect();
+        let contexts = [
+            SEAL_CONTEXT,
+            HOST_SALT_CONTEXT,
+            KNOCK_KEY_CONTEXT,
+            TOPIC_CONTEXT,
+        ];
+        assert_eq!(derived.len(), contexts.len());
+        for (entry, context) in derived.into_iter().zip(contexts) {
+            assert_eq!(context, text(&entry["string"]));
+            assert_eq!(unhex(&entry["input_hex"]), invite_id);
+            assert_eq!(
+                blake3::derive_key(context, &invite_id).to_vec(),
+                unhex(&entry["key_hex"])
+            );
+        }
+
+        assert_eq!(
+            host_salt(&invite_id).to_vec(),
+            unhex(&rendezvous["host_salt_hex"])
+        );
+        assert_eq!(
+            knock_key(&invite_id).verifying_key().to_bytes().to_vec(),
+            unhex(&rendezvous["knock_public_key_hex"])
+        );
+        assert_eq!(topic(&invite_id), text(&rendezvous["topic"]));
+    }
+
+    #[test]
+    fn wire_frozen_rendezvous_records() {
+        let golden = golden();
+        let rendezvous = &golden["rendezvous"];
+        let invite_id: [u8; INVITE_ID_BYTES] =
+            unhex(&rendezvous["invite_id_hex"]).try_into().unwrap();
+        let seed: [u8; 32] = unhex(&golden["invite"]["signing_seed_hex"])
+            .try_into()
+            .unwrap();
+        let identity = SigningKey::from_bytes(&seed);
+        assert_eq!(
+            u64::from(FORMAT_VERSION),
+            rendezvous["format_version"].as_u64().unwrap()
+        );
+        assert_eq!(
+            HOST_SIGNATURE_CONTEXT,
+            text(&rendezvous["signature_context"]).as_bytes()
+        );
+
+        for (name, kind) in [("host_record", Kind::Host), ("knock_record", Kind::Knock)] {
+            let record = &rendezvous[name];
+            assert_eq!(u64::from(kind as u8), record["kind"].as_u64().unwrap());
+            let address: SocketAddr = text(&record["addr"]).parse().unwrap();
+            let at = record["at"].as_u64().unwrap();
+            let plain = unhex(&record["plain_hex"]);
+            let wire = unhex(&record["wire_hex"]);
+
+            // A record an installed build published still opens.
+            assert_eq!(unseal(&invite_id, kind, &wire), Some(plain.clone()));
+            let sighting = open(&invite_id, kind, &wire, 0).unwrap();
+            assert_eq!((sighting.addr, sighting.at), (address, at));
+
+            // And this build seals the same bytes under the same key.
+            let signer = record["signed"].as_bool().unwrap().then_some(&identity);
+            let fresh = seal(&invite_id, kind, address, at, signer).unwrap();
+            assert_eq!(unseal(&invite_id, kind, &fresh), Some(plain));
+        }
+
+        let host = NodeId::from_bytes(&identity.verifying_key().to_bytes()).unwrap();
+        let wire = unhex(&rendezvous["host_record"]["wire_hex"]);
+        assert!(signed_by(&invite_id, &wire, &host));
+    }
+}

@@ -1088,3 +1088,56 @@ pub(crate) mod test_relay {
         seen.lock().unwrap().open -= 1;
     }
 }
+
+/// The signalling frames as installed builds and their relays know them; see
+/// `tests/wire_frozen.rs`.
+#[cfg(test)]
+mod wire_frozen {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn wire_frozen_nostr_event_and_subscription() {
+        let golden: Value = serde_json::from_str(include_str!("../golden/wire.json")).unwrap();
+        let nostr = &golden["nostr"];
+        let expected = &nostr["event"];
+        let topic = golden["rendezvous"]["topic"].as_str().unwrap();
+        let content = expected["content"].as_str().unwrap();
+        let seed = HEXLOWER
+            .decode(nostr["signing_seed_hex"].as_str().unwrap().as_bytes())
+            .unwrap();
+        let key = SigningKey::from_slice(&seed).unwrap();
+
+        let frame = event_frame(
+            &key,
+            topic,
+            content,
+            expected["created_at"].as_u64().unwrap(),
+        );
+        let mut frame: Value = serde_json::from_str(&frame.unwrap()).unwrap();
+        assert_eq!(frame[0], "EVENT");
+        // The signature is randomised; everything it signs is not.
+        let signature = frame[1].as_object_mut().unwrap().remove("sig").unwrap();
+        assert_eq!(signature.as_str().unwrap().len(), 128);
+        assert_eq!(&frame[1], expected);
+
+        let mut request: Value = serde_json::from_str(&subscription(topic)).unwrap();
+        assert_eq!(request[0], "REQ");
+        assert_eq!(request[1], nostr["subscription_id"]);
+        request[2].as_object_mut().unwrap().remove("since").unwrap();
+        assert_eq!(request[2], nostr["filter"]);
+
+        // An installed build's event, as a relay forwards it, is still heard.
+        let forwarded = json!(["EVENT", nostr["subscription_id"], expected]).to_string();
+        assert_eq!(
+            parse_frame(&forwarded, topic),
+            Frame::Event {
+                id: expected["id"].as_str().unwrap().to_owned(),
+                content: content.to_owned(),
+            }
+        );
+    }
+}

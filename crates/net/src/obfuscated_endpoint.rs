@@ -3170,3 +3170,42 @@ mod tests {
         reflector_task.abort();
     }
 }
+
+/// The certificate an invite pins; see `tests/wire_frozen.rs`.
+#[cfg(test)]
+mod wire_frozen {
+    #![allow(clippy::unwrap_used)]
+
+    use data_encoding::HEXLOWER;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// A host that restarts, or is upgraded, has to present the certificate
+    /// whose fingerprint its earlier invites pinned: the same bytes from the
+    /// same identity.
+    #[test]
+    fn wire_frozen_identity_certificate() {
+        let golden: Value = serde_json::from_str(include_str!("../golden/wire.json")).unwrap();
+        let expected = &golden["certificate"];
+        let bytes = |field: &str| {
+            HEXLOWER
+                .decode(expected[field].as_str().unwrap().as_bytes())
+                .unwrap()
+        };
+        let seed: [u8; 32] = bytes("identity_seed_hex").try_into().unwrap();
+        let identity = SigningKey::from_bytes(&seed);
+
+        let certificate = identity_certificate(&identity).unwrap();
+
+        assert_eq!(CERT_SUBJECT, expected["subject"].as_str().unwrap());
+        assert_eq!(certificate.der.as_ref(), bytes("der_hex"));
+        assert_eq!(certificate.fingerprint.to_vec(), bytes("fingerprint_hex"));
+        assert_eq!(
+            peer_id_from_certificate(&certificate.der)
+                .unwrap()
+                .as_bytes(),
+            &identity.verifying_key().to_bytes()
+        );
+    }
+}
