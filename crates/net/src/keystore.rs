@@ -105,7 +105,7 @@ pub trait Keystore: Send + std::fmt::Debug {
 /// [`TransportError::Keystore`] if the store cannot be read or written.
 #[allow(
     unreachable_pub,
-    reason = "the transport's own API; Lumepeer publishes it with its entry filled in"
+    reason = "the transport's own API; an application publishes it with its entry filled in"
 )]
 pub fn load_or_create(store: &dyn Keystore, entry: &str) -> Result<iroh::SecretKey> {
     if let Some(existing) = store.load_identity(entry)? {
@@ -171,7 +171,7 @@ pub const fn platform_backend() -> Backend {
 /// callers that accept the fallback construct [`FileKeystore`] explicitly.
 #[allow(
     unreachable_pub,
-    reason = "the transport's own API; Lumepeer publishes it with its names filled in"
+    reason = "the transport's own API; an application publishes it with its names filled in"
 )]
 pub fn open(names: &'static KeystoreNames) -> Result<Box<dyn Keystore>> {
     // A build without a platform store has no use for them.
@@ -522,7 +522,7 @@ pub mod apple_keychain_backend {
 ///
 /// Kept as an inline module so the file list of §6 stays exact. The
 /// underlying `CredWriteW`/`CredReadW`/`CredDeleteW` calls are FFI and
-/// therefore `unsafe`, which `lumepeer_net`'s crate-wide `forbid(unsafe_code)`
+/// therefore `unsafe`, which this crate's `forbid(unsafe_code)`
 /// does not allow anywhere in this crate; `keyring`'s `windows-native` backend
 /// carries that unsafe in its own compiled crate instead, the same way
 /// `secret-service` and `security-framework` keep D-Bus and Keychain FFI out

@@ -97,7 +97,7 @@ pub(crate) const TEST_SETTINGS: AppSettings = AppSettings {
     signal_event_kind: crate::constants::SIGNAL_EVENT_KIND,
 };
 
-/// The settings installed Lumepeer builds use, as `golden/wire.json` records
+/// The settings installed builds use, as `golden/wire.json` records
 /// them: the `wire_frozen_*` tests beside the formats check the bytes with
 /// these, and `tests/wire_frozen.rs` checks that the application still hands
 /// the transport exactly these.

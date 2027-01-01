@@ -1,8 +1,9 @@
 //! The transport's own numbers. Nothing here is a product's choice; what a
 //! product chooses is in [`crate::settings::AppSettings`].
 //!
-//! Three of them are also `lumepeer-core`'s, which the transport does not
-//! depend on; a test in [`crate::app`] holds the two copies together.
+//! Three of them are also the application core's, which the transport does
+//! not depend on; a test beside the application's settings holds the two
+//! copies together.
 
 /// Width of the random invite identifier (§7).
 pub const INVITE_ID_BITS: usize = 128;
@@ -11,7 +12,7 @@ pub const INVITE_ID_BITS: usize = 128;
 /// (§3.2, §9.1). Encoded video needs far more room than a control message, but
 /// still a bound: even at the `ABR_MAX_BITRATE_KBPS` ceiling a single keyframe
 /// stays well below this. It is deliberately at or under
-/// `lumepeer_media::decode::SLOT_PAYLOAD_BYTES`, so a frame that passed this
+/// the application decoder's `SLOT_PAYLOAD_BYTES`, so a frame that passed this
 /// check always fits the decoder's shared-memory slot.
 ///
 /// Equal to that slot rather than half of it since `MAX_STREAM_PIXELS`: an
@@ -59,7 +60,7 @@ pub const STUN_ROUNDS: u32 = 10;
 /// Keep-alive interval on the obfuscated QUIC transport (task 17, ADR 0052).
 /// Mandatory: without a keep-alive the QUIC idle timeout closes an otherwise
 /// healthy path at ~30 s, which was once mistaken for a DPI drop
-/// (project-lumepeer-quic-vs-relay-transport). Must stay below
+///. Must stay below
 /// [`QUIC_MAX_IDLE_TIMEOUT_SECS`].
 ///
 /// Two seconds since ADR 0123, for two reasons. The idle timeout below is

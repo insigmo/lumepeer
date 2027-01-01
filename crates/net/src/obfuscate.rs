@@ -6,7 +6,7 @@
 //! random noise on a non-standard port: no QUIC Initial, no SNI, no ALPN, no
 //! fixed header — nothing for signature DPI to key on. The key material is the
 //! `invite_id` the two peers already exchange by hand, and the ticket that
-//! carries it is signed by the host (`crate::ticket`), so the material is
+//! carries it is signed by the host (`crate::signed_ticket`), so the material is
 //! authenticated before a byte is sealed with it.
 //!
 //! This module is the *codec* — the wire format and its keys. Wrapping a live
@@ -18,7 +18,7 @@
 //! transport or a forked IP transport.
 //!
 //! Obfuscation hides the traffic from an observer; it does not decide who is
-//! allowed in. Consent and grants still live in `lumepeer-core`, and nothing
+//! allowed in. Consent and grants still live in the application, and nothing
 //! here widens a grant (task 17 trap; §2.3).
 
 use std::collections::VecDeque;
@@ -666,7 +666,7 @@ impl UdpSender for ObfuscatedSender {
 /// [`QUIC_KEEPALIVE_SECS`]/[`QUIC_MAX_IDLE_TIMEOUT_SECS`]. Omitting the
 /// keep-alive is the "false ~30 s disconnect" trap (§10): QUIC's own idle
 /// timeout silently drops an otherwise healthy path, which was once mistaken
-/// for a DPI drop (`project-lumepeer-quic-vs-relay-transport`).
+/// for a DPI drop.
 #[must_use]
 pub fn obfuscated_transport_config() -> TransportConfig {
     let mut config = TransportConfig::default();

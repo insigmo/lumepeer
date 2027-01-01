@@ -603,7 +603,7 @@ pub async fn bind_host_via(
     // the guest's identity rather than a credential: this is where the host
     // learns which `NodeId` dialed it (ADR 0080). It authorizes nothing on its
     // own — the invite ticket and the host's own consent decision still do all
-    // of that, in `lumepeer-core` (§2.3).
+    // of that, in the application (§2.3).
     let provider = Arc::new(noq::rustls::crypto::ring::default_provider());
     let mut rustls_config = noq::rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&noq::rustls::version::TLS13])
@@ -1645,7 +1645,7 @@ where
 /// credential a certificate authority vouches for, it is the peer *naming
 /// itself*, and TLS proves it holds the matching private key. Which of the
 /// peers that name are allowed to do anything at all is decided afterwards,
-/// from the invite ticket and the host's own consent, in `lumepeer-core`
+/// from the invite ticket and the host's own consent, in the application
 /// (§2.3) — exactly as on the iroh path, where an endpoint key is likewise
 /// self-asserted and authenticated but never authorizing.
 #[derive(Debug)]

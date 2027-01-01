@@ -2,7 +2,7 @@
 //!
 //! Only what the transport itself does: sockets, invites, sealed datagrams
 //! and the keystore. A product built on it has its own, wider error and turns
-//! this one into it ([`crate::error::NetError`] for Lumepeer).
+//! this one into it.
 
 /// Errors of the transport: endpoints, invites, obfuscation and the keystore.
 ///

@@ -335,7 +335,7 @@ mod tests {
 
     use super::*;
 
-    /// A product's payload that is nothing of Lumepeer's.
+    /// A payload of a product's own.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     enum Payload {
         Look,

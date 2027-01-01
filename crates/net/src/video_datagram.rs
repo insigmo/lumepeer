@@ -2,7 +2,7 @@
 //! shards, Reed–Solomon parity per block of shards, and the guest's
 //! reassembly back into frames, in order.
 //!
-//! The stream path (`crate::media`) stalls every later frame for a round trip
+//! The stream path (the `media` channel) stalls every later frame for a round trip
 //! behind one lost packet. Here a lost packet costs nothing when a block's
 //! parity covers it, and only its own frame when not: [`Reassembler`] hands
 //! every frame on the moment it and all frames before it are settled, and

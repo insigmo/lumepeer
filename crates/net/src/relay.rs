@@ -628,7 +628,7 @@ mod tests {
     /// makes a cold start cheap rather than a guess.
     #[test]
     fn a_measurement_round_trips_through_the_cache_file() {
-        let dir = std::env::temp_dir().join(format!("lumepeer-relay-{}", unix_now()));
+        let dir = std::env::temp_dir().join(format!("transport-relay-{}", unix_now()));
         let path = dir.join("relays.json");
         let ranked = fleet_urls();
         write_cache(&path, &ranked);
