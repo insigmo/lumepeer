@@ -43,13 +43,15 @@ struct Pair {
 async fn pair() -> Pair {
     let secret = iroh::SecretKey::generate();
     let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
-    let host = PeerEndpoint::bind_local(secret).await.unwrap();
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+        .await
+        .unwrap();
     let invite = InviteTicket::issue(&identity, &host.addr(), Role::ViewOnly, 0, None, None)
         .unwrap()
         .to_code()
         .unwrap();
     let (session, events, media) = join(Join {
-        endpoint: PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        endpoint: PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap(),
         direct: None,
@@ -194,7 +196,9 @@ async fn a_host_without_a_relay_answers_over_the_direct_transport() {
     let secret = iroh::SecretKey::generate();
     let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
     let invite_id = [7; INVITE_ID_BYTES];
-    let host = bind_host(&invite_id, &identity, None).await.unwrap();
+    let host = bind_host(&lumepeer_net::LUMEPEER, &invite_id, &identity, None)
+        .await
+        .unwrap();
     let invite = InviteTicket::issue_with_id(
         &identity,
         // Nowhere iroh could go.
@@ -209,7 +213,9 @@ async fn a_host_without_a_relay_answers_over_the_direct_transport() {
     .to_code()
     .unwrap();
     let key = iroh::SecretKey::generate();
-    let endpoint = PeerEndpoint::bind_local(key.clone()).await.unwrap();
+    let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, key.clone())
+        .await
+        .unwrap();
     let guest = endpoint.node_id();
     let (_session, mut events, _media) = join(Join {
         endpoint,

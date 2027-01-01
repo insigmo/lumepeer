@@ -237,7 +237,7 @@ impl Settings {
     /// it or `LUMEPEER_RELAY_ONLY` did.
     #[must_use]
     pub fn relay_only(&self) -> bool {
-        !self.network.prefer_direct || lumepeer_net::endpoint::relay_only_enabled()
+        !self.network.prefer_direct || lumepeer_net::app::relay_only_enabled()
     }
 
     /// Whether this run may use the obfuscated transport at all (ADR 0080,

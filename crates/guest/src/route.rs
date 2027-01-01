@@ -42,6 +42,7 @@ impl Route {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn direct(direct: &Direct, ticket: &InviteTicket, host: NodeId) -> Option<Self> {
         let endpoint = GuestObfuscatedEndpoint::bind(
+            &lumepeer_net::LUMEPEER,
             &ticket.invite_id,
             &ed25519_dalek::SigningKey::from_bytes(&direct.key.to_bytes()),
             host,

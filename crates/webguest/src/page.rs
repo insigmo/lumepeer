@@ -8,7 +8,7 @@ use lumepeer_core::protocol::MessageKind;
 use lumepeer_guest::Pending;
 use lumepeer_guest::files::{FileSink, FileSource, Transfer, hash_source};
 use lumepeer_guest::session::{Event, Join, Media, Picture, Session, join};
-use lumepeer_net::{InviteTicket, PeerEndpoint};
+use lumepeer_net::{InviteTicket, NetError, PeerEndpoint};
 use tokio::sync::{Mutex, mpsc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -56,9 +56,14 @@ pub async fn connect(code: String, key: Vec<u8>, features: Vec<String>) -> Resul
         return Err("relay".into());
     }
     let key: [u8; 32] = key.try_into().map_err(|_| "refused")?;
-    let endpoint = PeerEndpoint::bind_through(iroh::SecretKey::from_bytes(&key), relays)
-        .await
-        .map_err(refused)?;
+    let endpoint = PeerEndpoint::bind_through(
+        &lumepeer_net::LUMEPEER,
+        iroh::SecretKey::from_bytes(&key),
+        relays,
+    )
+    .await
+    .map_err(NetError::from)
+    .map_err(refused)?;
     let (session, events, Media { picture, audio }) = join(Join {
         endpoint,
         invite: code,

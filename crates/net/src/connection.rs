@@ -12,7 +12,7 @@ use lumepeer_core::protocol::{
 };
 use lumepeer_core::{CoreError, session::SessionManager};
 
-use crate::endpoint::{ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, ALPN_WAKE};
+use crate::app::{ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, ALPN_WAKE};
 use crate::error::{NetError, Result, close_code};
 use crate::framing::{FrameReader, FrameWriter};
 use crate::peer_connection::PeerConnection;
@@ -605,12 +605,14 @@ mod tests {
     async fn a_resume_claim_reaches_the_host_and_a_first_hello_carries_none() {
         use crate::endpoint::PeerEndpoint;
 
-        let host = PeerEndpoint::bind_local(iroh::SecretKey::from_bytes(&[3u8; 32]))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::from_bytes(&[4u8; 32]))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
+        let host =
+            PeerEndpoint::bind_local(&crate::LUMEPEER, iroh::SecretKey::from_bytes(&[3u8; 32]))
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+        let guest =
+            PeerEndpoint::bind_local(&crate::LUMEPEER, iroh::SecretKey::from_bytes(&[4u8; 32]))
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
         let addr = host.addr();
         let claimed = [9u8; 16];
 
@@ -664,12 +666,14 @@ mod tests {
     async fn a_refusal_that_overtakes_hello_ack_is_still_a_refusal() {
         use crate::endpoint::PeerEndpoint;
 
-        let host = PeerEndpoint::bind_local(iroh::SecretKey::from_bytes(&[5u8; 32]))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::from_bytes(&[6u8; 32]))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
+        let host =
+            PeerEndpoint::bind_local(&crate::LUMEPEER, iroh::SecretKey::from_bytes(&[5u8; 32]))
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+        let guest =
+            PeerEndpoint::bind_local(&crate::LUMEPEER, iroh::SecretKey::from_bytes(&[6u8; 32]))
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
         let addr = host.addr();
 
         for refusal in [

@@ -80,10 +80,10 @@ fn payload(bytes: usize) -> Vec<u8> {
 }
 
 async fn endpoints() -> (PeerEndpoint, PeerEndpoint) {
-    let host = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     (host, guest)

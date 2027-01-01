@@ -28,7 +28,7 @@ struct Pair {
 }
 
 async fn connect_guest(host: &PeerEndpoint, role: Role) -> Pair {
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let addr = host.addr();
@@ -62,7 +62,7 @@ async fn connect_guest(host: &PeerEndpoint, role: Role) -> Pair {
 /// `ConsentGrant` is ever sent, until the first is revoked.
 #[tokio::test(flavor = "multi_thread")]
 async fn any_number_of_guests_is_admitted_with_at_most_one_controller() {
-    let host = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let mut sessions = SessionManager::new();
@@ -106,7 +106,7 @@ async fn any_number_of_guests_is_admitted_with_at_most_one_controller() {
 /// is evicted.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_consent_queue_refuses_the_newcomer_and_keeps_the_older_requests() {
-    let host = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let mut sessions = SessionManager::new();

@@ -21,12 +21,12 @@ fn unix_now() -> u64 {
 async fn full_pairing_round_trip_grants_and_the_guest_sees_it() {
     let host_secret = iroh::SecretKey::from_bytes(&[1u8; 32]);
     let host_identity = SigningKey::from_bytes(&host_secret.to_bytes());
-    let host = PeerEndpoint::bind_local(host_secret)
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, host_secret)
         .await
         .expect("host bind");
 
     let guest_secret = iroh::SecretKey::from_bytes(&[2u8; 32]);
-    let guest = PeerEndpoint::bind_local(guest_secret)
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, guest_secret)
         .await
         .expect("guest bind");
 
@@ -105,7 +105,7 @@ async fn full_pairing_round_trip_grants_and_the_guest_sees_it() {
 async fn an_expired_ticket_is_refused_by_the_registry_after_a_real_handshake() {
     let host_secret = iroh::SecretKey::from_bytes(&[3u8; 32]);
     let host_identity = SigningKey::from_bytes(&host_secret.to_bytes());
-    let host = PeerEndpoint::bind_local(host_secret)
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, host_secret)
         .await
         .expect("host bind");
 

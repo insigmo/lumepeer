@@ -15235,7 +15235,10 @@ impl Actor {
         let rendezvous = self.obfuscated.rendezvous.clone();
         tokio::spawn(async move {
             let endpoint = match lumepeer_net::obfuscated_endpoint::bind_host(
-                &invite_id, &identity, rendezvous,
+                &lumepeer_net::LUMEPEER,
+                &invite_id,
+                &identity,
+                rendezvous,
             )
             .await
             {
@@ -15397,7 +15400,10 @@ impl Actor {
         self.obfuscated.restoring = true;
         tokio::spawn(async move {
             let endpoint = match lumepeer_net::obfuscated_endpoint::bind_host(
-                &invite_id, &identity, rendezvous,
+                &lumepeer_net::LUMEPEER,
+                &invite_id,
+                &identity,
+                rendezvous,
             )
             .await
             {
@@ -18645,6 +18651,7 @@ impl Actor {
             return None;
         };
         match lumepeer_net::obfuscated_endpoint::GuestObfuscatedEndpoint::bind(
+            &lumepeer_net::LUMEPEER,
             &ticket.invite_id,
             &self.identity,
             host,
@@ -20846,7 +20853,7 @@ fn sweep_clipboard_files() {
 /// without it the transport still dials the ticket's address exactly as it
 /// did before (§18).
 fn start_rendezvous() -> Option<lumepeer_net::rendezvous::Rendezvous> {
-    match lumepeer_net::rendezvous::Rendezvous::start() {
+    match lumepeer_net::rendezvous::Rendezvous::start(&lumepeer_net::LUMEPEER) {
         Ok(rendezvous) => Some(rendezvous),
         Err(error) => {
             tracing::warn!(
@@ -22415,7 +22422,9 @@ mod tests {
         let (factory, clipboard) = test_clipboard();
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let handle = spawn_actor_with(
             endpoint,
             identity,
@@ -22436,7 +22445,9 @@ mod tests {
     ) -> (ActorHandle, PeerEndpoint) {
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let handle = spawn_actor_with(
             endpoint.clone(),
             identity,
@@ -26076,7 +26087,7 @@ mod tests {
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
         let proof = postcard::to_allocvec(&ticket).unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let features = vec![
@@ -26161,7 +26172,9 @@ mod tests {
     async fn a_guest_never_sends_the_password_to_a_host_it_has_not_met() {
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -26460,7 +26473,9 @@ mod tests {
         let media = test_media(&capture);
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let endpoint = PeerEndpoint::bind_local(secret).await.unwrap();
+        let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let handle = spawn_actor_with(
             endpoint.clone(),
             identity,
@@ -26586,9 +26601,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_media_alpn_connection_is_refused_without_a_handshake() {
         let (host, host_endpoint, capture) = actor().await;
-        let stranger = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let stranger =
+            PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                .await
+                .unwrap();
 
         // Issued so the host has a live ticket: the ALPN must be what stops
         // this, not the absence of an invite.
@@ -26852,7 +26868,9 @@ mod tests {
             Vec::new(),
         );
         let secret = iroh::SecretKey::generate();
-        let guest_endpoint = PeerEndpoint::bind_local(secret.clone()).await.unwrap();
+        let guest_endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret.clone())
+            .await
+            .unwrap();
         let guest_capture = test_capture();
         let guest = spawn_actor_with(
             guest_endpoint,
@@ -26906,7 +26924,9 @@ mod tests {
             Vec::new(),
         );
         let secret = iroh::SecretKey::generate();
-        let guest_endpoint = PeerEndpoint::bind_local(secret.clone()).await.unwrap();
+        let guest_endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret.clone())
+            .await
+            .unwrap();
         let guest_capture = test_capture();
         let guest = spawn_actor_with(
             guest_endpoint,
@@ -27032,12 +27052,14 @@ mod tests {
 
         let met = [0x3c, 0x52, 0x82, 0x0a, 0x0b, 0x0c];
         let foreign = [0x3c, 0x52, 0x82, 0x0a, 0x0b, 0xff];
-        let trusted = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let stranger = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let trusted =
+            PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                .await
+                .unwrap();
+        let stranger =
+            PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                .await
+                .unwrap();
 
         let scratch = Scratch::new("wake-relay");
         let (book, wake) = (scratch.join("address_book.json"), scratch.join("wake.json"));
@@ -27059,7 +27081,9 @@ mod tests {
         );
 
         let secret = iroh::SecretKey::generate();
-        let endpoint = PeerEndpoint::bind_local(secret.clone()).await.unwrap();
+        let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret.clone())
+            .await
+            .unwrap();
         let addr = endpoint.addr();
         let capture = test_capture();
         let node = spawn_actor_with(
@@ -27536,7 +27560,9 @@ mod tests {
 
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -27616,9 +27642,10 @@ mod tests {
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
 
-        let stranger = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let stranger =
+            PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                .await
+                .unwrap();
         // Held apart from the handshake: the host refuses right after its
         // `HelloAck`, and a close that lands first discards the ack, so the
         // handshake itself may be what fails, with the refusal read off the
@@ -27698,7 +27725,9 @@ mod tests {
 
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -27837,7 +27866,9 @@ mod tests {
 
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -27945,7 +27976,9 @@ mod tests {
 
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -28035,7 +28068,9 @@ mod tests {
 
         let secret = iroh::SecretKey::generate();
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let host = PeerEndpoint::bind_local(secret).await.unwrap();
+        let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+            .await
+            .unwrap();
         let invite = InviteTicket::issue(
             &identity,
             &host.addr(),
@@ -28137,9 +28172,10 @@ mod tests {
             PeerConnection,
             Result<ControlConnection, NetError>,
         ) {
-            let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-                .await
-                .unwrap();
+            let guest =
+                PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                    .await
+                    .unwrap();
             let connection = guest.connect_control(addr.clone()).await.unwrap();
             // The handshake may itself be what the close cuts short; the
             // close is read off the connection either way.
@@ -28199,7 +28235,7 @@ mod tests {
         let (host, _host_endpoint, _capture) = actor().await;
         let before = host.invite_create(Role::ViewOnly, false).await.unwrap();
         let ticket = InviteTicket::from_code(&before.code).unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let connection = guest
@@ -28245,9 +28281,10 @@ mod tests {
         assert_eq!(again.code, after.code, "and it changes once, not each look");
 
         // The old code, at the new address: what a guest that saved it dials.
-        let guest = PeerEndpoint::bind_lan_only(iroh::SecretKey::generate(), None)
-            .await
-            .unwrap();
+        let guest =
+            PeerEndpoint::bind_lan_only(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate(), None)
+                .await
+                .unwrap();
         let connection = guest
             .connect_control(shown.endpoint_addr().unwrap())
             .await
@@ -28419,7 +28456,7 @@ mod tests {
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
         let proof = postcard::to_allocvec(&ticket).unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
 
@@ -28526,9 +28563,10 @@ mod tests {
             .endpoint_addr()
             .unwrap();
 
-        let flooder = PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let flooder =
+            PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
+                .await
+                .unwrap();
         let mut stalled = Vec::new();
         for _ in 0..MAX_INFLIGHT_HANDSHAKES {
             stalled.push(flooder.connect_control(addr.clone()).await.unwrap());
@@ -28558,7 +28596,7 @@ mod tests {
         let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let control = lumepeer_net::guest_handshake(
@@ -28650,7 +28688,7 @@ mod tests {
         let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let control = lumepeer_net::guest_handshake(
@@ -28707,7 +28745,7 @@ mod tests {
         let invite = host.invite_create(Role::ViewOnly, false).await.unwrap();
         let ticket = InviteTicket::from_code(&invite.code).unwrap();
         let addr = ticket.endpoint_addr().unwrap();
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let control = lumepeer_net::guest_handshake(
@@ -29314,7 +29352,9 @@ mod tests {
         invite_path: std::path::PathBuf,
     ) -> ActorHandle {
         let identity = SigningKey::from_bytes(&secret.to_bytes());
-        let endpoint = PeerEndpoint::bind_local(secret.clone()).await.unwrap();
+        let endpoint = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret.clone())
+            .await
+            .unwrap();
         let capture = test_capture();
         spawn_actor_with(
             endpoint,

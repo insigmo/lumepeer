@@ -20,7 +20,7 @@ use lumepeer_net::{ControlConnection, HelloInfo, guest_handshake, host_handshake
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 async fn host_endpoint() -> PeerEndpoint {
-    PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap()
 }
@@ -34,7 +34,7 @@ async fn accept_control(host: &PeerEndpoint) -> (ControlConnection, HelloInfo) {
 #[tokio::test(flavor = "multi_thread")]
 async fn full_consent_cycle_between_two_local_instances() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();
@@ -132,7 +132,7 @@ async fn each_session_gets_its_own_random_id() {
     let mut guest_ids = Vec::new();
     let mut guests = Vec::new();
     for _ in 0..2 {
-        let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+        let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
             .await
             .unwrap();
         let connection = guest.connect_control(host_addr.clone()).await.unwrap();
@@ -163,7 +163,7 @@ async fn each_session_gets_its_own_random_id() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_independent_grant_dies_with_the_session_that_held_it() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();
@@ -243,7 +243,7 @@ async fn an_independent_grant_dies_with_the_session_that_held_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_read_grant_carries_the_hosts_clipboard_to_the_guest() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();
@@ -325,7 +325,7 @@ async fn only_the_read_grant_carries_the_hosts_clipboard_to_the_guest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_write_grant_lets_a_guest_change_the_hosts_clipboard() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();

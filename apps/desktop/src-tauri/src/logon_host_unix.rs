@@ -265,7 +265,11 @@ mod macos {
                 return None;
             }
         };
-        let file = FileKeystore::new(directory.join("identity.key"), &secret);
+        let file = FileKeystore::new(
+            &lumepeer_net::LUMEPEER,
+            directory.join("identity.key"),
+            &secret,
+        );
         let keystore = MemoryKeystore::new();
         // The switch is a file in the directory the keystore's is in.
         let mode = NetworkModeSwitch::open(directory.parent().map(std::path::Path::to_path_buf));

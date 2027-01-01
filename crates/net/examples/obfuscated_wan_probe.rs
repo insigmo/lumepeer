@@ -137,10 +137,15 @@ async fn host(guests: u32) -> Result<(), String> {
 
     // The real product path since ADR 0113: the host publishes where it is
     // and punches back towards every guest that knocks.
-    let rendezvous = Rendezvous::start().map_err(|e| e.to_string())?;
-    let bound = bind_host(&invite_id, &identity, Some(rendezvous))
-        .await
-        .map_err(|e| e.to_string())?;
+    let rendezvous = Rendezvous::start(&lumepeer_net::LUMEPEER).map_err(|e| e.to_string())?;
+    let bound = bind_host(
+        &lumepeer_net::LUMEPEER,
+        &invite_id,
+        &identity,
+        Some(rendezvous),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(public_addr) = bound.public_addr else {
         return Err(
             "no STUN server answered (or the mapping looked unusable): this host cannot be \
@@ -153,7 +158,7 @@ async fn host(guests: u32) -> Result<(), String> {
     // `addr`/`node_addr` still needs *some* iroh address to satisfy
     // `InviteTicket::issue`, even though this probe never dials it — a bare
     // local endpoint gives one.
-    let iroh_stub = lumepeer_net::PeerEndpoint::bind_local(secret)
+    let iroh_stub = lumepeer_net::PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
         .await
         .map_err(|e| format!("stub iroh bind: {e}"))?;
 
@@ -289,7 +294,7 @@ async fn guest(code: &str, attempts: u32) -> Result<(), String> {
     println!("DIALING target={target}, {attempts} punch(es)");
     // One DHT client for every punch, as the app has one per process
     // (ADR 0113): each punch still knocks from its own fresh socket.
-    let rendezvous = Rendezvous::start().map_err(|e| e.to_string())?;
+    let rendezvous = Rendezvous::start(&lumepeer_net::LUMEPEER).map_err(|e| e.to_string())?;
 
     // The guest's own throwaway identity: its certificate names it to the
     // host exactly as the iroh path's endpoint key would (ADR 0080).
@@ -341,6 +346,7 @@ async fn punch(
     rendezvous: &Rendezvous,
 ) -> Result<(), String> {
     let endpoint = GuestObfuscatedEndpoint::bind(
+        &lumepeer_net::LUMEPEER,
         invite_id,
         identity,
         host,
@@ -449,9 +455,10 @@ async fn pull(code: &str, seconds: u32, kbps: u32) -> Result<(), String> {
         .endpoint_addr()
         .map_err(|e| format!("ticket address: {e}"))?
         .id;
-    let rendezvous = Rendezvous::start().map_err(|e| e.to_string())?;
+    let rendezvous = Rendezvous::start(&lumepeer_net::LUMEPEER).map_err(|e| e.to_string())?;
     let identity = SigningKey::from_bytes(&iroh::SecretKey::generate().to_bytes());
     let endpoint = GuestObfuscatedEndpoint::bind(
+        &lumepeer_net::LUMEPEER,
         &ticket.invite_id,
         &identity,
         host,
@@ -548,7 +555,7 @@ async fn hold(code: &str, minutes: u32) -> Result<(), String> {
         .endpoint_addr()
         .map_err(|e| format!("ticket address: {e}"))?
         .id;
-    let rendezvous = Rendezvous::start().map_err(|e| e.to_string())?;
+    let rendezvous = Rendezvous::start(&lumepeer_net::LUMEPEER).map_err(|e| e.to_string())?;
     let identity = SigningKey::from_bytes(&iroh::SecretKey::generate().to_bytes());
     let started = Instant::now();
     let deadline = started + Duration::from_secs(u64::from(minutes) * 60);
@@ -557,6 +564,7 @@ async fn hold(code: &str, minutes: u32) -> Result<(), String> {
 
     while Instant::now() < deadline {
         let endpoint = GuestObfuscatedEndpoint::bind(
+            &lumepeer_net::LUMEPEER,
             &ticket.invite_id,
             &identity,
             host,

@@ -4504,12 +4504,18 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let addr = host.addr();
 
         let dials = Arc::new(AtomicUsize::new(0));
@@ -4656,12 +4662,18 @@ mod tests {
     /// the sound must not hold up the thread the connection is driven on.
     #[tokio::test]
     async fn a_dead_audio_service_does_not_hold_the_connection_up() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let addr = host.addr();
         let accepting = tokio::spawn(async move {
             let connection = host.accept().await.unwrap().unwrap();
@@ -4719,12 +4731,18 @@ mod tests {
     /// audio stream that got there first would be decoded as video.
     #[tokio::test(flavor = "multi_thread")]
     async fn host_audio_follows_the_picture_and_reaches_the_speakers() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let addr = host.addr();
         let accepting = tokio::spawn(async move {
             let connection = host.accept().await.unwrap().unwrap();
@@ -4902,12 +4920,18 @@ mod tests {
     /// to end with the first one while the button still said "on".
     #[tokio::test(flavor = "multi_thread")]
     async fn the_guest_microphone_follows_the_picture_onto_its_next_connection() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let addr = host.addr();
         let (accepted_tx, mut accepted) = mpsc::channel(2);
         let accepting = tokio::spawn(async move {
@@ -5615,12 +5639,18 @@ mod tests {
     /// loop now gives up after a bounded run, says why, and ends.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_encoder_that_refuses_every_frame_ends_the_loop_and_says_so() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -5695,12 +5725,18 @@ mod tests {
     /// its window stayed open. The loop now says this host cannot capture.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_desktop_that_offers_no_capture_ends_the_loop_and_says_so() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -6504,12 +6540,18 @@ mod tests {
     ///
     /// Returns the age of the last picture read, after `reads` of them.
     async fn age_at_a_slow_guest(acknowledging: bool, reads: u32) -> Duration {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -6612,12 +6654,18 @@ mod tests {
         Vec<AbortOnDrop>,
         [lumepeer_net::PeerEndpoint; 2],
     ) {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -6775,12 +6823,18 @@ mod tests {
     /// `reads` payloads as fast as they come, and returns them with how long
     /// that took.
     async fn read_from_a_host(encoder: SlowEncoder, reads: usize) -> (Vec<Vec<u8>>, Duration) {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -6932,12 +6986,18 @@ mod tests {
     /// it instead.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_keyframe_asked_for_on_a_still_screen_still_arrives() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -7004,12 +7064,18 @@ mod tests {
     /// than one for the display's rate and another for the preset's.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_preset_named_before_the_stream_builds_the_encoder_once() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()
@@ -7058,12 +7124,18 @@ mod tests {
     /// from its first frame, and the preset's pinned bitrate never lifts it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_bitrate_ceiling_holds_the_encoder_from_its_first_frame() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()

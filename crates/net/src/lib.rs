@@ -3,6 +3,9 @@
 //! peers but never authorizes them; every authorization decision belongs to
 //! `lumepeer-core` (§2.3).
 //!
+//! What is Lumepeer's own — protocols, key contexts, keystore names, relay
+//! variables — is in [`app`] and reaches the transport as [`AppSettings`].
+//!
 //! In a browser (`wasm32-unknown-unknown`) only what a guest needs is here:
 //! the modules gated below talk to sockets, disks or the DHT, which a page has
 //! none of (ADR 0201).
@@ -10,6 +13,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod app;
 pub mod connection;
 pub mod constants;
 #[cfg(not(target_family = "wasm"))]
@@ -19,7 +23,6 @@ pub mod error;
 pub mod fec;
 pub mod file_transfer;
 pub mod framing;
-pub mod keystore;
 pub mod lan;
 #[cfg(not(target_family = "wasm"))]
 pub mod loss_tolerant;
@@ -38,6 +41,7 @@ pub mod relay;
 pub mod rendezvous;
 #[cfg(not(target_family = "wasm"))]
 pub mod run_as;
+pub mod settings;
 #[cfg(not(target_family = "wasm"))]
 pub mod stun;
 pub mod terminal;
@@ -48,13 +52,30 @@ pub mod video_datagram;
 #[cfg(not(target_family = "wasm"))]
 pub mod wake;
 
+/// The transport's keystore (`keystore.rs`), published as [`keystore`] with
+/// Lumepeer's names filled in.
+#[path = "keystore.rs"]
+mod transport_keystore;
+
+/// The platform keystore for the endpoint identity and the host's other
+/// secrets (design doc §11.2), under Lumepeer's names and entries.
+pub mod keystore {
+    pub use crate::app::{
+        AUDIT_SALT_ENTRY, IDENTITY_ENTRY, UNATTENDED_PASSWORD_ENTRY, UNATTENDED_ROLE_ENTRY,
+        UNATTENDED_TOTP_ENTRY, load_or_create, open_keystore as open,
+    };
+    pub use crate::transport_keystore::*;
+}
+
+pub use app::{
+    ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, ALPN_WAKE, LUMEPEER,
+    SUPPORTED_ALPNS,
+};
 pub use connection::{
     Channel, ControlConnection, ControlReader, ControlWriter, HelloInfo, guest_handshake,
     guest_resume_handshake, host_handshake,
 };
-pub use endpoint::{
-    ALPN_CONTROL, ALPN_FILE, ALPN_MEDIA, ALPN_TERMINAL, ALPN_TUNNEL, ALPN_WAKE, PeerEndpoint,
-};
+pub use endpoint::PeerEndpoint;
 pub use error::{NetError, Result};
 pub use media::{
     DATAGRAM_SWITCH, DatagramRequest, MediaFrameReader, MediaFrameWriter, STREAM_ACKS,
@@ -64,5 +85,6 @@ pub use media::{
     open_media_stream, open_tagged_media_stream,
 };
 pub use peer_connection::{PathSnapshot, PeerConnection};
+pub use settings::{AppSettings, KeyContexts, KeystoreNames};
 pub use ticket::InviteTicket;
 pub use transport_error::TransportError;

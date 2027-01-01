@@ -70,7 +70,11 @@ pub fn relay_cache_path(directory: &Path) -> PathBuf {
 /// an `Arc`. Every other slot lands beside the path this is given, which is
 /// why the path is the whole of what it has to be told.
 fn open_keystore(secret: &[u8]) -> FileKeystore {
-    FileKeystore::new(lumepeer_service::machine_store::keystore_path(), secret)
+    FileKeystore::new(
+        &lumepeer_net::LUMEPEER,
+        lumepeer_service::machine_store::keystore_path(),
+        secret,
+    )
 }
 
 /// Everything the host's actor persists, or `None` when the machine store

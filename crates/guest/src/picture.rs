@@ -400,12 +400,18 @@ mod tests {
     /// for one.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_lost_frame_holds_the_picture_until_a_keyframe_the_host_is_asked_for() {
-        let host = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
-        let guest = lumepeer_net::PeerEndpoint::bind_local(iroh::SecretKey::generate())
-            .await
-            .unwrap();
+        let host = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
+        let guest = lumepeer_net::PeerEndpoint::bind_local(
+            &lumepeer_net::LUMEPEER,
+            iroh::SecretKey::generate(),
+        )
+        .await
+        .unwrap();
         let (dialed, accepted) = tokio::join!(
             guest.connect(host.addr(), lumepeer_net::ALPN_MEDIA),
             host.accept()

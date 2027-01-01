@@ -41,6 +41,7 @@ use noq::{AsyncUdpSocket, IdleTimeout, MtuDiscoveryConfig, TransportConfig, UdpS
 use rand::Rng as _;
 use rand::RngExt as _;
 
+use crate::settings::KeyContexts;
 use crate::ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
 
@@ -73,15 +74,6 @@ const PADDED_UP_TO_BYTES: usize = 1_200;
 )]
 const MTU_UPPER_BOUND_BYTES: u16 = 1_452 - ENVELOPE_BYTES as u16;
 
-/// KDF context for the host-to-guest datagram key. Distinct per direction, so a
-/// datagram captured in one direction can never be opened as the other and the
-/// two directions fail independently.
-const KDF_CONTEXT_HOST_TO_GUEST: &str =
-    "lumepeer 2026 task17 obfuscation host-to-guest datagram key";
-/// KDF context for the guest-to-host datagram key.
-const KDF_CONTEXT_GUEST_TO_HOST: &str =
-    "lumepeer 2026 task17 obfuscation guest-to-host datagram key";
-
 /// Which way a datagram travels, naming the two independent keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -92,10 +84,13 @@ pub enum Direction {
 }
 
 impl Direction {
-    const fn context(self) -> &'static str {
+    /// The KDF context of this direction's key. Distinct per direction, so a
+    /// datagram captured in one direction can never be opened as the other and
+    /// the two directions fail independently.
+    const fn context(self, contexts: &KeyContexts) -> &'static str {
         match self {
-            Self::HostToGuest => KDF_CONTEXT_HOST_TO_GUEST,
-            Self::GuestToHost => KDF_CONTEXT_GUEST_TO_HOST,
+            Self::HostToGuest => contexts.obfuscation_host_to_guest,
+            Self::GuestToHost => contexts.obfuscation_guest_to_host,
         }
     }
 }
@@ -107,8 +102,12 @@ impl Direction {
 /// blake3 KDF call, the same primitive the file keystore uses to bind a key to
 /// a context string (§11.2).
 #[must_use]
-pub fn derive_datagram_key(invite_id: &[u8; INVITE_ID_BYTES], direction: Direction) -> Key {
-    Key::from(blake3::derive_key(direction.context(), invite_id))
+pub fn derive_datagram_key(
+    contexts: &KeyContexts,
+    invite_id: &[u8; INVITE_ID_BYTES],
+    direction: Direction,
+) -> Key {
+    Key::from(blake3::derive_key(direction.context(contexts), invite_id))
 }
 
 /// The pair of keys one peer holds: one to seal what it sends, one to open what
@@ -130,19 +129,19 @@ impl std::fmt::Debug for Obfuscator {
 impl Obfuscator {
     /// Keys for the host: seals host-to-guest, opens guest-to-host.
     #[must_use]
-    pub fn for_host(invite_id: &[u8; INVITE_ID_BYTES]) -> Self {
+    pub fn for_host(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> Self {
         Self {
-            seal_key: derive_datagram_key(invite_id, Direction::HostToGuest),
-            open_key: derive_datagram_key(invite_id, Direction::GuestToHost),
+            seal_key: derive_datagram_key(contexts, invite_id, Direction::HostToGuest),
+            open_key: derive_datagram_key(contexts, invite_id, Direction::GuestToHost),
         }
     }
 
     /// Keys for the guest: seals guest-to-host, opens host-to-guest.
     #[must_use]
-    pub fn for_guest(invite_id: &[u8; INVITE_ID_BYTES]) -> Self {
+    pub fn for_guest(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> Self {
         Self {
-            seal_key: derive_datagram_key(invite_id, Direction::GuestToHost),
-            open_key: derive_datagram_key(invite_id, Direction::HostToGuest),
+            seal_key: derive_datagram_key(contexts, invite_id, Direction::GuestToHost),
+            open_key: derive_datagram_key(contexts, invite_id, Direction::HostToGuest),
         }
     }
 
@@ -707,28 +706,35 @@ mod tests {
     use super::*;
 
     const INVITE: [u8; INVITE_ID_BYTES] = [0x5a; INVITE_ID_BYTES];
+    const CONTEXTS: KeyContexts = crate::settings::TEST_SETTINGS.key_contexts;
 
     /// Fase 4: key derivation is deterministic in the invite id and differs by
     /// direction.
     #[test]
     fn key_derivation_is_deterministic_and_direction_specific() {
-        let h2g = derive_datagram_key(&INVITE, Direction::HostToGuest);
-        let g2h = derive_datagram_key(&INVITE, Direction::GuestToHost);
+        let h2g = derive_datagram_key(&CONTEXTS, &INVITE, Direction::HostToGuest);
+        let g2h = derive_datagram_key(&CONTEXTS, &INVITE, Direction::GuestToHost);
         // Same inputs, same key.
-        assert_eq!(h2g, derive_datagram_key(&INVITE, Direction::HostToGuest));
+        assert_eq!(
+            h2g,
+            derive_datagram_key(&CONTEXTS, &INVITE, Direction::HostToGuest)
+        );
         // Different direction, different key.
         assert_ne!(h2g, g2h);
         // Different invite, different key.
         let other = [0xa5; INVITE_ID_BYTES];
-        assert_ne!(h2g, derive_datagram_key(&other, Direction::HostToGuest));
+        assert_ne!(
+            h2g,
+            derive_datagram_key(&CONTEXTS, &other, Direction::HostToGuest)
+        );
     }
 
     /// Fase 4: seal -> open recovers the exact bytes across a mirror key pair,
     /// in both directions.
     #[test]
     fn round_trip_recovers_the_payload_both_ways() {
-        let host = Obfuscator::for_host(&INVITE);
-        let guest = Obfuscator::for_guest(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
+        let guest = Obfuscator::for_guest(&CONTEXTS, &INVITE);
 
         let up = b"host to guest control frame";
         assert_eq!(guest.open(&host.seal(up).unwrap()).unwrap(), up);
@@ -745,7 +751,7 @@ mod tests {
     /// Fase 4: the nonce works — two seals of one payload differ on the wire.
     #[test]
     fn two_seals_of_one_payload_differ_on_the_wire() {
-        let host = Obfuscator::for_host(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
         let first = host.seal(b"same bytes").unwrap();
         let second = host.seal(b"same bytes").unwrap();
         assert_ne!(first, second);
@@ -755,8 +761,8 @@ mod tests {
     /// and without panic. A peer holding a different invite is the wrong key.
     #[test]
     fn wrong_key_is_rejected_without_panic() {
-        let host = Obfuscator::for_host(&INVITE);
-        let stranger = Obfuscator::for_host(&[0x11; INVITE_ID_BYTES]);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
+        let stranger = Obfuscator::for_host(&CONTEXTS, &[0x11; INVITE_ID_BYTES]);
         let sealed = host.seal(b"secret").unwrap();
         assert!(matches!(
             stranger.open(&sealed),
@@ -769,7 +775,7 @@ mod tests {
     /// open direction.
     #[test]
     fn a_peer_does_not_open_its_own_direction() {
-        let host = Obfuscator::for_host(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
         let sealed = host.seal(b"upstream").unwrap();
         assert!(matches!(
             host.open(&sealed),
@@ -780,8 +786,8 @@ mod tests {
     /// Tampering with any byte fails authentication.
     #[test]
     fn a_tampered_datagram_is_rejected() {
-        let host = Obfuscator::for_host(&INVITE);
-        let guest = Obfuscator::for_guest(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
+        let guest = Obfuscator::for_guest(&CONTEXTS, &INVITE);
         let mut sealed = host.seal(b"authentic").unwrap();
         let last = sealed.len() - 1;
         sealed[last] ^= 0x01;
@@ -795,7 +801,7 @@ mod tests {
     /// inputs shorter than the nonce-plus-tag floor.
     #[test]
     fn short_and_random_input_never_panics() {
-        let guest = Obfuscator::for_guest(&INVITE);
+        let guest = Obfuscator::for_guest(&CONTEXTS, &INVITE);
         for len in 0..64 {
             let junk = vec![0x7fu8; len];
             assert!(matches!(
@@ -823,8 +829,8 @@ mod tests {
         let host_addr = host_sock.local_addr().unwrap();
         let guest_addr = guest_sock.local_addr().unwrap();
 
-        let host = Obfuscator::for_host(&INVITE);
-        let guest = Obfuscator::for_guest(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
+        let guest = Obfuscator::for_guest(&CONTEXTS, &INVITE);
 
         // host -> guest
         host_sock
@@ -881,13 +887,13 @@ mod tests {
             runtime
                 .wrap_udp_socket(UdpSocket::bind("127.0.0.1:0").unwrap())
                 .unwrap(),
-            Obfuscator::for_host(&INVITE),
+            Obfuscator::for_host(&CONTEXTS, &INVITE),
         );
         let mut guest = ObfuscatedSocket::new(
             runtime
                 .wrap_udp_socket(UdpSocket::bind("127.0.0.1:0").unwrap())
                 .unwrap(),
-            Obfuscator::for_guest(&INVITE),
+            Obfuscator::for_guest(&CONTEXTS, &INVITE),
         );
         let host_addr = host.local_addr().unwrap();
         let guest_addr = guest.local_addr().unwrap();
@@ -980,7 +986,7 @@ mod tests {
     /// also when the caller has room for fewer of them than came.
     #[tokio::test]
     async fn datagrams_glued_together_by_the_kernel_all_arrive() {
-        let host = Obfuscator::for_host(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
         // One length for all but the last, which is what the kernel glues.
         let stride = host.seal(&[0; 1400]).unwrap().len();
         let mut glued = Vec::new();
@@ -997,7 +1003,7 @@ mod tests {
             Box::new(Coalescing {
                 reads: [(glued, stride)].into(),
             }),
-            Obfuscator::for_guest(&INVITE),
+            Obfuscator::for_guest(&CONTEXTS, &INVITE),
         );
 
         let mut arrived = Vec::new();
@@ -1034,14 +1040,14 @@ mod tests {
             runtime
                 .wrap_udp_socket(UdpSocket::bind("127.0.0.1:0").unwrap())
                 .unwrap(),
-            Obfuscator::for_guest(&INVITE),
+            Obfuscator::for_guest(&CONTEXTS, &INVITE),
         )
         .with_stun_tap(StunTap::new(vec![reflector.local_addr().unwrap()], tx));
         let guest_addr = guest.local_addr().unwrap();
 
         stranger.send_to(&stun_success(), guest_addr).unwrap();
         reflector.send_to(&stun_success(), guest_addr).unwrap();
-        let host = Obfuscator::for_host(&INVITE);
+        let host = Obfuscator::for_host(&CONTEXTS, &INVITE);
         stranger
             .send_to(&host.seal(b"after").unwrap(), guest_addr)
             .unwrap();
@@ -1080,13 +1086,13 @@ mod tests {
             runtime
                 .wrap_udp_socket(UdpSocket::bind("127.0.0.1:0").unwrap())
                 .unwrap(),
-            Obfuscator::for_host(&INVITE),
+            Obfuscator::for_host(&CONTEXTS, &INVITE),
         ));
         let guest_socket: Box<dyn AsyncUdpSocket> = Box::new(ObfuscatedSocket::new(
             runtime
                 .wrap_udp_socket(UdpSocket::bind("127.0.0.1:0").unwrap())
                 .unwrap(),
-            Obfuscator::for_guest(&INVITE),
+            Obfuscator::for_guest(&CONTEXTS, &INVITE),
         ));
 
         let host = Endpoint::new_with_abstract_socket(

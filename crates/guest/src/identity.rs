@@ -8,7 +8,7 @@ use std::io;
 
 use iroh::SecretKey;
 use lumepeer_net::NetError;
-use lumepeer_net::keystore::Keystore;
+use lumepeer_net::keystore::{IDENTITY_ENTRY, Keystore};
 
 use crate::{MaybeSend, Pending};
 
@@ -28,7 +28,7 @@ pub trait IdentityStore: MaybeSend {
 impl IdentityStore for Box<dyn Keystore> {
     fn load(&mut self) -> Pending<'_, io::Result<Option<[u8; 32]>>> {
         let loaded = self
-            .load_identity()
+            .load_identity(IDENTITY_ENTRY)
             .map(|key| key.map(|key| key.to_bytes()))
             .map_err(io::Error::other);
         Box::pin(std::future::ready(loaded))
@@ -36,7 +36,7 @@ impl IdentityStore for Box<dyn Keystore> {
 
     fn store(&mut self, key: [u8; 32]) -> Pending<'_, io::Result<()>> {
         let stored = self
-            .store_identity(&SecretKey::from_bytes(&key))
+            .store_identity(IDENTITY_ENTRY, &SecretKey::from_bytes(&key))
             .map_err(io::Error::other);
         Box::pin(std::future::ready(stored))
     }

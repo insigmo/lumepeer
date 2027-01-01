@@ -56,17 +56,10 @@ use n0_mainline::{Dht, MutableItem};
 use rand::Rng as _;
 
 use crate::nostr;
+use crate::settings::{AppSettings, KeyContexts};
 use crate::ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
 
-/// KDF context for the key both records are sealed with.
-const SEAL_CONTEXT: &str = "lumepeer 2026 ADR 0113 rendezvous record key";
-/// KDF context for the salt the host record is stored under.
-const HOST_SALT_CONTEXT: &str = "lumepeer 2026 ADR 0113 rendezvous host salt";
-/// KDF context for the signing key every knock is written with.
-const KNOCK_KEY_CONTEXT: &str = "lumepeer 2026 ADR 0113 rendezvous knock signing key";
-/// KDF context for the Nostr topic both records of one invite travel on.
-const TOPIC_CONTEXT: &str = "lumepeer 2026 ADR 0116 rendezvous signal topic";
 /// Bytes of the topic (hex-encoded on the wire): enough that two invites never
 /// share one, short enough to cost nothing in a relay's index.
 const TOPIC_BYTES: usize = 16;
@@ -76,8 +69,6 @@ const SALT_BYTES: usize = 16;
 const FORMAT_VERSION: u8 = 1;
 /// Bytes of the `XChaCha20-Poly1305` nonce that prefixes a sealed record.
 const NONCE_BYTES: usize = 24;
-/// Domain separator of a host record's signature (ADR 0123).
-const HOST_SIGNATURE_CONTEXT: &[u8] = b"lumepeer 2026 ADR 0123 rendezvous host record";
 /// Bytes of an ed25519 signature.
 const SIGNATURE_BYTES: usize = 64;
 /// Longest a `put` may take before it is given up on. A put walks to the
@@ -112,6 +103,8 @@ pub struct Sighting {
 /// endpoint and guest dial of the run shares it.
 #[derive(Clone)]
 pub struct Rendezvous {
+    /// Whose keys the records are sealed and signed under.
+    settings: &'static AppSettings,
     dht: Dht,
     /// Where [`Signals`] connect. Empty means no push channel at all — the
     /// DHT alone, as before ADR 0116.
@@ -125,8 +118,8 @@ impl std::fmt::Debug for Rendezvous {
 }
 
 impl Rendezvous {
-    /// Starts a DHT client on the public Mainline network. Must be called
-    /// inside a tokio runtime.
+    /// Starts a DHT client on the public Mainline network, for the product
+    /// `settings` describes. Must be called inside a tokio runtime.
     ///
     /// On the bootstrap addresses the endpoint's bind already looked up, when
     /// it has (ADR 0125): handed names, the DHT would resolve them again on
@@ -134,12 +127,13 @@ impl Rendezvous {
     ///
     /// # Errors
     /// [`TransportError::Endpoint`] if the DHT socket cannot be bound.
-    pub fn start() -> Result<Self> {
+    pub fn start(settings: &'static AppSettings) -> Result<Self> {
         let dht = Dht::builder()
             .bootstrap(&crate::dns::mainline_bootstrap())
             .build()
             .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
+            settings,
             dht,
             relays: nostr::SIGNAL_RELAYS
                 .iter()
@@ -154,12 +148,13 @@ impl Rendezvous {
     ///
     /// # Errors
     /// [`TransportError::Endpoint`] if the DHT socket cannot be bound.
-    pub fn with_bootstrap(bootstrap: &[String]) -> Result<Self> {
+    pub fn with_bootstrap(settings: &'static AppSettings, bootstrap: &[String]) -> Result<Self> {
         let dht = Dht::builder()
             .bootstrap(bootstrap)
             .build()
             .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
+            settings,
             dht,
             relays: Arc::from([]),
         })
@@ -216,10 +211,16 @@ impl Rendezvous {
         if self.relays.is_empty() {
             return None;
         }
-        let channel = nostr::Channel::open(&self.relays, &topic(invite_id));
+        let contexts = &self.settings.key_contexts;
+        let channel = nostr::Channel::open(
+            &self.relays,
+            &topic(contexts, invite_id),
+            self.settings.signal_event_kind,
+        );
         Some(Signals {
             speaker: Speaker {
                 publisher: channel.publisher(),
+                contexts,
                 invite_id: *invite_id,
                 kind: speak,
                 signer: signer.map(Arc::new),
@@ -243,7 +244,7 @@ impl Rendezvous {
         addr: SocketAddr,
     ) -> Result<()> {
         let signer = n0_mainline::SigningKey::from_bytes(&identity.to_bytes());
-        let salt = host_salt(invite_id);
+        let salt = host_salt(&self.settings.key_contexts, invite_id);
         self.put(&signer, Some(&salt), invite_id, Kind::Host, addr)
             .await
     }
@@ -251,7 +252,7 @@ impl Rendezvous {
     /// Guest: where `host` last said its obfuscated endpoint for `invite_id`
     /// is, or `None` when the DHT has no readable record.
     pub async fn host(&self, host: &NodeId, invite_id: &[u8; INVITE_ID_BYTES]) -> Option<Sighting> {
-        let salt = host_salt(invite_id);
+        let salt = host_salt(&self.settings.key_contexts, invite_id);
         self.newest(host.as_bytes(), Some(&salt), None, invite_id, Kind::Host)
             .await
     }
@@ -262,8 +263,14 @@ impl Rendezvous {
     /// [`TransportError::Io`] if the record cannot be sealed or the DHT did not
     /// store it.
     pub async fn knock(&self, invite_id: &[u8; INVITE_ID_BYTES], addr: SocketAddr) -> Result<()> {
-        self.put(&knock_key(invite_id), None, invite_id, Kind::Knock, addr)
-            .await
+        self.put(
+            &knock_key(&self.settings.key_contexts, invite_id),
+            None,
+            invite_id,
+            Kind::Knock,
+            addr,
+        )
+        .await
     }
 
     /// Host: the newest knock for `invite_id` written after sequence number
@@ -276,7 +283,9 @@ impl Rendezvous {
         invite_id: &[u8; INVITE_ID_BYTES],
         after: Option<i64>,
     ) -> Option<Sighting> {
-        let key = knock_key(invite_id).verifying_key().to_bytes();
+        let key = knock_key(&self.settings.key_contexts, invite_id)
+            .verifying_key()
+            .to_bytes();
         self.newest(&key, None, after, invite_id, Kind::Knock)
             .await
             .filter(|sighting| after.is_none_or(|after| sighting.seq > after))
@@ -294,7 +303,8 @@ impl Rendezvous {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let seq = i64::try_from(now.as_micros()).unwrap_or(i64::MAX);
-        let value = seal(invite_id, kind, addr, now.as_secs(), None)?;
+        let contexts = &self.settings.key_contexts;
+        let value = seal(contexts, invite_id, kind, addr, now.as_secs(), None)?;
         let item = MutableItem::new(signer, &value, seq, salt);
         match tokio::time::timeout(PUT_TIMEOUT, self.dht.put_mutable(item, None)).await {
             Ok(Ok(_)) => Ok(()),
@@ -311,11 +321,13 @@ impl Rendezvous {
         invite_id: &[u8; INVITE_ID_BYTES],
         kind: Kind,
     ) -> Option<Sighting> {
+        let contexts = &self.settings.key_contexts;
         let mut stream = self.dht.get_mutable(key, salt, after).await.ok()?;
         let mut best: Option<Sighting> = None;
         let drain = async {
             while let Some(item) = stream.next().await {
-                let Some(sighting) = open(invite_id, kind, item.value(), item.seq()) else {
+                let Some(sighting) = open(contexts, invite_id, kind, item.value(), item.seq())
+                else {
                     continue;
                 };
                 if best.is_none_or(|b| sighting.seq > b.seq) {
@@ -371,11 +383,17 @@ impl Signals {
             let Ok(wire) = HEXLOWER.decode(content.as_bytes()) else {
                 continue;
             };
-            let Some(sighting) = open(&self.speaker.invite_id, self.listen, &wire, 0) else {
+            let Some(sighting) = open(
+                self.speaker.contexts,
+                &self.speaker.invite_id,
+                self.listen,
+                &wire,
+                0,
+            ) else {
                 continue;
             };
             if let Some(host) = &self.signed_by
-                && !signed_by(&self.speaker.invite_id, &wire, host)
+                && !signed_by(self.speaker.contexts, &self.speaker.invite_id, &wire, host)
             {
                 // Sealed under the invite, so written by somebody holding it
                 // — and not signed by the host, so not the host's word on
@@ -395,6 +413,7 @@ impl Signals {
 #[derive(Debug, Clone)]
 pub struct Speaker {
     publisher: nostr::Publisher,
+    contexts: &'static KeyContexts,
     invite_id: [u8; INVITE_ID_BYTES],
     kind: Kind,
     /// The host's endpoint key, which signs what a host says (ADR 0123).
@@ -408,6 +427,7 @@ impl Speaker {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         match seal(
+            self.contexts,
             &self.invite_id,
             self.kind,
             addr,
@@ -422,36 +442,43 @@ impl Speaker {
 
 /// The Nostr topic both records of `invite_id` travel on (ADR 0116). Anyone
 /// holding the invite can compute it; to everybody else it is a random tag.
-fn topic(invite_id: &[u8; INVITE_ID_BYTES]) -> String {
-    let full = blake3::derive_key(TOPIC_CONTEXT, invite_id);
+fn topic(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> String {
+    let full = blake3::derive_key(contexts.rendezvous_topic, invite_id);
     HEXLOWER.encode(&full[..TOPIC_BYTES])
 }
 
 /// The salt the host record for `invite_id` is stored under.
-fn host_salt(invite_id: &[u8; INVITE_ID_BYTES]) -> [u8; SALT_BYTES] {
-    let full = blake3::derive_key(HOST_SALT_CONTEXT, invite_id);
+fn host_salt(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> [u8; SALT_BYTES] {
+    let full = blake3::derive_key(contexts.rendezvous_host_salt, invite_id);
     let mut salt = [0u8; SALT_BYTES];
     salt.copy_from_slice(&full[..SALT_BYTES]);
     salt
 }
 
 /// The key every knock for `invite_id` is signed with.
-fn knock_key(invite_id: &[u8; INVITE_ID_BYTES]) -> n0_mainline::SigningKey {
-    n0_mainline::SigningKey::from_bytes(&blake3::derive_key(KNOCK_KEY_CONTEXT, invite_id))
+fn knock_key(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> n0_mainline::SigningKey {
+    n0_mainline::SigningKey::from_bytes(&blake3::derive_key(
+        contexts.rendezvous_knock_key,
+        invite_id,
+    ))
 }
 
-fn cipher(invite_id: &[u8; INVITE_ID_BYTES]) -> XChaCha20Poly1305 {
-    XChaCha20Poly1305::new(&Key::from(blake3::derive_key(SEAL_CONTEXT, invite_id)))
+fn cipher(contexts: &KeyContexts, invite_id: &[u8; INVITE_ID_BYTES]) -> XChaCha20Poly1305 {
+    XChaCha20Poly1305::new(&Key::from(blake3::derive_key(
+        contexts.rendezvous_seal,
+        invite_id,
+    )))
 }
 
 /// `nonce || AEAD(version || family || ip || port || at [|| signature])`,
 /// with `kind` as the associated data.
 ///
 /// The signature, when there is a `signer`, is its ed25519 signature over
-/// [`HOST_SIGNATURE_CONTEXT`], the invite id and everything before it in the
+/// [`KeyContexts::rendezvous_host_signature`], the invite id and everything before it in the
 /// plaintext (ADR 0123). It goes last, so a reader built before it — which
 /// takes the fields it knows and ignores the rest — still reads the record.
 fn seal(
+    contexts: &KeyContexts,
     invite_id: &[u8; INVITE_ID_BYTES],
     kind: Kind,
     addr: SocketAddr,
@@ -472,13 +499,13 @@ fn seal(
     plain.extend_from_slice(&addr.port().to_be_bytes());
     plain.extend_from_slice(&at.to_be_bytes());
     if let Some(signer) = signer {
-        let signature = signer.sign(&signed_message(invite_id, &plain));
+        let signature = signer.sign(&signed_message(contexts, invite_id, &plain));
         plain.extend_from_slice(&signature.to_bytes());
     }
 
     let mut nonce = [0u8; NONCE_BYTES];
     rand::rng().fill_bytes(&mut nonce);
-    let sealed = cipher(invite_id)
+    let sealed = cipher(contexts, invite_id)
         .encrypt(
             &XNonce::from(nonce),
             Payload {
@@ -493,16 +520,25 @@ fn seal(
 }
 
 /// What a host record's signature covers (ADR 0123).
-fn signed_message(invite_id: &[u8; INVITE_ID_BYTES], fields: &[u8]) -> Vec<u8> {
-    let mut message = HOST_SIGNATURE_CONTEXT.to_vec();
+fn signed_message(
+    contexts: &KeyContexts,
+    invite_id: &[u8; INVITE_ID_BYTES],
+    fields: &[u8],
+) -> Vec<u8> {
+    let mut message = contexts.rendezvous_host_signature.to_vec();
     message.extend_from_slice(invite_id);
     message.extend_from_slice(fields);
     message
 }
 
 /// Whether the host record `wire` is signed by `host` (ADR 0123).
-fn signed_by(invite_id: &[u8; INVITE_ID_BYTES], wire: &[u8], host: &NodeId) -> bool {
-    let Some(plain) = unseal(invite_id, Kind::Host, wire) else {
+fn signed_by(
+    contexts: &KeyContexts,
+    invite_id: &[u8; INVITE_ID_BYTES],
+    wire: &[u8],
+    host: &NodeId,
+) -> bool {
+    let Some(plain) = unseal(contexts, invite_id, Kind::Host, wire) else {
         return false;
     };
     let Some(fields) = fields_len(&plain) else {
@@ -516,7 +552,7 @@ fn signed_by(invite_id: &[u8; INVITE_ID_BYTES], wire: &[u8], host: &NodeId) -> b
     };
     VerifyingKey::from_bytes(host.as_bytes()).is_ok_and(|key| {
         key.verify(
-            &signed_message(invite_id, signed),
+            &signed_message(contexts, invite_id, signed),
             &Signature::from_bytes(&signature),
         )
         .is_ok()
@@ -534,9 +570,14 @@ fn fields_len(plain: &[u8]) -> Option<usize> {
 }
 
 /// Removes the seal of a record this invite wrote as `kind`.
-fn unseal(invite_id: &[u8; INVITE_ID_BYTES], kind: Kind, wire: &[u8]) -> Option<Vec<u8>> {
+fn unseal(
+    contexts: &KeyContexts,
+    invite_id: &[u8; INVITE_ID_BYTES],
+    kind: Kind,
+    wire: &[u8],
+) -> Option<Vec<u8>> {
     let nonce: [u8; NONCE_BYTES] = wire.get(..NONCE_BYTES)?.try_into().ok()?;
-    cipher(invite_id)
+    cipher(contexts, invite_id)
         .decrypt(
             &XNonce::from(nonce),
             Payload {
@@ -550,8 +591,14 @@ fn unseal(invite_id: &[u8; INVITE_ID_BYTES], kind: Kind, wire: &[u8]) -> Option<
 /// Reverses [`seal`]. `None` for anything this invite did not seal as `kind`:
 /// every record is untrusted input from the DHT, so nothing here panics or
 /// trusts a length (§2.4).
-fn open(invite_id: &[u8; INVITE_ID_BYTES], kind: Kind, wire: &[u8], seq: i64) -> Option<Sighting> {
-    let plain = unseal(invite_id, kind, wire)?;
+fn open(
+    contexts: &KeyContexts,
+    invite_id: &[u8; INVITE_ID_BYTES],
+    kind: Kind,
+    wire: &[u8],
+    seq: i64,
+) -> Option<Sighting> {
+    let plain = unseal(contexts, invite_id, kind, wire)?;
     if *plain.first()? != FORMAT_VERSION {
         return None;
     }
@@ -580,8 +627,10 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use crate::settings::TEST_SETTINGS;
 
     const INVITE: [u8; INVITE_ID_BYTES] = [0x42; INVITE_ID_BYTES];
+    const CONTEXTS: &KeyContexts = &TEST_SETTINGS.key_contexts;
     fn host_key() -> SigningKey {
         SigningKey::from_bytes(&[0x31; 32])
     }
@@ -597,11 +646,15 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_guest_hears_only_the_host_record_the_host_signed() {
         let relay = crate::nostr::test_relay::Relay::start().await;
-        let dht = Rendezvous::with_bootstrap(&[])
+        let dht = Rendezvous::with_bootstrap(&TEST_SETTINGS, &[])
             .unwrap()
             .with_relays(std::slice::from_ref(&relay.url));
         let mut guest = dht.guest_signals(&INVITE, host_id()).unwrap();
-        let forger = crate::nostr::Channel::open(&[&relay.url], &topic(&INVITE));
+        let forger = crate::nostr::Channel::open(
+            &[&relay.url],
+            &topic(CONTEXTS, &INVITE),
+            TEST_SETTINGS.signal_event_kind,
+        );
         let impostor = dht
             .host_signals(&INVITE, &SigningKey::from_bytes(&[0x77; 32]))
             .unwrap();
@@ -612,7 +665,9 @@ mod tests {
 
         let elsewhere: SocketAddr = "192.0.2.66:6666".parse().unwrap();
         forger.publish(
-            &HEXLOWER.encode(&seal(&INVITE, Kind::Host, elsewhere, u64::MAX / 2, None).unwrap()),
+            &HEXLOWER.encode(
+                &seal(CONTEXTS, &INVITE, Kind::Host, elsewhere, u64::MAX / 2, None).unwrap(),
+            ),
         );
         impostor.say(elsewhere);
         let host_at: SocketAddr = "203.0.113.7:4115".parse().unwrap();
@@ -630,16 +685,20 @@ mod tests {
     #[test]
     fn a_signed_record_still_opens_for_a_reader_that_ignores_the_signature() {
         let addr: SocketAddr = "203.0.113.7:4115".parse().unwrap();
-        let wire = seal(&INVITE, Kind::Host, addr, 7, Some(&host_key())).unwrap();
-        assert_eq!(open(&INVITE, Kind::Host, &wire, 1).unwrap().addr, addr);
-        assert!(signed_by(&INVITE, &wire, &host_id()));
+        let wire = seal(CONTEXTS, &INVITE, Kind::Host, addr, 7, Some(&host_key())).unwrap();
+        assert_eq!(
+            open(CONTEXTS, &INVITE, Kind::Host, &wire, 1).unwrap().addr,
+            addr
+        );
+        assert!(signed_by(CONTEXTS, &INVITE, &wire, &host_id()));
         let other =
             NodeId::from_bytes(&SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes())
                 .unwrap();
-        assert!(!signed_by(&INVITE, &wire, &other));
+        assert!(!signed_by(CONTEXTS, &INVITE, &wire, &other));
         assert!(!signed_by(
+            CONTEXTS,
             &INVITE,
-            &seal(&INVITE, Kind::Host, addr, 7, None).unwrap(),
+            &seal(CONTEXTS, &INVITE, Kind::Host, addr, 7, None).unwrap(),
             &host_id()
         ));
     }
@@ -647,16 +706,16 @@ mod tests {
     #[test]
     fn a_record_opens_under_its_own_invite_and_kind_only() {
         let addr: SocketAddr = "85.173.133.255:4115".parse().unwrap();
-        let wire = seal(&INVITE, Kind::Host, addr, 1_790_000_000, None).unwrap();
+        let wire = seal(CONTEXTS, &INVITE, Kind::Host, addr, 1_790_000_000, None).unwrap();
 
-        let sighting = open(&INVITE, Kind::Host, &wire, 7).unwrap();
+        let sighting = open(CONTEXTS, &INVITE, Kind::Host, &wire, 7).unwrap();
         assert_eq!(sighting.addr, addr);
         assert_eq!(sighting.at, 1_790_000_000);
         assert_eq!(sighting.seq, 7);
 
-        assert!(open(&[0x43; INVITE_ID_BYTES], Kind::Host, &wire, 7).is_none());
+        assert!(open(CONTEXTS, &[0x43; INVITE_ID_BYTES], Kind::Host, &wire, 7).is_none());
         assert!(
-            open(&INVITE, Kind::Knock, &wire, 7).is_none(),
+            open(CONTEXTS, &INVITE, Kind::Knock, &wire, 7).is_none(),
             "a host record must never be read as a knock"
         );
     }
@@ -664,20 +723,31 @@ mod tests {
     #[test]
     fn a_v6_address_round_trips() {
         let addr: SocketAddr = "[2001:db8::7]:443".parse().unwrap();
-        let wire = seal(&INVITE, Kind::Knock, addr, 1, None).unwrap();
-        assert_eq!(open(&INVITE, Kind::Knock, &wire, 1).unwrap().addr, addr);
+        let wire = seal(CONTEXTS, &INVITE, Kind::Knock, addr, 1, None).unwrap();
+        assert_eq!(
+            open(CONTEXTS, &INVITE, Kind::Knock, &wire, 1).unwrap().addr,
+            addr
+        );
     }
 
     #[test]
     fn tampered_and_truncated_records_never_open_or_panic() {
-        let wire = seal(&INVITE, Kind::Host, "1.2.3.4:5".parse().unwrap(), 1, None).unwrap();
+        let wire = seal(
+            CONTEXTS,
+            &INVITE,
+            Kind::Host,
+            "1.2.3.4:5".parse().unwrap(),
+            1,
+            None,
+        )
+        .unwrap();
         for len in 0..wire.len() {
-            assert!(open(&INVITE, Kind::Host, &wire[..len], 1).is_none());
+            assert!(open(CONTEXTS, &INVITE, Kind::Host, &wire[..len], 1).is_none());
         }
         for index in 0..wire.len() {
             let mut bad = wire.clone();
             bad[index] ^= 0x01;
-            assert!(open(&INVITE, Kind::Host, &bad, 1).is_none());
+            assert!(open(CONTEXTS, &INVITE, Kind::Host, &bad, 1).is_none());
         }
     }
 
@@ -685,13 +755,16 @@ mod tests {
     fn the_two_records_live_under_different_keys() {
         let host = SigningKey::from_bytes(&[9; 32]);
         assert_ne!(
-            knock_key(&INVITE).verifying_key().to_bytes(),
+            knock_key(CONTEXTS, &INVITE).verifying_key().to_bytes(),
             host.verifying_key().to_bytes()
         );
-        assert_ne!(host_salt(&INVITE), host_salt(&[0x43; INVITE_ID_BYTES]));
         assert_ne!(
-            knock_key(&INVITE).verifying_key().to_bytes(),
-            knock_key(&[0x43; INVITE_ID_BYTES])
+            host_salt(CONTEXTS, &INVITE),
+            host_salt(CONTEXTS, &[0x43; INVITE_ID_BYTES])
+        );
+        assert_ne!(
+            knock_key(CONTEXTS, &INVITE).verifying_key().to_bytes(),
+            knock_key(CONTEXTS, &[0x43; INVITE_ID_BYTES])
                 .verifying_key()
                 .to_bytes()
         );
@@ -701,11 +774,11 @@ mod tests {
     /// invite derives alike, and that shows a relay nothing of the invite.
     #[test]
     fn every_invite_signals_on_a_topic_of_its_own() {
-        let own = topic(&INVITE);
-        assert_eq!(own, topic(&INVITE), "both sides derive one topic");
+        let own = topic(CONTEXTS, &INVITE);
+        assert_eq!(own, topic(CONTEXTS, &INVITE), "both sides derive one topic");
         assert_eq!(own.len(), TOPIC_BYTES * 2);
         assert!(own.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_ne!(own, topic(&[0x43; INVITE_ID_BYTES]));
+        assert_ne!(own, topic(CONTEXTS, &[0x43; INVITE_ID_BYTES]));
         assert!(!own.contains(&HEXLOWER.encode(&INVITE[..4])));
     }
 
@@ -713,7 +786,7 @@ mod tests {
     /// before ADR 0116.
     #[tokio::test]
     async fn without_relays_there_is_no_push_channel() {
-        let dht = Rendezvous::with_bootstrap(&[]).unwrap();
+        let dht = Rendezvous::with_bootstrap(&TEST_SETTINGS, &[]).unwrap();
         assert!(dht.host_signals(&INVITE, &host_key()).is_none());
         assert!(dht.guest_signals(&INVITE, host_id()).is_none());
         let off = dht.with_relays(&[]);
@@ -735,7 +808,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_knock_and_the_answer_cross_the_relays() {
         let relay = crate::nostr::test_relay::Relay::start().await;
-        let dht = Rendezvous::with_bootstrap(&[])
+        let dht = Rendezvous::with_bootstrap(&TEST_SETTINGS, &[])
             .unwrap()
             .with_relays(std::slice::from_ref(&relay.url));
         let mut host = dht.host_signals(&INVITE, &host_key()).unwrap();
@@ -763,18 +836,30 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn junk_on_the_topic_is_skipped() {
         let relay = crate::nostr::test_relay::Relay::start().await;
-        let dht = Rendezvous::with_bootstrap(&[])
+        let dht = Rendezvous::with_bootstrap(&TEST_SETTINGS, &[])
             .unwrap()
             .with_relays(std::slice::from_ref(&relay.url));
         let mut host = dht.host_signals(&INVITE, &host_key()).unwrap();
-        let stranger = crate::nostr::Channel::open(&[&relay.url], &topic(&INVITE));
+        let stranger = crate::nostr::Channel::open(
+            &[&relay.url],
+            &topic(CONTEXTS, &INVITE),
+            TEST_SETTINGS.signal_event_kind,
+        );
         relay
             .wait_for("both subscriptions", |seen| seen.filters.len() == 2)
             .await;
 
         let somewhere: SocketAddr = "192.0.2.1:1".parse().unwrap();
-        let other_invite = seal(&[0x43; INVITE_ID_BYTES], Kind::Knock, somewhere, 1, None).unwrap();
-        let host_kind = seal(&INVITE, Kind::Host, somewhere, 1, None).unwrap();
+        let other_invite = seal(
+            CONTEXTS,
+            &[0x43; INVITE_ID_BYTES],
+            Kind::Knock,
+            somewhere,
+            1,
+            None,
+        )
+        .unwrap();
+        let host_kind = seal(CONTEXTS, &INVITE, Kind::Host, somewhere, 1, None).unwrap();
         for junk in [
             "not hex at all".to_owned(),
             "00ff".to_owned(),
@@ -784,7 +869,9 @@ mod tests {
             stranger.publish(&junk);
         }
         let knock: SocketAddr = "198.51.100.9:51515".parse().unwrap();
-        stranger.publish(&HEXLOWER.encode(&seal(&INVITE, Kind::Knock, knock, 2, None).unwrap()));
+        stranger.publish(
+            &HEXLOWER.encode(&seal(CONTEXTS, &INVITE, Kind::Knock, knock, 2, None).unwrap()),
+        );
 
         assert_eq!(next(&mut host, "the real knock").await.addr, knock);
     }
@@ -795,8 +882,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn host_record_and_knock_cross_a_private_dht() {
         let testnet = n0_mainline::Testnet::new(5).await.unwrap();
-        let host_side = Rendezvous::with_bootstrap(&testnet.bootstrap).unwrap();
-        let guest_side = Rendezvous::with_bootstrap(&testnet.bootstrap).unwrap();
+        let host_side = Rendezvous::with_bootstrap(&TEST_SETTINGS, &testnet.bootstrap).unwrap();
+        let guest_side = Rendezvous::with_bootstrap(&TEST_SETTINGS, &testnet.bootstrap).unwrap();
         let identity = SigningKey::from_bytes(&[7; 32]);
         let host_id = NodeId::from_bytes(&identity.verifying_key().to_bytes()).unwrap();
 
@@ -830,7 +917,7 @@ mod tests {
 
 /// The rendezvous formats as installed builds write them; see
 /// `tests/wire_frozen.rs`.
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod wire_frozen {
     #![allow(clippy::unwrap_used)]
 
@@ -852,6 +939,7 @@ mod wire_frozen {
 
     #[test]
     fn wire_frozen_rendezvous_key_derivations() {
+        let contexts = &crate::settings::from_golden().key_contexts;
         let golden = golden();
         let rendezvous = &golden["rendezvous"];
         let invite_id: [u8; INVITE_ID_BYTES] =
@@ -862,14 +950,14 @@ mod wire_frozen {
             .iter()
             .filter(|entry| entry["module"] == "rendezvous")
             .collect();
-        let contexts = [
-            SEAL_CONTEXT,
-            HOST_SALT_CONTEXT,
-            KNOCK_KEY_CONTEXT,
-            TOPIC_CONTEXT,
+        let used = [
+            contexts.rendezvous_seal,
+            contexts.rendezvous_host_salt,
+            contexts.rendezvous_knock_key,
+            contexts.rendezvous_topic,
         ];
-        assert_eq!(derived.len(), contexts.len());
-        for (entry, context) in derived.into_iter().zip(contexts) {
+        assert_eq!(derived.len(), used.len());
+        for (entry, context) in derived.into_iter().zip(used) {
             assert_eq!(context, text(&entry["string"]));
             assert_eq!(unhex(&entry["input_hex"]), invite_id);
             assert_eq!(
@@ -879,18 +967,22 @@ mod wire_frozen {
         }
 
         assert_eq!(
-            host_salt(&invite_id).to_vec(),
+            host_salt(contexts, &invite_id).to_vec(),
             unhex(&rendezvous["host_salt_hex"])
         );
         assert_eq!(
-            knock_key(&invite_id).verifying_key().to_bytes().to_vec(),
+            knock_key(contexts, &invite_id)
+                .verifying_key()
+                .to_bytes()
+                .to_vec(),
             unhex(&rendezvous["knock_public_key_hex"])
         );
-        assert_eq!(topic(&invite_id), text(&rendezvous["topic"]));
+        assert_eq!(topic(contexts, &invite_id), text(&rendezvous["topic"]));
     }
 
     #[test]
     fn wire_frozen_rendezvous_records() {
+        let contexts = &crate::settings::from_golden().key_contexts;
         let golden = golden();
         let rendezvous = &golden["rendezvous"];
         let invite_id: [u8; INVITE_ID_BYTES] =
@@ -904,7 +996,7 @@ mod wire_frozen {
             rendezvous["format_version"].as_u64().unwrap()
         );
         assert_eq!(
-            HOST_SIGNATURE_CONTEXT,
+            contexts.rendezvous_host_signature,
             text(&rendezvous["signature_context"]).as_bytes()
         );
 
@@ -917,18 +1009,21 @@ mod wire_frozen {
             let wire = unhex(&record["wire_hex"]);
 
             // A record an installed build published still opens.
-            assert_eq!(unseal(&invite_id, kind, &wire), Some(plain.clone()));
-            let sighting = open(&invite_id, kind, &wire, 0).unwrap();
+            assert_eq!(
+                unseal(contexts, &invite_id, kind, &wire),
+                Some(plain.clone())
+            );
+            let sighting = open(contexts, &invite_id, kind, &wire, 0).unwrap();
             assert_eq!((sighting.addr, sighting.at), (address, at));
 
             // And this build seals the same bytes under the same key.
             let signer = record["signed"].as_bool().unwrap().then_some(&identity);
-            let fresh = seal(&invite_id, kind, address, at, signer).unwrap();
-            assert_eq!(unseal(&invite_id, kind, &fresh), Some(plain));
+            let fresh = seal(contexts, &invite_id, kind, address, at, signer).unwrap();
+            assert_eq!(unseal(contexts, &invite_id, kind, &fresh), Some(plain));
         }
 
         let host = NodeId::from_bytes(&identity.verifying_key().to_bytes()).unwrap();
         let wire = unhex(&rendezvous["host_record"]["wire_hex"]);
-        assert!(signed_by(&invite_id, &wire, &host));
+        assert!(signed_by(contexts, &invite_id, &wire, &host));
     }
 }

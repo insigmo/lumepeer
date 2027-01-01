@@ -10,8 +10,10 @@
 //! unattended device password (an Argon2id PHC string) and its TOTP secret
 //! live here too, because the project rules forbid secrets in `config/*.toml` and
 //! this is the only place the app has that is not a config file (ADR 0033).
-//! The identity methods are thin wrappers over the slot named
-//! [`IDENTITY_ENTRY`], so every backend implements storage once.
+//! The identity methods are thin wrappers over the slot the caller names
+//! ([`KeystoreNames::identity_entry`]), so every backend implements storage
+//! once. Which names secrets are filed under is the product's to say
+//! ([`AppSettings`]).
 //!
 //! Phase 1 ships the trait, the in-memory store used by the tests and the
 //! encrypted-file fallback. Of the native backends named in §11.2, macOS
@@ -31,49 +33,8 @@ use chacha20poly1305::aead::{Aead as _, KeyInit as _};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use rand::Rng as _;
 
+use crate::settings::{AppSettings, KeystoreNames};
 use crate::transport_error::{Result, TransportError};
-
-/// Keystore entry name under which the endpoint identity is stored.
-pub const IDENTITY_ENTRY: &str = "lumepeer.endpoint.identity";
-
-/// Keystore entry name of the unattended device password (§8).
-///
-/// Holds the Argon2id PHC string, never the password: what is stored is
-/// already a verifier, and it is stored here rather than in `config/` because
-/// a PHC string is still secret material (ADR 0033).
-pub const UNATTENDED_PASSWORD_ENTRY: &str = "lumepeer.unattended.password";
-
-/// Keystore entry name of the role an unattended admission is granted (§8.2).
-///
-/// Not secret — it is a role name — but kept here rather than in `config/`
-/// so it lives and dies with the credentials it applies to: clearing the
-/// password clears this in the same pass, and a stale `FullControl` can never
-/// outlive the password it was chosen for and attach itself to the next one
-/// (ADR 0033).
-pub const UNATTENDED_ROLE_ENTRY: &str = "lumepeer.unattended.role";
-
-/// Keystore entry name of the unattended TOTP secret (§8).
-///
-/// Twenty raw bytes, the shared secret an authenticator app was provisioned
-/// with. Unlike the password slot this one *is* a key: anyone who reads it can
-/// mint valid codes, which is exactly why it is not in a config file.
-pub const UNATTENDED_TOTP_ENTRY: &str = "lumepeer.unattended.totp";
-
-/// Keystore entry name of the audit log's install salt (§15).
-///
-/// Thirty-two random bytes, minted once on the first run that opens the audit
-/// log and never again: `audit::peer_hash` mixes them into every stored peer
-/// hash, so replacing them silently turns one peer into two and makes the
-/// existing log unreadable as a history.
-///
-/// Kept here rather than next to the log for the same reason the unattended
-/// TOTP secret is: the salt is what stops a reader of the log from confirming
-/// a guessed `NodeId` by re-hashing it, so it is secret material even though
-/// it is not a key.
-pub const AUDIT_SALT_ENTRY: &str = "lumepeer.audit.salt";
-
-/// Domain separator of the file-fallback key derivation.
-const KDF_CONTEXT: &str = "lumepeer 2026 endpoint identity file keystore";
 
 /// Storage for secret material, addressed by entry name.
 ///
@@ -104,13 +65,13 @@ pub trait Keystore: Send + std::fmt::Debug {
     /// [`TransportError::Keystore`] if the delete is refused.
     fn delete_secret(&self, entry: &str) -> Result<()>;
 
-    /// Loads the endpoint secret key, if one was stored.
+    /// Loads the endpoint secret key stored under `entry`, if one was.
     ///
     /// # Errors
     /// [`TransportError::Keystore`] as [`Self::load_secret`], or if the stored blob
     /// is not 32 bytes.
-    fn load_identity(&self) -> Result<Option<iroh::SecretKey>> {
-        let Some(bytes) = self.load_secret(IDENTITY_ENTRY)? else {
+    fn load_identity(&self, entry: &str) -> Result<Option<iroh::SecretKey>> {
+        let Some(bytes) = self.load_secret(entry)? else {
             return Ok(None);
         };
         let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
@@ -119,33 +80,39 @@ pub trait Keystore: Send + std::fmt::Debug {
         Ok(Some(iroh::SecretKey::from_bytes(&bytes)))
     }
 
-    /// Stores the endpoint secret key, replacing any previous value.
+    /// Stores the endpoint secret key under `entry`, replacing any previous
+    /// value.
     ///
     /// # Errors
     /// [`TransportError::Keystore`] if the write is refused.
-    fn store_identity(&self, key: &iroh::SecretKey) -> Result<()> {
-        self.store_secret(IDENTITY_ENTRY, &key.to_bytes())
+    fn store_identity(&self, entry: &str, key: &iroh::SecretKey) -> Result<()> {
+        self.store_secret(entry, &key.to_bytes())
     }
 
-    /// Removes the stored identity.
+    /// Removes the identity stored under `entry`.
     ///
     /// # Errors
     /// [`TransportError::Keystore`] if the delete is refused.
-    fn delete_identity(&self) -> Result<()> {
-        self.delete_secret(IDENTITY_ENTRY)
+    fn delete_identity(&self, entry: &str) -> Result<()> {
+        self.delete_secret(entry)
     }
 }
 
-/// Loads the stored identity or creates and stores a new one.
+/// Loads the identity stored under `entry`, or creates one and stores it
+/// there.
 ///
 /// # Errors
 /// [`TransportError::Keystore`] if the store cannot be read or written.
-pub fn load_or_create(store: &dyn Keystore) -> Result<iroh::SecretKey> {
-    if let Some(existing) = store.load_identity()? {
+#[allow(
+    unreachable_pub,
+    reason = "the transport's own API; Lumepeer publishes it with its entry filled in"
+)]
+pub fn load_or_create(store: &dyn Keystore, entry: &str) -> Result<iroh::SecretKey> {
+    if let Some(existing) = store.load_identity(entry)? {
         return Ok(existing);
     }
     let fresh = iroh::SecretKey::generate();
-    store.store_identity(&fresh)?;
+    store.store_identity(entry, &fresh)?;
     Ok(fresh)
 }
 
@@ -195,14 +162,20 @@ pub const fn platform_backend() -> Backend {
     }
 }
 
-/// Opens the platform keystore.
+/// Opens the platform keystore, filing secrets under `names`.
 ///
 /// # Errors
 /// [`TransportError::Keystore`] when the platform's native backend is unavailable or
 /// not implemented yet. Falling back to the encrypted file would weaken the
 /// storage of §11.2 without the user being told, so it is refused instead;
 /// callers that accept the fallback construct [`FileKeystore`] explicitly.
-pub fn open() -> Result<Box<dyn Keystore>> {
+#[allow(
+    unreachable_pub,
+    reason = "the transport's own API; Lumepeer publishes it with its names filled in"
+)]
+pub fn open(names: &'static KeystoreNames) -> Result<Box<dyn Keystore>> {
+    // A build without a platform store has no use for them.
+    let _ = names;
     let backend = platform_backend();
 
     #[cfg(all(
@@ -212,21 +185,21 @@ pub fn open() -> Result<Box<dyn Keystore>> {
     ))]
     if backend == Backend::LinuxSecretService {
         return Ok(Box::new(
-            secret_service_backend::SecretServiceKeystore::new(),
+            secret_service_backend::SecretServiceKeystore::new(names),
         ));
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     if backend == Backend::AppleKeychain {
         return Ok(Box::new(
-            apple_keychain_backend::AppleKeychainKeystore::new(),
+            apple_keychain_backend::AppleKeychainKeystore::new(names),
         ));
     }
 
     #[cfg(all(target_os = "windows", feature = "keyring"))]
     if backend == Backend::WindowsCredentialManager {
         return Ok(Box::new(
-            windows_credential_manager_backend::WindowsCredentialManagerKeystore::new(),
+            windows_credential_manager_backend::WindowsCredentialManagerKeystore::new(names),
         ));
     }
 
@@ -253,19 +226,16 @@ pub mod secret_service_backend {
 
     use secret_service::{EncryptionType, SecretService};
 
-    use super::Keystore;
+    use super::{Keystore, KeystoreNames};
     use crate::transport_error::{Result, TransportError};
 
-    /// Attribute key under which every Lumepeer secret is filed; the entry
-    /// name is its value, which is what makes one slot findable.
-    const ATTRIBUTE: &str = "lumepeer";
     /// MIME type of the stored blob: raw bytes, not text.
     const CONTENT_TYPE: &str = "application/octet-stream";
 
     /// Keystore backed by the D-Bus Secret Service (gnome-keyring, `KWallet`).
-    #[derive(Debug, Default)]
+    #[derive(Debug)]
     pub struct SecretServiceKeystore {
-        _private: (),
+        names: &'static KeystoreNames,
     }
 
     impl SecretServiceKeystore {
@@ -273,8 +243,8 @@ pub mod secret_service_backend {
         /// the identity is read once at startup, so a persistent connection
         /// would only keep an idle socket open against the budgets of §15.
         #[must_use]
-        pub const fn new() -> Self {
-            Self { _private: () }
+        pub const fn new(names: &'static KeystoreNames) -> Self {
+            Self { names }
         }
 
         /// Runs one Secret Service operation on a private current-thread
@@ -308,16 +278,18 @@ pub mod secret_service_backend {
             })
         }
 
-        fn attributes(entry: &str) -> HashMap<&str, &str> {
-            HashMap::from([(ATTRIBUTE, entry)])
+        /// The attributes of one slot: the product's key, the entry name its
+        /// value, which is what makes the slot findable.
+        fn attributes<'a>(names: &KeystoreNames, entry: &'a str) -> HashMap<&'a str, &'a str> {
+            HashMap::from([(names.attribute, entry)])
         }
 
-        async fn load(entry: String) -> Result<Option<Vec<u8>>> {
+        async fn load(names: &'static KeystoreNames, entry: String) -> Result<Option<Vec<u8>>> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
             let items = service
-                .search_items(Self::attributes(&entry))
+                .search_items(Self::attributes(names, &entry))
                 .await
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
 
@@ -334,7 +306,7 @@ pub mod secret_service_backend {
             Ok(Some(secret))
         }
 
-        async fn store(entry: String, bytes: Vec<u8>) -> Result<()> {
+        async fn store(names: &'static KeystoreNames, entry: String, bytes: Vec<u8>) -> Result<()> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
@@ -355,8 +327,8 @@ pub mod secret_service_backend {
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
             collection
                 .create_item(
-                    &format!("Lumepeer: {entry}"),
-                    Self::attributes(&entry),
+                    &names.item_label(&entry),
+                    Self::attributes(names, &entry),
                     &bytes,
                     // Replace: one slot holds exactly one value.
                     true,
@@ -367,12 +339,12 @@ pub mod secret_service_backend {
             Ok(())
         }
 
-        async fn delete(entry: String) -> Result<()> {
+        async fn delete(names: &'static KeystoreNames, entry: String) -> Result<()> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
             let items = service
-                .search_items(Self::attributes(&entry))
+                .search_items(Self::attributes(names, &entry))
                 .await
                 .map_err(|e| TransportError::Keystore(e.to_string()))?;
             for item in items.unlocked.iter().chain(items.locked.iter()) {
@@ -389,15 +361,15 @@ pub mod secret_service_backend {
 
     impl Keystore for SecretServiceKeystore {
         fn load_secret(&self, entry: &str) -> Result<Option<Vec<u8>>> {
-            Self::block_on(Self::load(entry.to_owned()))
+            Self::block_on(Self::load(self.names, entry.to_owned()))
         }
 
         fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()> {
-            Self::block_on(Self::store(entry.to_owned(), bytes.to_vec()))
+            Self::block_on(Self::store(self.names, entry.to_owned(), bytes.to_vec()))
         }
 
         fn delete_secret(&self, entry: &str) -> Result<()> {
-            Self::block_on(Self::delete(entry.to_owned()))
+            Self::block_on(Self::delete(self.names, entry.to_owned()))
         }
     }
 
@@ -405,16 +377,19 @@ pub mod secret_service_backend {
     mod tests {
         #![allow(clippy::unwrap_used)]
 
+        use super::super::load_or_create;
         use super::*;
-        use crate::keystore::load_or_create;
+        use crate::settings::TEST_SETTINGS;
+
+        const IDENTITY_ENTRY: &str = TEST_SETTINGS.keystore.identity_entry;
 
         /// Runs against the session keyring when one is reachable. There is no
         /// keyring on a headless CI runner, and the test says so instead of
         /// failing.
         #[test]
         fn the_session_keyring_round_trips_an_identity() {
-            let store = SecretServiceKeystore::new();
-            let Ok(existing) = store.load_identity() else {
+            let store = SecretServiceKeystore::new(&TEST_SETTINGS.keystore);
+            let Ok(existing) = store.load_identity(IDENTITY_ENTRY) else {
                 return;
             };
             // Never clobber a real identity: only run on a machine that has
@@ -428,15 +403,19 @@ pub mod secret_service_backend {
             // or create the default collection because there is no prompter
             // to answer it. That is the same "no usable keyring here" case
             // as the load above, so skip rather than fail.
-            let Ok(key) = load_or_create(&store) else {
+            let Ok(key) = load_or_create(&store, IDENTITY_ENTRY) else {
                 return;
             };
             assert_eq!(
-                store.load_identity().unwrap().unwrap().public(),
+                store
+                    .load_identity(IDENTITY_ENTRY)
+                    .unwrap()
+                    .unwrap()
+                    .public(),
                 key.public()
             );
-            store.delete_identity().unwrap();
-            assert!(store.load_identity().unwrap().is_none());
+            store.delete_identity(IDENTITY_ENTRY).unwrap();
+            assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
         }
     }
 }
@@ -452,25 +431,21 @@ pub mod apple_keychain_backend {
     };
     use security_framework_sys::base::errSecItemNotFound;
 
-    use super::Keystore;
+    use super::{Keystore, KeystoreNames};
     use crate::transport_error::{Result, TransportError};
 
-    /// Keychain service name the identity item is filed under. Matches the
-    /// Tauri bundle identifier so the item is recognisable in Keychain Access.
-    const SERVICE: &str = "io.insigmo.lumepeer";
-
     /// Keystore backed by Keychain Services via `security-framework`.
-    #[derive(Debug, Default)]
+    #[derive(Debug)]
     pub struct AppleKeychainKeystore {
-        _private: (),
+        names: &'static KeystoreNames,
     }
 
     impl AppleKeychainKeystore {
         /// Creates the backend. Each operation opens and closes its own
         /// Keychain query; there is no persistent handle to hold.
         #[must_use]
-        pub const fn new() -> Self {
-            Self { _private: () }
+        pub const fn new(names: &'static KeystoreNames) -> Self {
+            Self { names }
         }
 
         fn is_not_found(error: SfError) -> bool {
@@ -480,7 +455,7 @@ pub mod apple_keychain_backend {
 
     impl Keystore for AppleKeychainKeystore {
         fn load_secret(&self, entry: &str) -> Result<Option<Vec<u8>>> {
-            match get_generic_password(SERVICE, entry) {
+            match get_generic_password(self.names.service, entry) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if Self::is_not_found(e) => Ok(None),
                 Err(e) => Err(TransportError::Keystore(e.to_string())),
@@ -488,12 +463,12 @@ pub mod apple_keychain_backend {
         }
 
         fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()> {
-            set_generic_password(SERVICE, entry, bytes)
+            set_generic_password(self.names.service, entry, bytes)
                 .map_err(|e| TransportError::Keystore(e.to_string()))
         }
 
         fn delete_secret(&self, entry: &str) -> Result<()> {
-            match delete_generic_password(SERVICE, entry) {
+            match delete_generic_password(self.names.service, entry) {
                 Ok(()) => Ok(()),
                 Err(e) if Self::is_not_found(e) => Ok(()),
                 Err(e) => Err(TransportError::Keystore(e.to_string())),
@@ -505,16 +480,19 @@ pub mod apple_keychain_backend {
     mod tests {
         #![allow(clippy::unwrap_used)]
 
+        use super::super::load_or_create;
         use super::*;
-        use crate::keystore::load_or_create;
+        use crate::settings::TEST_SETTINGS;
+
+        const IDENTITY_ENTRY: &str = TEST_SETTINGS.keystore.identity_entry;
 
         /// Runs against the login Keychain. There is no Keychain on a
         /// headless CI runner without one unlocked, and the test says so
         /// instead of failing.
         #[test]
         fn the_keychain_round_trips_an_identity() {
-            let store = AppleKeychainKeystore::new();
-            let Ok(existing) = store.load_identity() else {
+            let store = AppleKeychainKeystore::new(&TEST_SETTINGS.keystore);
+            let Ok(existing) = store.load_identity(IDENTITY_ENTRY) else {
                 return;
             };
             // Never clobber a real identity: only run on a machine that has
@@ -523,15 +501,19 @@ pub mod apple_keychain_backend {
                 return;
             }
 
-            let Ok(key) = load_or_create(&store) else {
+            let Ok(key) = load_or_create(&store, IDENTITY_ENTRY) else {
                 return;
             };
             assert_eq!(
-                store.load_identity().unwrap().unwrap().public(),
+                store
+                    .load_identity(IDENTITY_ENTRY)
+                    .unwrap()
+                    .unwrap()
+                    .public(),
                 key.public()
             );
-            store.delete_identity().unwrap();
-            assert!(store.load_identity().unwrap().is_none());
+            store.delete_identity(IDENTITY_ENTRY).unwrap();
+            assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
         }
     }
 }
@@ -549,35 +531,32 @@ pub mod apple_keychain_backend {
 pub mod windows_credential_manager_backend {
     use keyring::Entry;
 
-    use super::Keystore;
+    use super::{Keystore, KeystoreNames};
     use crate::transport_error::{Result, TransportError};
 
-    /// Credential Manager target service, matching the Tauri bundle
-    /// identifier so the entry is recognisable in Credential Manager.
-    const SERVICE: &str = "io.insigmo.lumepeer";
-
     /// Keystore backed by Windows Credential Manager via the `keyring` crate.
-    #[derive(Debug, Default)]
+    #[derive(Debug)]
     pub struct WindowsCredentialManagerKeystore {
-        _private: (),
+        names: &'static KeystoreNames,
     }
 
     impl WindowsCredentialManagerKeystore {
         /// Creates the backend. Each operation opens and closes its own
         /// Credential Manager handle; there is no persistent handle to hold.
         #[must_use]
-        pub const fn new() -> Self {
-            Self { _private: () }
+        pub const fn new(names: &'static KeystoreNames) -> Self {
+            Self { names }
         }
 
-        fn entry(name: &str) -> Result<Entry> {
-            Entry::new(SERVICE, name).map_err(|e| TransportError::Keystore(e.to_string()))
+        fn entry(&self, name: &str) -> Result<Entry> {
+            Entry::new(self.names.service, name)
+                .map_err(|e| TransportError::Keystore(e.to_string()))
         }
     }
 
     impl Keystore for WindowsCredentialManagerKeystore {
         fn load_secret(&self, entry: &str) -> Result<Option<Vec<u8>>> {
-            match Self::entry(entry)?.get_secret() {
+            match self.entry(entry)?.get_secret() {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(e) => Err(TransportError::Keystore(e.to_string())),
@@ -585,13 +564,13 @@ pub mod windows_credential_manager_backend {
         }
 
         fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()> {
-            Self::entry(entry)?
+            self.entry(entry)?
                 .set_secret(bytes)
                 .map_err(|e| TransportError::Keystore(e.to_string()))
         }
 
         fn delete_secret(&self, entry: &str) -> Result<()> {
-            match Self::entry(entry)?.delete_credential() {
+            match self.entry(entry)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(e) => Err(TransportError::Keystore(e.to_string())),
             }
@@ -602,16 +581,19 @@ pub mod windows_credential_manager_backend {
     mod tests {
         #![allow(clippy::unwrap_used)]
 
+        use super::super::load_or_create;
         use super::*;
-        use crate::keystore::load_or_create;
+        use crate::settings::TEST_SETTINGS;
+
+        const IDENTITY_ENTRY: &str = TEST_SETTINGS.keystore.identity_entry;
 
         /// Runs against the real Credential Manager. There is no user
         /// profile to store into on a headless CI runner without one loaded,
         /// and the test says so instead of failing.
         #[test]
         fn the_credential_manager_round_trips_an_identity() {
-            let store = WindowsCredentialManagerKeystore::new();
-            let Ok(existing) = store.load_identity() else {
+            let store = WindowsCredentialManagerKeystore::new(&TEST_SETTINGS.keystore);
+            let Ok(existing) = store.load_identity(IDENTITY_ENTRY) else {
                 return;
             };
             // Never clobber a real identity: only run on a machine that has
@@ -620,15 +602,19 @@ pub mod windows_credential_manager_backend {
                 return;
             }
 
-            let Ok(key) = load_or_create(&store) else {
+            let Ok(key) = load_or_create(&store, IDENTITY_ENTRY) else {
                 return;
             };
             assert_eq!(
-                store.load_identity().unwrap().unwrap().public(),
+                store
+                    .load_identity(IDENTITY_ENTRY)
+                    .unwrap()
+                    .unwrap()
+                    .public(),
                 key.public()
             );
-            store.delete_identity().unwrap();
-            assert!(store.load_identity().unwrap().is_none());
+            store.delete_identity(IDENTITY_ENTRY).unwrap();
+            assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
         }
     }
 }
@@ -679,26 +665,31 @@ impl Keystore for MemoryKeystore {
 /// file alone does not yield the identity. It is explicitly not a defence
 /// against a local admin or against the user's own account (§3.1, §3.3).
 ///
-/// One slot is one file. `IDENTITY_ENTRY` keeps the exact path this store was
+/// One slot is one file. The identity's entry
+/// ([`KeystoreNames::identity_entry`]) keeps the exact path this store was
 /// constructed with, so an install that already has an identity file keeps
 /// reading it; every other entry becomes a sibling file named after the entry.
 /// Entry names are folded down to `[a-z0-9-]` first, which is what stops a name
 /// from ever walking out of the directory.
 #[derive(Debug)]
 pub struct FileKeystore {
+    /// The slot kept at `path` itself.
+    identity_entry: &'static str,
     path: PathBuf,
     key: Key,
 }
 
 impl FileKeystore {
-    /// Creates a store at `path`, deriving the file key from `user_secret`.
+    /// Creates the store of the product `settings` describes at `path`,
+    /// deriving the file key from `user_secret`.
     ///
     /// `user_secret` must be OS user-specific material, not a constant and not
     /// something an unprivileged peer can observe.
     #[must_use]
-    pub fn new(path: impl Into<PathBuf>, user_secret: &[u8]) -> Self {
-        let derived = blake3::derive_key(KDF_CONTEXT, user_secret);
+    pub fn new(settings: &AppSettings, path: impl Into<PathBuf>, user_secret: &[u8]) -> Self {
+        let derived = blake3::derive_key(settings.key_contexts.keystore_file, user_secret);
         Self {
+            identity_entry: settings.keystore.identity_entry,
             path: path.into(),
             key: Key::from(derived),
         }
@@ -710,7 +701,7 @@ impl FileKeystore {
 
     /// File backing `entry` (see the type's docs for the naming rule).
     fn path_for(&self, entry: &str) -> PathBuf {
-        if entry == IDENTITY_ENTRY {
+        if entry == self.identity_entry {
             return self.path.clone();
         }
         let mut name: String = entry
@@ -808,12 +799,17 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::settings::TEST_SETTINGS;
+
+    const IDENTITY_ENTRY: &str = TEST_SETTINGS.keystore.identity_entry;
+    const PASSWORD_ENTRY: &str = "transport.test.password";
+    const TOTP_ENTRY: &str = "transport.test.totp";
 
     fn temp_path(name: &str) -> PathBuf {
         let mut path = std::env::temp_dir();
         let mut suffix = [0u8; 8];
         rand::rng().fill_bytes(&mut suffix);
-        path.push(format!("lumepeer-{name}-{}", u64::from_le_bytes(suffix)));
+        path.push(format!("transport-{name}-{}", u64::from_le_bytes(suffix)));
         path.push("identity.bin");
         path
     }
@@ -821,56 +817,63 @@ mod tests {
     #[test]
     fn memory_keystore_roundtrips_and_deletes() {
         let store = MemoryKeystore::new();
-        assert!(store.load_identity().unwrap().is_none());
-        let key = load_or_create(&store).unwrap();
-        assert_eq!(load_or_create(&store).unwrap().public(), key.public());
-        store.delete_identity().unwrap();
-        assert!(store.load_identity().unwrap().is_none());
+        assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
+        let key = load_or_create(&store, IDENTITY_ENTRY).unwrap();
+        assert_eq!(
+            load_or_create(&store, IDENTITY_ENTRY).unwrap().public(),
+            key.public()
+        );
+        store.delete_identity(IDENTITY_ENTRY).unwrap();
+        assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
     }
 
     #[test]
     fn file_keystore_roundtrips_and_the_file_is_not_plaintext() {
         let path = temp_path("roundtrip");
-        let store = FileKeystore::new(&path, b"user-specific secret");
-        let key = load_or_create(&store).unwrap();
+        let store = FileKeystore::new(&TEST_SETTINGS, &path, b"user-specific secret");
+        let key = load_or_create(&store, IDENTITY_ENTRY).unwrap();
         let raw = fs::read(&path).unwrap();
         assert!(!raw.windows(32).any(|w| w == key.to_bytes()));
-        let reopened = FileKeystore::new(&path, b"user-specific secret");
+        let reopened = FileKeystore::new(&TEST_SETTINGS, &path, b"user-specific secret");
         assert_eq!(
-            reopened.load_identity().unwrap().unwrap().public(),
+            reopened
+                .load_identity(IDENTITY_ENTRY)
+                .unwrap()
+                .unwrap()
+                .public(),
             key.public()
         );
-        store.delete_identity().unwrap();
-        assert!(store.load_identity().unwrap().is_none());
+        store.delete_identity(IDENTITY_ENTRY).unwrap();
+        assert!(store.load_identity(IDENTITY_ENTRY).unwrap().is_none());
     }
 
     #[test]
     fn a_different_user_secret_cannot_read_the_file() {
         let path = temp_path("wrong-secret");
-        let store = FileKeystore::new(&path, b"right secret");
-        load_or_create(&store).unwrap();
-        let attacker = FileKeystore::new(&path, b"wrong secret");
+        let store = FileKeystore::new(&TEST_SETTINGS, &path, b"right secret");
+        load_or_create(&store, IDENTITY_ENTRY).unwrap();
+        let attacker = FileKeystore::new(&TEST_SETTINGS, &path, b"wrong secret");
         assert!(matches!(
-            attacker.load_identity(),
+            attacker.load_identity(IDENTITY_ENTRY),
             Err(TransportError::Keystore(_))
         ));
-        store.delete_identity().unwrap();
+        store.delete_identity(IDENTITY_ENTRY).unwrap();
     }
 
     #[test]
     fn a_tampered_file_fails_authentication() {
         let path = temp_path("tampered");
-        let store = FileKeystore::new(&path, b"secret");
-        load_or_create(&store).unwrap();
+        let store = FileKeystore::new(&TEST_SETTINGS, &path, b"secret");
+        load_or_create(&store, IDENTITY_ENTRY).unwrap();
         let mut raw = fs::read(&path).unwrap();
         let last = raw.len() - 1;
         raw[last] ^= 0xff;
         fs::write(&path, &raw).unwrap();
         assert!(matches!(
-            store.load_identity(),
+            store.load_identity(IDENTITY_ENTRY),
             Err(TransportError::Keystore(_))
         ));
-        store.delete_identity().unwrap();
+        store.delete_identity(IDENTITY_ENTRY).unwrap();
     }
 
     /// The slot API is what the unattended password and TOTP secret ride on
@@ -879,15 +882,15 @@ mod tests {
     #[test]
     fn an_absent_slot_is_none_rather_than_an_error() {
         let memory = MemoryKeystore::new();
-        assert_eq!(memory.load_secret(UNATTENDED_PASSWORD_ENTRY).unwrap(), None);
+        assert_eq!(memory.load_secret(PASSWORD_ENTRY).unwrap(), None);
         // Deleting what was never stored still succeeds: the post-condition is
         // "nothing is stored there", and it already holds.
-        memory.delete_secret(UNATTENDED_PASSWORD_ENTRY).unwrap();
+        memory.delete_secret(PASSWORD_ENTRY).unwrap();
 
         let path = temp_path("absent-slot");
-        let file = FileKeystore::new(&path, b"user-specific secret");
-        assert_eq!(file.load_secret(UNATTENDED_TOTP_ENTRY).unwrap(), None);
-        file.delete_secret(UNATTENDED_TOTP_ENTRY).unwrap();
+        let file = FileKeystore::new(&TEST_SETTINGS, &path, b"user-specific secret");
+        assert_eq!(file.load_secret(TOTP_ENTRY).unwrap(), None);
+        file.delete_secret(TOTP_ENTRY).unwrap();
     }
 
     #[test]
@@ -898,38 +901,40 @@ mod tests {
         for store in [
             Box::new(MemoryKeystore::new()) as Box<dyn Keystore>,
             Box::new(FileKeystore::new(
+                &TEST_SETTINGS,
                 temp_path("slots"),
                 b"user-specific secret",
             )),
         ] {
-            let key = load_or_create(store.as_ref()).unwrap();
-            store.store_secret(UNATTENDED_PASSWORD_ENTRY, phc).unwrap();
-            store.store_secret(UNATTENDED_TOTP_ENTRY, &totp).unwrap();
+            let key = load_or_create(store.as_ref(), IDENTITY_ENTRY).unwrap();
+            store.store_secret(PASSWORD_ENTRY, phc).unwrap();
+            store.store_secret(TOTP_ENTRY, &totp).unwrap();
 
             assert_eq!(
-                store.load_secret(UNATTENDED_PASSWORD_ENTRY).unwrap(),
+                store.load_secret(PASSWORD_ENTRY).unwrap(),
                 Some(phc.to_vec())
             );
-            assert_eq!(
-                store.load_secret(UNATTENDED_TOTP_ENTRY).unwrap(),
-                Some(totp.to_vec())
-            );
+            assert_eq!(store.load_secret(TOTP_ENTRY).unwrap(), Some(totp.to_vec()));
 
             // Turning the second factor off must not disturb the password or
             // the identity: one slot, one value, no shared file to clobber.
-            store.delete_secret(UNATTENDED_TOTP_ENTRY).unwrap();
-            assert_eq!(store.load_secret(UNATTENDED_TOTP_ENTRY).unwrap(), None);
+            store.delete_secret(TOTP_ENTRY).unwrap();
+            assert_eq!(store.load_secret(TOTP_ENTRY).unwrap(), None);
             assert_eq!(
-                store.load_secret(UNATTENDED_PASSWORD_ENTRY).unwrap(),
+                store.load_secret(PASSWORD_ENTRY).unwrap(),
                 Some(phc.to_vec())
             );
             assert_eq!(
-                store.load_identity().unwrap().unwrap().public(),
+                store
+                    .load_identity(IDENTITY_ENTRY)
+                    .unwrap()
+                    .unwrap()
+                    .public(),
                 key.public()
             );
 
-            store.delete_secret(UNATTENDED_PASSWORD_ENTRY).unwrap();
-            store.delete_identity().unwrap();
+            store.delete_secret(PASSWORD_ENTRY).unwrap();
+            store.delete_identity(IDENTITY_ENTRY).unwrap();
         }
     }
 
@@ -938,9 +943,9 @@ mod tests {
     #[test]
     fn a_stored_secret_is_not_plaintext_on_disk_and_lives_in_its_own_file() {
         let path = temp_path("secret-file");
-        let store = FileKeystore::new(&path, b"user-specific secret");
+        let store = FileKeystore::new(&TEST_SETTINGS, &path, b"user-specific secret");
         let phc = b"$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA";
-        store.store_secret(UNATTENDED_PASSWORD_ENTRY, phc).unwrap();
+        store.store_secret(PASSWORD_ENTRY, phc).unwrap();
 
         let dir = path.parent().unwrap();
         let files: Vec<_> = fs::read_dir(dir)
@@ -955,9 +960,9 @@ mod tests {
         let raw = fs::read(&files[0]).unwrap();
         assert!(!raw.windows(phc.len()).any(|w| w == phc));
 
-        let reopened = FileKeystore::new(&path, b"user-specific secret");
+        let reopened = FileKeystore::new(&TEST_SETTINGS, &path, b"user-specific secret");
         assert_eq!(
-            reopened.load_secret(UNATTENDED_PASSWORD_ENTRY).unwrap(),
+            reopened.load_secret(PASSWORD_ENTRY).unwrap(),
             Some(phc.to_vec())
         );
         let _ = fs::remove_dir_all(dir);
@@ -969,7 +974,7 @@ mod tests {
     #[test]
     fn an_entry_name_cannot_walk_out_of_the_keystore_directory() {
         let path = temp_path("traversal");
-        let store = FileKeystore::new(&path, b"secret");
+        let store = FileKeystore::new(&TEST_SETTINGS, &path, b"secret");
         let dir = path.parent().unwrap();
 
         for hostile in ["../../etc/passwd", "..", "/etc/shadow", "a\\b"] {
@@ -984,7 +989,7 @@ mod tests {
 
     #[test]
     fn open_never_downgrades_to_the_file_fallback() {
-        match open() {
+        match open(&TEST_SETTINGS.keystore) {
             // A platform with a built-in native backend returns it.
             Ok(store) => {
                 assert!(matches!(
@@ -994,7 +999,7 @@ mod tests {
                         | Backend::WindowsCredentialManager
                 ));
                 // Opening must not have created anything yet.
-                let _ = store.load_identity();
+                let _ = store.load_identity(IDENTITY_ENTRY);
             }
             // Everywhere else the caller is told, rather than silently handed
             // the weaker file store (§11.2).

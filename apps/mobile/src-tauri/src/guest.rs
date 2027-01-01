@@ -70,10 +70,10 @@ impl Guests {
                 let key = device::identity(app).await?;
                 let cache = app.path().app_cache_dir().ok();
                 let cache = cache.map(|dir| dir.join(RELAY_CACHE_FILE));
-                let endpoint = PeerEndpoint::bind(key.clone(), None, cache).await?;
+                let endpoint = lumepeer_net::app::bind(key.clone(), None, cache).await?;
                 // Without it the direct transport knows only the address the
                 // invite was written with, which is still worth a try.
-                let rendezvous = Rendezvous::start()
+                let rendezvous = Rendezvous::start(&lumepeer_net::LUMEPEER)
                     .inspect_err(|error| tracing::warn!(%error, "no rendezvous"))
                     .ok();
                 Ok((endpoint, Direct { key, rendezvous }))

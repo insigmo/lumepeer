@@ -62,6 +62,7 @@ fn open_keystore() -> Result<Box<dyn lumepeer_net::keystore::Keystore>, NetError
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_default();
     Ok(Box::new(lumepeer_net::keystore::FileKeystore::new(
+        &lumepeer_net::LUMEPEER,
         path,
         format!("{machine}:{user}").as_bytes(),
     )))

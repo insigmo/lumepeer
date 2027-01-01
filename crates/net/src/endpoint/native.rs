@@ -10,6 +10,7 @@ use iroh::{Endpoint, RelayMode, RelayUrl};
 
 use super::{PeerEndpoint, alpn_list, for_others_on_lan};
 use crate::relay::Fleet;
+use crate::settings::AppSettings;
 use crate::transport_error::{Result, TransportError};
 
 /// What the LAN/VPN-only mode tells the local network about itself.
@@ -23,33 +24,6 @@ fn lan_addr_filter() -> iroh::address_lookup::AddrFilter {
                 .collect(),
         )
     })
-}
-
-/// Environment variable that takes the direct IP transports away, leaving the
-/// relay as the only route. See [`relay_only_enabled`].
-pub const RELAY_ONLY_ENV: &str = "LUMEPEER_RELAY_ONLY";
-
-/// Whether this process must ignore direct IP paths and carry every session
-/// over a relay.
-///
-/// **Off by default**, which is the shipping behaviour: direct paths are what
-/// make a session fast, and clearing them makes every client depend on a relay
-/// link staying healthy — a dependency that cost one release its connectivity
-/// (ADR 0026).
-///
-/// Set `LUMEPEER_RELAY_ONLY=1` (or `true`/`yes`/`on`) to get the relay-only
-/// endpoint back for a deliberate WAN test: with no IP transport there is no
-/// direct path to hole-punch onto, so two machines that share a network still
-/// have to talk through the internet (ADR 0020).
-#[must_use]
-pub fn relay_only_enabled() -> bool {
-    match std::env::var(RELAY_ONLY_ENV) {
-        Ok(value) => matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ),
-        Err(_) => false,
-    }
 }
 
 /// Adds Mainline-DHT address lookup, so a peer can be found by its
@@ -105,50 +79,25 @@ fn with_dht_lookup(builder: EndpointBuilder, secret_key: &iroh::SecretKey) -> En
     }
 }
 
-/// Environment variable overriding the relay URL clients reach for when hole
-/// punching fails (docs/relay-deployment.md). It wins over the configured
-/// relay; with neither set, iroh's default public relay fleet is used.
-pub const RELAY_URL_ENV: &str = "LUMEPEER_RELAY_URL";
-
-/// The relay a release build was given (`LUMEPEER_DEFAULT_RELAY_URL` at
-/// compile time; the release workflow takes it from the repository variable
-/// of the same name, ADR 0177). It stands where `[network].relay_url` would,
-/// so a config file or `LUMEPEER_RELAY_URL` still wins over it. A build
-/// without it keeps the public fleet.
-#[must_use]
-pub fn built_in_relay() -> Option<&'static str> {
-    option_env!("LUMEPEER_DEFAULT_RELAY_URL")
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-}
-
-/// Points a builder at a specific relay: `LUMEPEER_RELAY_URL` first, then
-/// whatever `[network].relay_url` of the config carried (§7 fallback path,
-/// docs/relay-deployment.md), then the relay the build was given
-/// ([`built_in_relay`]). With none of them, the public fleet is used,
-/// narrowed to the one relay this machine reaches quickest, with the rest
-/// held in reserve off the map (ADR 0097, ADR 0098).
+/// Points a builder at the relay the caller named (§7 fallback path,
+/// docs/relay-deployment.md). With none, the public fleet is used, narrowed to
+/// the one relay this machine reaches quickest, with the rest held in reserve
+/// off the map (ADR 0097, ADR 0098).
 ///
 /// Returns the [`Fleet`] that narrowing produced, when it produced one, so
-/// the caller can hand it the bound endpoint to go on watching. A configured
-/// relay returns `None`: somebody named that relay on purpose, and there is
-/// nothing left to choose or to keep honest.
+/// the caller can hand it the bound endpoint to go on watching. A named relay
+/// returns `None`: somebody chose it on purpose, and there is nothing left to
+/// choose or to keep honest.
 ///
 /// A malformed URL is ignored with a warning rather than failing the bind:
 /// binding must keep working offline, and the endpoint logs which relay it
 /// actually reached either way.
 async fn with_relay(
     builder: EndpointBuilder,
-    configured: Option<&str>,
+    relay_url: Option<&str>,
     relay_cache: Option<std::path::PathBuf>,
 ) -> (EndpointBuilder, Option<Fleet>) {
-    let named = match std::env::var(RELAY_URL_ENV) {
-        Ok(from_env) => Some((RELAY_URL_ENV, from_env)),
-        Err(_) => configured
-            .map(|from_config| ("[network].relay_url", from_config.to_owned()))
-            .or_else(|| built_in_relay().map(|built| ("the build", built.to_owned()))),
-    };
-    let Some((source, url)) = named else {
+    let Some(url) = relay_url else {
         // Nobody named one, so this node keeps the public fleet — narrowed to
         // the nearest relay it can actually reach (ADR 0098). `chosen` being
         // `None` leaves the fleet whole, which is what a measurement with
@@ -162,11 +111,11 @@ async fn with_relay(
     };
     let builder = match url.parse::<RelayUrl>() {
         Ok(relay) => {
-            tracing::info!(%url, %source, "using a configured relay");
+            tracing::info!(%url, "using a configured relay");
             builder.relay_mode(RelayMode::custom([relay]))
         }
         Err(error) => {
-            tracing::warn!(%error, %url, %source, "ignoring the relay: not a valid relay URL");
+            tracing::warn!(%error, %url, "ignoring the relay: not a valid relay URL");
             builder
         }
     };
@@ -174,48 +123,27 @@ async fn with_relay(
 }
 
 impl PeerEndpoint {
-    /// Binds an endpoint using the long-term identity from the OS keystore
-    /// (§7, §11.2), with relays, address lookup and direct IP paths enabled.
-    ///
-    /// `relay_url` is the relay from the configuration file, if the caller
-    /// found one; `LUMEPEER_RELAY_URL` still wins over it. `relay_cache` is
-    /// where the relay measurement of ADR 0098 is kept between runs; `None`
-    /// measures afresh every time, which is what the tests and the probes
-    /// want.
-    ///
-    /// Which transports it gets is decided by [`relay_only_enabled`]: the
-    /// default is [`Self::bind_with_lan`], and only an explicit
-    /// `LUMEPEER_RELAY_ONLY` selects [`Self::bind_relay_only`].
-    ///
-    /// # Errors
-    /// [`TransportError::Endpoint`] if binding or discovery setup fails.
-    pub async fn bind(
-        secret_key: iroh::SecretKey,
-        relay_url: Option<&str>,
-        relay_cache: Option<std::path::PathBuf>,
-    ) -> Result<Self> {
-        if relay_only_enabled() {
-            Self::bind_relay_only(secret_key, relay_url, relay_cache).await
-        } else {
-            Self::bind_with_lan(secret_key, relay_url, relay_cache).await
-        }
-    }
-
     /// Binds the full endpoint: relays, address lookup **and** direct IP
     /// paths, so two peers can hole-punch onto a direct path and only fall
     /// back to a relay when that fails (§5, `prefer_direct = true`). This is
-    /// what [`Self::bind`] does unless `LUMEPEER_RELAY_ONLY` says otherwise.
+    /// the endpoint a product ships with.
+    ///
+    /// `relay_url` is the relay to use, if the product's user or build named
+    /// one; `None` keeps the public fleet. `relay_cache` is where the relay
+    /// measurement of ADR 0098 is kept between runs; `None` measures afresh
+    /// every time, which is what the tests and the probes want.
     ///
     /// # Errors
     /// [`TransportError::Endpoint`] if binding or discovery setup fails.
     pub async fn bind_with_lan(
+        settings: &'static AppSettings,
         secret_key: iroh::SecretKey,
         relay_url: Option<&str>,
         relay_cache: Option<std::path::PathBuf>,
     ) -> Result<Self> {
         let mut builder = Endpoint::builder(presets::N0)
             .secret_key(secret_key.clone())
-            .alpns(alpn_list());
+            .alpns(alpn_list(settings));
         let fleet;
         ((builder, fleet), ()) = tokio::join!(
             with_relay(builder, relay_url, relay_cache),
@@ -231,6 +159,7 @@ impl PeerEndpoint {
             fleet.watch(inner.clone());
         }
         Ok(Self {
+            settings,
             inner,
             lan_only: false,
         })
@@ -245,13 +174,14 @@ impl PeerEndpoint {
     /// path, and it makes the address in an invite ticket relay-only, since
     /// `EndpointAddr` can then hold nothing else.
     ///
-    /// Opt-in only (`LUMEPEER_RELAY_ONLY`): as the shipping default it made
-    /// every session hostage to one relay link, which is how v0.0.14 reached
-    /// users unable to connect at all (ADR 0026).
+    /// Opt-in only: as a shipping default it made every session hostage to one
+    /// relay link, which is how a release once reached users unable to connect
+    /// at all (ADR 0026).
     ///
     /// # Errors
     /// [`TransportError::Endpoint`] if binding or discovery setup fails.
     pub async fn bind_relay_only(
+        settings: &'static AppSettings,
         secret_key: iroh::SecretKey,
         relay_url: Option<&str>,
         relay_cache: Option<std::path::PathBuf>,
@@ -259,7 +189,7 @@ impl PeerEndpoint {
         let mut builder = Endpoint::builder(presets::N0)
             .clear_ip_transports()
             .secret_key(secret_key.clone())
-            .alpns(alpn_list());
+            .alpns(alpn_list(settings));
         let fleet;
         ((builder, fleet), ()) = tokio::join!(
             with_relay(builder, relay_url, relay_cache),
@@ -275,6 +205,7 @@ impl PeerEndpoint {
             fleet.watch(inner.clone());
         }
         Ok(Self {
+            settings,
             inner,
             lan_only: false,
         })
@@ -291,12 +222,16 @@ impl PeerEndpoint {
     ///
     /// # Errors
     /// [`TransportError::Endpoint`] if binding fails.
-    pub async fn bind_lan_only(secret_key: iroh::SecretKey, port: Option<u16>) -> Result<Self> {
+    pub async fn bind_lan_only(
+        settings: &'static AppSettings,
+        secret_key: iroh::SecretKey,
+        port: Option<u16>,
+    ) -> Result<Self> {
         let failed = |e: &dyn std::fmt::Display| TransportError::Endpoint(e.to_string());
         let builder = |port: u16| -> Result<EndpointBuilder> {
             Endpoint::builder(presets::Minimal)
                 .secret_key(secret_key.clone())
-                .alpns(alpn_list())
+                .alpns(alpn_list(settings))
                 .relay_mode(RelayMode::Disabled)
                 .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
                 .address_lookup(
@@ -327,6 +262,7 @@ impl PeerEndpoint {
         };
         tracing::info!(sockets = ?inner.bound_sockets(), "transport: local network and VPN only");
         Ok(Self {
+            settings,
             inner,
             lan_only: true,
         })

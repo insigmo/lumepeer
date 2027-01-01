@@ -107,9 +107,14 @@ impl EndpointPlan {
     ) -> Result<PeerEndpoint, NetError> {
         if lan_only {
             let port = self.hosting.then_some(LAN_UDP_PORT);
-            return Ok(PeerEndpoint::bind_lan_only(secret_key, port).await?);
+            return Ok(
+                PeerEndpoint::bind_lan_only(&lumepeer_net::LUMEPEER, secret_key, port).await?,
+            );
         }
-        let relay = self.relay_url.as_deref();
+        // The environment and the build may name a relay too; the transport
+        // reads neither.
+        let relay = lumepeer_net::app::relay_url(self.relay_url.as_deref());
+        let relay = relay.as_deref();
         let relay_cache = self.relay_cache.clone();
         // Relay-only is a WAN test, never the default: with the IP transports
         // cleared every session lives or dies with one relay link, and a client
@@ -118,10 +123,12 @@ impl EndpointPlan {
             tracing::info!(
                 "transport: relay only — direct IP paths are off, so every session goes over the internet"
             );
-            PeerEndpoint::bind_relay_only(secret_key, relay, relay_cache).await
+            PeerEndpoint::bind_relay_only(&lumepeer_net::LUMEPEER, secret_key, relay, relay_cache)
+                .await
         } else {
             tracing::info!("transport: direct IP paths preferred, relay as the fallback");
-            PeerEndpoint::bind_with_lan(secret_key, relay, relay_cache).await
+            PeerEndpoint::bind_with_lan(&lumepeer_net::LUMEPEER, secret_key, relay, relay_cache)
+                .await
         };
         Ok(bound?)
     }

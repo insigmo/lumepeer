@@ -51,7 +51,7 @@ fn configured_host(role: Role, with_code: bool) -> UnattendedAccess {
 }
 
 async fn host_endpoint() -> PeerEndpoint {
-    PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap()
 }
@@ -71,7 +71,7 @@ async fn accept_control(host: &PeerEndpoint) -> (ControlConnection, HelloInfo) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_correct_password_admits_the_guest_with_the_hosts_configured_role() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();
@@ -214,7 +214,7 @@ fn an_admitted_session_holds_only_what_its_role_implies() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_says_no_more_than_the_error_type_allows() {
     let host = host_endpoint().await;
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     let host_addr = host.addr();

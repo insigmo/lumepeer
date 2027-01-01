@@ -60,12 +60,12 @@ use noq::{
 };
 use rand::{Rng as _, RngExt as _};
 
-use crate::endpoint::SUPPORTED_ALPNS;
 use crate::obfuscate::{
     HostRoute, ObfuscatedSocket, Obfuscator, StunTap, obfuscated_transport_config,
 };
 use crate::peer_connection::PeerConnection;
 use crate::rendezvous::{Rendezvous, Sighting, Signals, Speaker};
+use crate::settings::AppSettings;
 use crate::stun;
 use crate::ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
@@ -306,12 +306,9 @@ fn peer_and_alpn(connection: &Connection) -> Result<(NodeId, Vec<u8>)> {
     Ok((peer, alpn))
 }
 
-/// Every ALPN of §4.1, as `rustls` wants them.
-fn alpn_protocols() -> Vec<Vec<u8>> {
-    SUPPORTED_ALPNS
-        .iter()
-        .map(|alpn| (*alpn).to_vec())
-        .collect()
+/// Every ALPN the product speaks, as `rustls` wants them.
+fn alpn_protocols(settings: &AppSettings) -> Vec<Vec<u8>> {
+    settings.alpns.iter().map(|alpn| (*alpn).to_vec()).collect()
 }
 
 /// A bound obfuscated QUIC endpoint on the host side, with whatever public
@@ -526,11 +523,12 @@ impl ObfuscatedAcceptor {
 /// [`TransportError::Endpoint`] if the socket cannot be bound, cloned, or the `noq`
 /// endpoint cannot be constructed.
 pub async fn bind_host(
+    settings: &'static AppSettings,
     invite_id: &[u8; INVITE_ID_BYTES],
     identity: &SigningKey,
     rendezvous: Option<Rendezvous>,
 ) -> Result<HostObfuscatedEndpoint> {
-    bind_host_via(invite_id, identity, STUN_SERVERS, rendezvous).await
+    bind_host_via(settings, invite_id, identity, STUN_SERVERS, rendezvous).await
 }
 
 /// [`bind_host`], with the reflector list named by the caller.
@@ -538,7 +536,11 @@ pub async fn bind_host(
 /// Split out so a test can point the discovery and its keep-alive at a local
 /// reflector instead of the public fleet, which is the only way to prove the
 /// keep-alive both runs and stops without depending on the internet.
-async fn bind_host_via(
+///
+/// # Errors
+/// As [`bind_host`].
+pub async fn bind_host_via(
+    settings: &'static AppSettings,
     invite_id: &[u8; INVITE_ID_BYTES],
     identity: &SigningKey,
     servers: &[&str],
@@ -573,9 +575,14 @@ async fn bind_host_via(
         .wrap_udp_socket(socket)
         .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let obfuscated_socket: Box<dyn AsyncUdpSocket> = Box::new(
-        ObfuscatedSocket::new(wrapped, Obfuscator::for_host(invite_id)).with_stun_tap(
-            StunTap::new(stun_server.into_iter().collect(), current_addr),
-        ),
+        ObfuscatedSocket::new(
+            wrapped,
+            Obfuscator::for_host(&settings.key_contexts, invite_id),
+        )
+        .with_stun_tap(StunTap::new(
+            stun_server.into_iter().collect(),
+            current_addr,
+        )),
     );
     let rendezvous = match (rendezvous, public_addr) {
         (Some(rendezvous), Some(_)) => Some(tokio::spawn(serve_rendezvous(
@@ -604,7 +611,7 @@ async fn bind_host_via(
         .with_client_cert_verifier(Arc::new(IdentityClientVerifier))
         .with_single_cert(vec![certificate.der], certificate.key)
         .map_err(|e| TransportError::Endpoint(e.to_string()))?;
-    rustls_config.alpn_protocols = alpn_protocols();
+    rustls_config.alpn_protocols = alpn_protocols(settings);
     let quic_server_config = noq::crypto::rustls::QuicServerConfig::try_from(rustls_config)
         .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let mut server_config = ServerConfig::with_crypto(Arc::new(quic_server_config));
@@ -978,6 +985,8 @@ fn unix_now() -> u64 {
 /// it, exactly as §4.1 requires, so a busy media or file channel still cannot
 /// delay a revoke on the control one.
 pub struct GuestObfuscatedEndpoint {
+    /// The ALPN a session starts on.
+    control_alpn: &'static [u8],
     endpoint: Endpoint,
     /// Where the host's endpoint is: the ticket's address (ADR 0053) until
     /// the host's rendezvous record names a newer one (ADR 0113). Kept for
@@ -1093,6 +1102,7 @@ impl GuestObfuscatedEndpoint {
     /// [`TransportError::Endpoint`] if the socket, the certificate or the `noq`
     /// endpoint cannot be built.
     pub fn bind(
+        settings: &'static AppSettings,
         invite_id: &[u8; INVITE_ID_BYTES],
         identity: &SigningKey,
         host: NodeId,
@@ -1101,6 +1111,7 @@ impl GuestObfuscatedEndpoint {
         rendezvous: Option<Rendezvous>,
     ) -> Result<Self> {
         Self::bind_via(
+            settings,
             invite_id,
             identity,
             host,
@@ -1113,7 +1124,12 @@ impl GuestObfuscatedEndpoint {
 
     /// [`Self::bind`], with the reflector list named by the caller, so a test
     /// can learn this socket's address from a local reflector.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "bind's arguments and the reflectors a test names"
+    )]
     fn bind_via(
+        settings: &'static AppSettings,
         invite_id: &[u8; INVITE_ID_BYTES],
         identity: &SigningKey,
         host: NodeId,
@@ -1137,9 +1153,12 @@ impl GuestObfuscatedEndpoint {
             .wrap_udp_socket(socket)
             .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let obfuscated_socket: Box<dyn AsyncUdpSocket> = Box::new(
-            ObfuscatedSocket::new(wrapped, Obfuscator::for_guest(invite_id))
-                .with_stun_tap(tap.clone())
-                .with_host_route(route.clone()),
+            ObfuscatedSocket::new(
+                wrapped,
+                Obfuscator::for_guest(&settings.key_contexts, invite_id),
+            )
+            .with_stun_tap(tap.clone())
+            .with_host_route(route.clone()),
         );
         let endpoint = Endpoint::new_with_abstract_socket(
             EndpointConfig::default(),
@@ -1150,6 +1169,7 @@ impl GuestObfuscatedEndpoint {
         .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
         Ok(Self {
+            control_alpn: settings.control_alpn,
             endpoint,
             target: Arc::new(Mutex::new(Target {
                 addr: target,
@@ -1184,7 +1204,7 @@ impl GuestObfuscatedEndpoint {
     /// # Errors
     /// As [`Self::connect`].
     pub async fn connect_control(&self) -> Result<PeerConnection> {
-        self.connect_first(crate::endpoint::ALPN_CONTROL).await
+        self.connect_first(self.control_alpn).await
     }
 
     /// [`Self::connect_control`] for another channel that opens a path to the
@@ -1757,6 +1777,7 @@ mod tests {
     use crate::constants::QUIC_MAX_IDLE_TIMEOUT_SECS;
 
     use super::*;
+    use crate::settings::TEST_SETTINGS;
 
     const INVITE: [u8; INVITE_ID_BYTES] = [0x3c; INVITE_ID_BYTES];
 
@@ -1837,9 +1858,15 @@ mod tests {
     #[tokio::test]
     async fn closing_the_endpoint_stops_the_keepalive_task() {
         let (reflector, reflector_task) = spawn_reflector().await;
-        let host = bind_host_via(&INVITE, &identity(1), &[&reflector.to_string()], None)
-            .await
-            .unwrap();
+        let host = bind_host_via(
+            &TEST_SETTINGS,
+            &INVITE,
+            &identity(1),
+            &[&reflector.to_string()],
+            None,
+        )
+        .await
+        .unwrap();
 
         assert!(
             host.public_addr.is_some(),
@@ -2119,9 +2146,15 @@ mod tests {
         let (reflector, reflector_task) = spawn_reflector().await;
         reflector_task.abort();
 
-        let host = bind_host_via(&INVITE, &identity(1), &[&reflector.to_string()], None)
-            .await
-            .unwrap();
+        let host = bind_host_via(
+            &TEST_SETTINGS,
+            &INVITE,
+            &identity(1),
+            &[&reflector.to_string()],
+            None,
+        )
+        .await
+        .unwrap();
         assert!(host.public_addr.is_none());
         assert!(
             host.keepalive_probe().is_none(),
@@ -2137,7 +2170,7 @@ mod tests {
     /// session is spoken.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_pinned_certificate_of_another_host_is_refused() {
-        let actual = bind_host_via(&INVITE, &identity(1), &[], None)
+        let actual = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let target = SocketAddr::new(
@@ -2151,6 +2184,7 @@ mod tests {
 
         let expected = NodeId::from_bytes(&identity(3).verifying_key().to_bytes()).unwrap();
         let guest = GuestObfuscatedEndpoint::bind(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             expected,
@@ -2159,7 +2193,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let outcome = guest.connect(crate::endpoint::ALPN_CONTROL).await;
+        let outcome = guest.connect(TEST_SETTINGS.control_alpn).await;
         assert!(
             matches!(outcome, Err(TransportError::InvalidTicket)),
             "a certificate of a host other than the named one must be refused"
@@ -2167,109 +2201,6 @@ mod tests {
         guest.close().await;
         serving.abort();
     }
-    /// gap-tasks/21 task 2, and the other half of its definition of done: the
-    /// control handshake and a full consent exchange run over the obfuscated
-    /// transport between two local endpoints.
-    ///
-    /// The point is the *wire*, not the socket. `obfuscate.rs` already has its
-    /// own codec tests and `stun.rs` its own vectors; what had never been shown
-    /// is that everything above the transport — `Channel::from_alpn` off a
-    /// negotiated ALPN, `host_handshake`/`guest_handshake`, and the consent
-    /// exchange `SessionManager` resolves — works unchanged when the bytes go
-    /// through this endpoint instead of iroh's. Nothing in this test knows
-    /// which transport it is on, which is the property being asserted
-    /// (ADR 0080).
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_handshake_and_consent_run_over_the_obfuscated_transport() {
-        use lumepeer_core::consent::Role;
-        use lumepeer_core::protocol::{Direction, MessageKind};
-        use lumepeer_core::session::{SessionManager, SessionState};
-
-        use crate::connection::{Channel, guest_handshake, host_handshake};
-
-        let host_identity = identity(1);
-        let guest_identity = identity(2);
-        let guest_id = NodeId::from_bytes(&guest_identity.verifying_key().to_bytes()).unwrap();
-
-        // No reflector: this pair is on one machine, so the address a public
-        // STUN server would report is neither available nor wanted. The
-        // endpoint binds and accepts all the same — `public_addr: None` is an
-        // ordinary outcome, not a failure (task 1 item 3).
-        let host = bind_host_via(&INVITE, &host_identity, &[], None)
-            .await
-            .unwrap();
-        assert!(host.public_addr.is_none());
-        let target = SocketAddr::new(
-            Ipv4Addr::LOCALHOST.into(),
-            host.local_addr().unwrap().port(),
-        );
-        let fingerprint = host.cert_fingerprint;
-
-        let host_side = tokio::spawn(async move {
-            let connection = host.accept().await.unwrap().unwrap();
-            // The ALPN came out of a `noq` handshake and is read by the same
-            // function that reads iroh's (§4.1).
-            assert_eq!(
-                Channel::from_alpn(connection.alpn()),
-                Some(Channel::Control)
-            );
-            assert!(connection.is_obfuscated());
-            let (mut control, hello) = host_handshake(connection).await.unwrap();
-            let peer = control.peer();
-
-            let mut sessions = SessionManager::new();
-            let request = control.recv().await.unwrap();
-            assert_eq!(request.kind, MessageKind::ConsentRequest);
-            assert_eq!(request.direction, Direction::GuestToHost);
-            sessions
-                .request_consent_as(peer, hello.role_request)
-                .unwrap();
-            sessions.grant(peer, Role::ViewOnly).unwrap();
-            assert_eq!(sessions.state(&peer), SessionState::Active);
-            control
-                .send(MessageKind::ConsentGrant(Role::ViewOnly))
-                .await
-                .unwrap();
-            // Held until the guest has read the grant: dropping the control
-            // connection closes the QUIC connection under it.
-            (peer, control)
-        });
-
-        let host_id = NodeId::from_bytes(&host_identity.verifying_key().to_bytes()).unwrap();
-        let guest = GuestObfuscatedEndpoint::bind(
-            &INVITE,
-            &guest_identity,
-            host_id,
-            target,
-            fingerprint,
-            None,
-        )
-        .unwrap();
-        let connection = guest.connect(crate::endpoint::ALPN_CONTROL).await.unwrap();
-        let mut control = guest_handshake(connection, Role::FullControl, Vec::new(), Vec::new())
-            .await
-            .unwrap();
-        // The host assigned a session id in its `HelloAck` (§9.1).
-        let session_id = control.session_id();
-        assert_ne!(session_id, [0u8; 16]);
-
-        control.send(MessageKind::ConsentRequest).await.unwrap();
-        let grant = control.recv().await.unwrap();
-        // Asked for FullControl, granted ViewOnly: the host decides, here as
-        // everywhere (§2.3).
-        assert_eq!(grant.kind, MessageKind::ConsentGrant(Role::ViewOnly));
-        assert_eq!(grant.direction, Direction::HostToGuest);
-        assert_eq!(grant.session_id, session_id);
-
-        let (peer, _host_control) = host_side.await.unwrap();
-        assert_eq!(
-            peer, guest_id,
-            "the host must see the guest's own endpoint identity, exactly as on the iroh path"
-        );
-
-        guest.close().await;
-    }
-
     /// A NAT in front of a host whose public address moves (ADR 0134): the
     /// guest reaches the host at one of two public addresses, and only the
     /// active one passes anything in either direction — the old mapping is
@@ -2435,7 +2366,7 @@ mod tests {
     /// and the session died of silence with both machines online.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_follows_a_host_whose_public_address_moved() {
-        let host = bind_host_via(&INVITE, &identity(1), &[], None)
+        let host = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let host_addr = SocketAddr::new(
@@ -2460,6 +2391,7 @@ mod tests {
 
         let host_id = NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap();
         let guest = GuestObfuscatedEndpoint::bind(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             host_id,
@@ -2468,7 +2400,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let connection = guest.connect(crate::endpoint::ALPN_CONTROL).await.unwrap();
+        let connection = guest.connect(TEST_SETTINGS.control_alpn).await.unwrap();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         assert!(
             echoed(&mut send, &mut recv, 1).await,
@@ -2494,7 +2426,7 @@ mod tests {
     /// QUIC server, and a server follows a client that migrates.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_survives_the_guests_own_address_moving() {
-        let host = bind_host_via(&INVITE, &identity(1), &[], None)
+        let host = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let host_addr = SocketAddr::new(
@@ -2519,6 +2451,7 @@ mod tests {
 
         let host_id = NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap();
         let guest = GuestObfuscatedEndpoint::bind(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             host_id,
@@ -2527,7 +2460,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let connection = guest.connect(crate::endpoint::ALPN_CONTROL).await.unwrap();
+        let connection = guest.connect(TEST_SETTINGS.control_alpn).await.unwrap();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         assert!(
             echoed(&mut send, &mut recv, 1).await,
@@ -2613,7 +2546,7 @@ mod tests {
     async fn a_full_packet_fits_an_ordinary_path_with_its_envelope() {
         const PICTURE_BYTES: usize = 4 * 1024 * 1024;
 
-        let host = bind_host_via(&INVITE, &identity(1), &[], None)
+        let host = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let host_addr = SocketAddr::new(
@@ -2636,6 +2569,7 @@ mod tests {
 
         let host_id = NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap();
         let guest = GuestObfuscatedEndpoint::bind(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             host_id,
@@ -2644,7 +2578,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let connection = guest.connect(crate::endpoint::ALPN_CONTROL).await.unwrap();
+        let connection = guest.connect(TEST_SETTINGS.control_alpn).await.unwrap();
         let mut recv = connection.accept_uni().await.unwrap();
         let picture = tokio::time::timeout(Duration::from_mins(1), recv.read_to_end(PICTURE_BYTES))
             .await
@@ -2672,19 +2606,19 @@ mod tests {
     /// with a different identity presents a different one.
     #[tokio::test]
     async fn a_restarted_host_presents_the_certificate_the_invite_pinned() {
-        let before = bind_host_via(&INVITE, &identity(1), &[], None)
+        let before = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let pinned = before.cert_fingerprint;
         before.close().await;
 
-        let after = bind_host_via(&INVITE, &identity(1), &[], None)
+        let after = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         assert_eq!(after.cert_fingerprint, pinned);
         after.close().await;
 
-        let stranger = bind_host_via(&INVITE, &identity(3), &[], None)
+        let stranger = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(3), &[], None)
             .await
             .unwrap();
         assert_ne!(stranger.cert_fingerprint, pinned);
@@ -2701,10 +2635,11 @@ mod tests {
         let host_id = NodeId::from_bytes(&host_identity.verifying_key().to_bytes()).unwrap();
 
         let host = bind_host_via(
+            &TEST_SETTINGS,
             &INVITE,
             &host_identity,
             &[&reflector.to_string()],
-            Some(Rendezvous::with_bootstrap(&testnet.bootstrap).unwrap()),
+            Some(Rendezvous::with_bootstrap(&TEST_SETTINGS, &testnet.bootstrap).unwrap()),
         )
         .await
         .unwrap();
@@ -2717,7 +2652,7 @@ mod tests {
             (peer, host)
         });
 
-        let guest_dht = Rendezvous::with_bootstrap(&testnet.bootstrap).unwrap();
+        let guest_dht = Rendezvous::with_bootstrap(&TEST_SETTINGS, &testnet.bootstrap).unwrap();
         for _ in 0..100 {
             if guest_dht.host(&host_id, &INVITE).await.is_some() {
                 break;
@@ -2732,6 +2667,7 @@ mod tests {
         let reflectors: &'static [&'static str] =
             Box::leak(vec![&*Box::leak(reflector.to_string().into_boxed_str())].into_boxed_slice());
         let guest = GuestObfuscatedEndpoint::bind_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             host_id,
@@ -2760,7 +2696,7 @@ mod tests {
     /// A rendezvous whose DHT has nobody to ask and whose push channel is
     /// the loopback `relay` (ADR 0116).
     fn signalling_through(relay: &Relay) -> Rendezvous {
-        Rendezvous::with_bootstrap(&[])
+        Rendezvous::with_bootstrap(&TEST_SETTINGS, &[])
             .unwrap()
             .with_relays(std::slice::from_ref(&relay.url))
     }
@@ -2782,9 +2718,10 @@ mod tests {
         // A bootstrap node that is there and never answers: every lookup
         // waits on it for as long as the DHT gives a request.
         let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let rendezvous = Rendezvous::with_bootstrap(&[silent.local_addr().unwrap().to_string()])
-            .unwrap()
-            .with_relays(std::slice::from_ref(&relay.url));
+        let rendezvous =
+            Rendezvous::with_bootstrap(&TEST_SETTINGS, &[silent.local_addr().unwrap().to_string()])
+                .unwrap()
+                .with_relays(std::slice::from_ref(&relay.url));
         let host_at: SocketAddr = "203.0.113.7:4115".parse().unwrap();
         let (_moves, addr) = tokio::sync::watch::channel(Some(host_at));
         let host = tokio::spawn(serve_rendezvous(
@@ -2944,6 +2881,7 @@ mod tests {
         let host_identity = identity(1);
         let host_id = NodeId::from_bytes(&host_identity.verifying_key().to_bytes()).unwrap();
         let host = bind_host_via(
+            &TEST_SETTINGS,
             &INVITE,
             &host_identity,
             &[&reflector.to_string()],
@@ -2963,6 +2901,7 @@ mod tests {
 
         let stale = UdpSocket::bind("127.0.0.1:0").unwrap();
         let guest = GuestObfuscatedEndpoint::bind_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             host_id,
@@ -3001,7 +2940,7 @@ mod tests {
         let (reflector, reflector_task) = spawn_reflector().await;
         // No rendezvous on the host: its answers would point the guest past
         // the NAT this test needs the path to go through.
-        let host = bind_host_via(&INVITE, &identity(1), &[], None)
+        let host = bind_host_via(&TEST_SETTINGS, &INVITE, &identity(1), &[], None)
             .await
             .unwrap();
         let host_addr = SocketAddr::new(
@@ -3024,6 +2963,7 @@ mod tests {
         });
 
         let guest = GuestObfuscatedEndpoint::bind_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap(),
@@ -3089,6 +3029,7 @@ mod tests {
         // Bound and never read: where the host was, and will be again.
         let nobody = UdpSocket::bind("127.0.0.1:0").unwrap();
         let guest = GuestObfuscatedEndpoint::bind_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap(),
@@ -3136,6 +3077,7 @@ mod tests {
         let relay = Relay::start().await;
         let (reflector, reflector_task) = spawn_reflector().await;
         let host = bind_host_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(1),
             &[&reflector.to_string()],
@@ -3152,6 +3094,7 @@ mod tests {
             .await;
 
         let guest = GuestObfuscatedEndpoint::bind_via(
+            &TEST_SETTINGS,
             &INVITE,
             &identity(2),
             NodeId::from_bytes(&identity(1).verifying_key().to_bytes()).unwrap(),

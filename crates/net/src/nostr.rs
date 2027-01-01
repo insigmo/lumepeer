@@ -63,9 +63,9 @@ pub const SIGNAL_RELAYS: &[&str] = &[
     "wss://nos.lol",
 ];
 
-/// The event kind signalling uses: in NIP-01's ephemeral range, so relays
-/// forward it to whoever is subscribed right now and store nothing.
-pub const SIGNAL_EVENT_KIND: u32 = 25_116;
+/// The event kind signalling uses unless a product's settings name another:
+/// re-exported from [`crate::constants`].
+pub use crate::constants::SIGNAL_EVENT_KIND;
 
 /// The subscription id this client uses on every connection. Each connection
 /// carries exactly one subscription, so it needs no more than a constant.
@@ -125,11 +125,13 @@ impl std::fmt::Debug for Channel {
 impl Channel {
     /// Connects to every relay in `relays` and subscribes to `topic` on each.
     ///
+    /// Events are published with, and taken only of, the kind `kind`.
+    ///
     /// Returns at once: the connections come up in the background, and a
     /// message published before a relay is ready is sent to it as soon as it
     /// is, provided it is still fresh ([`SIGNAL_OUTBOX_FRESH_SECS`]).
     #[must_use]
-    pub fn open<S: AsRef<str>>(relays: &[S], topic: &str) -> Self {
+    pub fn open<S: AsRef<str>>(relays: &[S], topic: &str, kind: u32) -> Self {
         let (outbox, _) = broadcast::channel(OUTBOX_CAPACITY);
         let (inbox_tx, inbox) = mpsc::channel(INBOX_CAPACITY);
         let topic: Arc<str> = Arc::from(topic);
@@ -139,6 +141,7 @@ impl Channel {
                 tokio::spawn(serve_relay(
                     Arc::from(relay.as_ref()),
                     Arc::clone(&topic),
+                    kind,
                     outbox.subscribe(),
                     inbox_tx.clone(),
                 ))
@@ -149,6 +152,7 @@ impl Channel {
             publisher: Publisher {
                 outbox,
                 topic,
+                kind,
                 key: Arc::new(random_key()),
             },
             inbox,
@@ -204,6 +208,8 @@ impl Drop for Channel {
 pub struct Publisher {
     outbox: broadcast::Sender<Outgoing>,
     topic: Arc<str>,
+    /// The event kind of everything said on the channel.
+    kind: u32,
     /// This channel's own Nostr key. Random and thrown away with the channel:
     /// it authenticates nothing here (the content is sealed by the caller),
     /// and a fresh one per channel links no two dials together.
@@ -221,7 +227,8 @@ impl std::fmt::Debug for Publisher {
 impl Publisher {
     /// Publishes `content` on the topic, on every relay.
     pub fn publish(&self, content: &str) {
-        let Some(frame) = event_frame(&self.key, &self.topic, content, unix_now()) else {
+        let Some(frame) = event_frame(&self.key, &self.topic, content, unix_now(), self.kind)
+        else {
             tracing::warn!("could not sign a signalling event");
             return;
         };
@@ -253,25 +260,30 @@ fn random_key() -> SigningKey {
 /// the kind answers a `since` with everything after it, and one fixed when
 /// the channel opened would have every reconnect replay every knock since —
 /// each one a punch and an answer out of a host that is long past it.
-fn subscription(topic: &str) -> String {
+fn subscription(topic: &str, kind: u32) -> String {
     serde_json::json!([
         "REQ",
         SUBSCRIPTION_ID,
-        {"kinds": [SIGNAL_EVENT_KIND], "#t": [topic], "since": unix_now().saturating_sub(10)}
+        {"kinds": [kind], "#t": [topic], "since": unix_now().saturating_sub(10)}
     ])
     .to_string()
 }
 
 /// A signed `["EVENT", {...}]` frame carrying `content` on `topic`
 /// (NIP-01), or `None` if signing failed.
-fn event_frame(key: &SigningKey, topic: &str, content: &str, created_at: u64) -> Option<String> {
+fn event_frame(
+    key: &SigningKey,
+    topic: &str,
+    content: &str,
+    created_at: u64,
+    kind: u32,
+) -> Option<String> {
     let pubkey = HEXLOWER.encode(&key.verifying_key().to_bytes());
     let tags = serde_json::json!([["t", topic]]);
     // NIP-01: the id is the SHA-256 of this exact array, serialized with no
     // whitespace. serde_json writes it that way, and nothing in it here (hex
     // and a fixed tag name) needs escaping.
-    let commitment =
-        serde_json::json!([0, pubkey, created_at, SIGNAL_EVENT_KIND, tags, content]).to_string();
+    let commitment = serde_json::json!([0, pubkey, created_at, kind, tags, content]).to_string();
     let id: [u8; 32] = Sha256::digest(commitment.as_bytes()).into();
     let mut aux = [0u8; 32];
     rand::rng().fill_bytes(&mut aux);
@@ -283,7 +295,7 @@ fn event_frame(key: &SigningKey, topic: &str, content: &str, created_at: u64) ->
                 "id": HEXLOWER.encode(&id),
                 "pubkey": pubkey,
                 "created_at": created_at,
-                "kind": SIGNAL_EVENT_KIND,
+                "kind": kind,
                 "tags": tags,
                 "content": content,
                 "sig": HEXLOWER.encode(&signature.to_bytes()),
@@ -306,7 +318,7 @@ enum Frame {
 
 /// Reads one text frame from a relay. Everything a relay sends is untrusted
 /// input, so nothing here trusts a shape it has not checked (§2.4).
-fn parse_frame(text: &str, topic: &str) -> Frame {
+fn parse_frame(text: &str, topic: &str, kind: u32) -> Frame {
     let Ok(serde_json::Value::Array(parts)) = serde_json::from_str::<serde_json::Value>(text)
     else {
         return Frame::Other;
@@ -325,7 +337,7 @@ fn parse_frame(text: &str, topic: &str) -> Frame {
     let Some(event) = parts.get(2) else {
         return Frame::Other;
     };
-    let kind = event.get("kind").and_then(serde_json::Value::as_u64);
+    let said = event.get("kind").and_then(serde_json::Value::as_u64);
     let on_topic = event
         .get("tags")
         .and_then(|v| v.as_array())
@@ -343,7 +355,7 @@ fn parse_frame(text: &str, topic: &str) -> Frame {
     ) else {
         return Frame::Other;
     };
-    if kind != Some(u64::from(SIGNAL_EVENT_KIND)) || !on_topic {
+    if said != Some(u64::from(kind)) || !on_topic {
         return Frame::Other;
     }
     Frame::Event {
@@ -357,13 +369,14 @@ fn parse_frame(text: &str, topic: &str) -> Frame {
 async fn serve_relay(
     relay: Arc<str>,
     topic: Arc<str>,
+    kind: u32,
     mut outbox: broadcast::Receiver<Outgoing>,
     inbox: mpsc::Sender<Heard>,
 ) {
     let mut failures = 0u32;
     loop {
         let started = Instant::now();
-        match serve_connection(&relay, &topic, &mut outbox, &inbox).await {
+        match serve_connection(&relay, &topic, kind, &mut outbox, &inbox).await {
             Ok(()) => return,
             Err(error) => tracing::debug!(%relay, %error, "signalling relay connection ended"),
         }
@@ -395,6 +408,7 @@ fn reconnect_pause(failures: u32) -> Duration {
 async fn serve_connection(
     relay: &str,
     topic: &str,
+    kind: u32,
     outbox: &mut broadcast::Receiver<Outgoing>,
     inbox: &mpsc::Sender<Heard>,
 ) -> Result<(), String> {
@@ -405,7 +419,7 @@ async fn serve_connection(
     .await
     .map_err(|_| "connect timed out".to_owned())??;
     socket
-        .send(Message::text(subscription(topic)))
+        .send(Message::text(subscription(topic, kind)))
         .await
         .map_err(|e| e.to_string())?;
     tracing::debug!(%relay, "signalling relay subscribed");
@@ -424,7 +438,7 @@ async fn serve_connection(
                 let Some(text) = frame.as_text() else {
                     continue;
                 };
-                match parse_frame(text, topic) {
+                match parse_frame(text, topic, kind) {
                     Frame::Event { id, content } => {
                         if inbox.send(Heard { id, content }).await.is_err() {
                             return Ok(());
@@ -561,7 +575,7 @@ mod tests {
     #[test]
     fn an_event_carries_its_nip01_id_and_a_valid_signature() {
         let key = random_key();
-        let frame = event_frame(&key, "abcd", "0011", 1_790_000_000).unwrap();
+        let frame = event_frame(&key, "abcd", "0011", 1_790_000_000, SIGNAL_EVENT_KIND).unwrap();
         let value: serde_json::Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(value[0], "EVENT");
         let event = &value[1];
@@ -593,19 +607,29 @@ mod tests {
     #[test]
     fn only_events_on_this_subscription_kind_and_topic_are_taken() {
         let key = random_key();
-        let frame = event_frame(&key, "abcd", "0011", 1).unwrap();
+        let frame = event_frame(&key, "abcd", "0011", 1, SIGNAL_EVENT_KIND).unwrap();
         let value: serde_json::Value = serde_json::from_str(&frame).unwrap();
         let forwarded = serde_json::json!(["EVENT", SUBSCRIPTION_ID, value[1]]).to_string();
 
-        match parse_frame(&forwarded, "abcd") {
+        match parse_frame(&forwarded, "abcd", SIGNAL_EVENT_KIND) {
             Frame::Event { content, .. } => assert_eq!(content, "0011"),
             other => panic!("expected the event, got {other:?}"),
         }
-        assert_eq!(parse_frame(&forwarded, "ffff"), Frame::Other);
-        let other_sub = serde_json::json!(["EVENT", "zz", value[1]]).to_string();
-        assert_eq!(parse_frame(&other_sub, "abcd"), Frame::Other);
         assert_eq!(
-            parse_frame(r#"["CLOSED","lp","rate-limited"]"#, "abcd"),
+            parse_frame(&forwarded, "ffff", SIGNAL_EVENT_KIND),
+            Frame::Other
+        );
+        let other_sub = serde_json::json!(["EVENT", "zz", value[1]]).to_string();
+        assert_eq!(
+            parse_frame(&other_sub, "abcd", SIGNAL_EVENT_KIND),
+            Frame::Other
+        );
+        assert_eq!(
+            parse_frame(
+                r#"["CLOSED","lp","rate-limited"]"#,
+                "abcd",
+                SIGNAL_EVENT_KIND
+            ),
             Frame::Closed("rate-limited".to_owned())
         );
         for junk in [
@@ -616,7 +640,11 @@ mod tests {
             r#"["EVENT","lp",7]"#,
             "\u{0}",
         ] {
-            assert_eq!(parse_frame(junk, "abcd"), Frame::Other, "{junk:?}");
+            assert_eq!(
+                parse_frame(junk, "abcd", SIGNAL_EVENT_KIND),
+                Frame::Other,
+                "{junk:?}"
+            );
         }
     }
 
@@ -686,7 +714,8 @@ mod tests {
     /// The `["EVENT", "lp", {...}]` a relay forwards for an event this
     /// client signs, with the parts a test wants to vary.
     fn forwarded(subscription: &str, topic: &str, kind: u32, content: &str) -> String {
-        let frame = event_frame(&random_key(), topic, content, unix_now()).unwrap();
+        let frame =
+            event_frame(&random_key(), topic, content, unix_now(), SIGNAL_EVENT_KIND).unwrap();
         let mut frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
         let mut event = frame[1].take();
         event["kind"] = kind.into();
@@ -699,8 +728,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_event_reaches_the_other_channel_on_the_topic_once() {
         let relay = Relay::start().await;
-        let mut guest = Channel::open(&[&relay.url], "t1");
-        let mut host = Channel::open(&[&relay.url], "t1");
+        let mut guest = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
+        let mut host = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("both subscriptions", |seen| seen.filters.len() == 2)
             .await;
@@ -720,7 +749,7 @@ mod tests {
             .local_addr()
             .unwrap();
         // Nothing listens on `port` now: the first connect is refused.
-        let early = Channel::open(&[format!("ws://{port}")], "t1");
+        let early = Channel::open(&[format!("ws://{port}")], "t1", SIGNAL_EVENT_KIND);
         early.publish("early");
         tokio::time::sleep(Duration::from_millis(300)).await;
 
@@ -739,8 +768,8 @@ mod tests {
         let first = Relay::start().await;
         let second = Relay::start().await;
         let relays = [&first.url, &second.url];
-        let guest = Channel::open(&relays, "t1");
-        let mut host = Channel::open(&relays, "t1");
+        let guest = Channel::open(&relays, "t1", SIGNAL_EVENT_KIND);
+        let mut host = Channel::open(&relays, "t1", SIGNAL_EVENT_KIND);
         for relay in [&first, &second] {
             relay
                 .wait_for("both subscriptions", |seen| seen.filters.len() == 2)
@@ -761,7 +790,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn only_this_channels_events_reach_it_whatever_a_relay_sends() {
         let relay = Relay::start().await;
-        let mut channel = Channel::open(&[&relay.url], "t1");
+        let mut channel = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("the subscription", |seen| seen.filters.len() == 1)
             .await;
@@ -794,7 +823,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_closed_subscription_is_renewed_from_the_time_it_is_renewed() {
         let relay = Relay::start().await;
-        let mut channel = Channel::open(&[&relay.url], "t1");
+        let mut channel = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("the subscription", |seen| seen.filters.len() == 1)
             .await;
@@ -814,7 +843,7 @@ mod tests {
             "the renewed subscription asked from {renewed}, the first from {first}"
         );
 
-        let other = Channel::open(&[&relay.url], "t1");
+        let other = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("the other subscription", |seen| seen.filters.len() == 3)
             .await;
@@ -830,7 +859,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_dropped_connection_is_replaced() {
         let relay = Relay::start().await;
-        let mut channel = Channel::open(&[&relay.url], "t1");
+        let mut channel = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("the subscription", |seen| seen.filters.len() == 1)
             .await;
@@ -841,7 +870,7 @@ mod tests {
                 seen.accepted == 2 && seen.filters.len() == 2
             })
             .await;
-        let other = Channel::open(&[&relay.url], "t1");
+        let other = Channel::open(&[&relay.url], "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("the other subscription", |seen| seen.filters.len() == 3)
             .await;
@@ -858,8 +887,12 @@ mod tests {
             .local_addr()
             .unwrap();
         let relay = Relay::start().await;
-        let mut both = Channel::open(&[format!("ws://{dead}"), relay.url.clone()], "t1");
-        let mut live = Channel::open(std::slice::from_ref(&relay.url), "t1");
+        let mut both = Channel::open(
+            &[format!("ws://{dead}"), relay.url.clone()],
+            "t1",
+            SIGNAL_EVENT_KIND,
+        );
+        let mut live = Channel::open(std::slice::from_ref(&relay.url), "t1", SIGNAL_EVENT_KIND);
         relay
             .wait_for("both subscriptions", |seen| seen.filters.len() == 2)
             .await;
@@ -883,7 +916,7 @@ mod tests {
     async fn dropping_the_channel_closes_its_connections() {
         let first = Relay::start().await;
         let second = Relay::start().await;
-        let channel = Channel::open(&[&first.url, &second.url], "t1");
+        let channel = Channel::open(&[&first.url, &second.url], "t1", SIGNAL_EVENT_KIND);
         for relay in [&first, &second] {
             relay
                 .wait_for("the connection", |seen| seen.open == 1)
@@ -1103,6 +1136,7 @@ mod wire_frozen {
     fn wire_frozen_nostr_event_and_subscription() {
         let golden: Value = serde_json::from_str(include_str!("../golden/wire.json")).unwrap();
         let nostr = &golden["nostr"];
+        let kind = crate::settings::from_golden().signal_event_kind;
         let expected = &nostr["event"];
         let topic = golden["rendezvous"]["topic"].as_str().unwrap();
         let content = expected["content"].as_str().unwrap();
@@ -1116,6 +1150,7 @@ mod wire_frozen {
             topic,
             content,
             expected["created_at"].as_u64().unwrap(),
+            kind,
         );
         let mut frame: Value = serde_json::from_str(&frame.unwrap()).unwrap();
         assert_eq!(frame[0], "EVENT");
@@ -1124,7 +1159,7 @@ mod wire_frozen {
         assert_eq!(signature.as_str().unwrap().len(), 128);
         assert_eq!(&frame[1], expected);
 
-        let mut request: Value = serde_json::from_str(&subscription(topic)).unwrap();
+        let mut request: Value = serde_json::from_str(&subscription(topic, kind)).unwrap();
         assert_eq!(request[0], "REQ");
         assert_eq!(request[1], nostr["subscription_id"]);
         request[2].as_object_mut().unwrap().remove("since").unwrap();
@@ -1133,7 +1168,7 @@ mod wire_frozen {
         // An installed build's event, as a relay forwards it, is still heard.
         let forwarded = json!(["EVENT", nostr["subscription_id"], expected]).to_string();
         assert_eq!(
-            parse_frame(&forwarded, topic),
+            parse_frame(&forwarded, topic, kind),
             Frame::Event {
                 id: expected["id"].as_str().unwrap().to_owned(),
                 content: content.to_owned(),

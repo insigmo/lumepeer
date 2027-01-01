@@ -145,6 +145,7 @@ pub fn choose(
         let secret = from_keychain::secret(&directory)?;
         let keystore = || {
             Box::new(lumepeer_net::keystore::FileKeystore::new(
+                &lumepeer_net::LUMEPEER,
                 directory.join("identity.key"),
                 &secret,
             ))
@@ -742,7 +743,13 @@ mod protected {
     /// Every store of the protected `directory`.
     fn placement_in(directory: &Path) -> Option<Placement> {
         let secret = lumepeer_service::program_data::keystore_secret(directory)?;
-        let keystore = || Box::new(FileKeystore::new(directory.join("identity.key"), &secret));
+        let keystore = || {
+            Box::new(FileKeystore::new(
+                &lumepeer_net::LUMEPEER,
+                directory.join("identity.key"),
+                &secret,
+            ))
+        };
         Some(Placement {
             keystore: keystore(),
             remembered: keystore(),
@@ -1221,6 +1228,7 @@ mod from_keychain {
             let secret = secret(dir).unwrap();
             let keystore = || {
                 Box::new(lumepeer_net::keystore::FileKeystore::new(
+                    &lumepeer_net::LUMEPEER,
                     dir.join("identity.key"),
                     &secret,
                 ))

@@ -20,7 +20,6 @@ use data_encoding::HEXLOWER;
 use ed25519_dalek::SigningKey;
 use lumepeer_core::clock::Instant;
 use lumepeer_core::consent::Role;
-use lumepeer_net::endpoint::SUPPORTED_ALPNS;
 use lumepeer_net::keystore::{
     AUDIT_SALT_ENTRY, FileKeystore, IDENTITY_ENTRY, Keystore as _, UNATTENDED_PASSWORD_ENTRY,
     UNATTENDED_ROLE_ENTRY, UNATTENDED_TOTP_ENTRY,
@@ -30,6 +29,7 @@ use lumepeer_net::ticket::{
     INVITE_CODE_PREFIX, INVITE_LINK_PREFIX, INVITE_SCHEME, InviteTicket, invite_link,
 };
 use lumepeer_net::video_datagram::{DATAGRAM_HEADER_BYTES, Delivery, Reassembler, packetise};
+use lumepeer_net::{LUMEPEER, SUPPORTED_ALPNS};
 use serde_json::Value;
 
 fn golden() -> Value {
@@ -65,6 +65,9 @@ fn wire_frozen_alpns() {
         .map(|alpn| std::str::from_utf8(alpn).unwrap())
         .collect();
     assert_eq!(spoken, expected);
+    // And the endpoints are handed the same list, dialing control first.
+    assert_eq!(LUMEPEER.alpns, SUPPORTED_ALPNS);
+    assert_eq!(LUMEPEER.control_alpn, expected[0].as_bytes());
 }
 
 #[test]
@@ -81,7 +84,7 @@ fn wire_frozen_obfuscated_transport_keys_and_envelope() {
         let direction = directions.next().expect("two obfuscation keys, no more");
         assert_eq!(unhex(&entry["input_hex"]), invite_id);
         assert_eq!(
-            derive_datagram_key(&invite_id, direction).as_slice(),
+            derive_datagram_key(&LUMEPEER.key_contexts, &invite_id, direction).as_slice(),
             unhex(&entry["key_hex"]),
             "{}",
             text(&entry["string"])
@@ -94,9 +97,12 @@ fn wire_frozen_obfuscated_transport_keys_and_envelope() {
 
     // A datagram an installed peer sealed still opens.
     let payload = unhex(&envelope["payload_hex"]);
-    let at_guest = Obfuscator::for_guest(&invite_id).open(&unhex(&envelope["host_to_guest_hex"]));
+    let contexts = &LUMEPEER.key_contexts;
+    let at_guest =
+        Obfuscator::for_guest(contexts, &invite_id).open(&unhex(&envelope["host_to_guest_hex"]));
     assert_eq!(at_guest.unwrap(), payload);
-    let at_host = Obfuscator::for_host(&invite_id).open(&unhex(&envelope["guest_to_host_hex"]));
+    let at_host =
+        Obfuscator::for_host(contexts, &invite_id).open(&unhex(&envelope["guest_to_host_hex"]));
     assert_eq!(at_host.unwrap(), payload);
 }
 
@@ -131,8 +137,12 @@ fn wire_frozen_keystore_entry_names_and_file_fallback() {
     // The identity file an installed build wrote is still read.
     let format = &keystore["file_format"];
     std::fs::write(&path, unhex(&format["blob_hex"])).unwrap();
-    let store = FileKeystore::new(&path, text(&format["user_secret_utf8"]).as_bytes());
-    let loaded = store.load_identity().unwrap().unwrap();
+    let store = FileKeystore::new(
+        &lumepeer_net::LUMEPEER,
+        &path,
+        text(&format["user_secret_utf8"]).as_bytes(),
+    );
+    let loaded = store.load_identity(IDENTITY_ENTRY).unwrap().unwrap();
     assert_eq!(loaded.to_bytes().to_vec(), unhex(&format["secret_hex"]));
 
     // Every name is still looked for in the same file.
@@ -150,30 +160,43 @@ fn wire_frozen_keystore_entry_names_and_file_fallback() {
 }
 
 /// The platform stores are compiled one per system and reach the real
-/// keystore, so their names are checked in the source, on every system.
+/// keystore, so the names are checked in the settings, and that each store
+/// files under them in the source, on every system.
 #[test]
 fn wire_frozen_keystore_platform_names() {
     let golden = golden();
     let keystore = &golden["keystore"];
+    let names = &LUMEPEER.keystore;
+    assert_eq!(names.service, text(&keystore["service"]));
+    assert_eq!(names.attribute, text(&keystore["attribute"]));
+    assert_eq!(names.item_label("{entry}"), text(&keystore["label"]));
+
+    let app = include_str!("../src/app.rs");
+    assert!(
+        app.contains("keystore::open(&LUMEPEER.keystore)"),
+        "the platform store is not opened under these names"
+    );
     let source = include_str!("../src/keystore.rs");
-    let service = text(&keystore["service"]);
+    assert_eq!(
+        source.matches("Keystore::new(names),").count(),
+        3,
+        "every platform store is handed the names"
+    );
     assert_eq!(
         source
-            .matches(&format!("const SERVICE: &str = \"{service}\";"))
+            .matches("_generic_password(self.names.service, entry")
             .count(),
-        2,
-        "macOS and Windows file under one service name"
+        3,
+        "the Keychain reads, writes and deletes under the service name"
     );
     for declaration in [
-        format!(
-            "const ATTRIBUTE: &str = \"{}\";",
-            text(&keystore["attribute"])
-        ),
+        "Entry::new(self.names.service, name)".to_owned(),
+        "HashMap::from([(names.attribute, entry)])".to_owned(),
+        "&names.item_label(&entry),".to_owned(),
         format!(
             "const CONTENT_TYPE: &str = \"{}\";",
             text(&keystore["content_type"])
         ),
-        format!("&format!(\"{}\"),", text(&keystore["label"])),
     ] {
         assert!(source.contains(&declaration), "missing: {declaration}");
     }

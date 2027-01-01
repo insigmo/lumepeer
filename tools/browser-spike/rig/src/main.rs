@@ -39,7 +39,7 @@ use lumepeer_media::capture::{
     ScreenCapturer,
 };
 use lumepeer_net::keystore::MemoryKeystore;
-use lumepeer_net::{InviteTicket, PeerEndpoint};
+use lumepeer_net::InviteTicket;
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, ConnectPhase, SessionStateDto, default_capture,
@@ -399,7 +399,7 @@ async fn actor(
 ) -> Outcome<ActorHandle> {
     let relayed = !policy.obfuscated;
     let identity = ed25519_dalek::SigningKey::from_bytes(&secret.to_bytes());
-    let endpoint = PeerEndpoint::bind(secret, None, None).await?;
+    let endpoint = lumepeer_net::app::bind(secret, None, None).await?;
     if relayed {
         tokio::time::timeout(Duration::from_secs(20), endpoint.online()).await?;
     }

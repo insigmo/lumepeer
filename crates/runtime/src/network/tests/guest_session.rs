@@ -27,9 +27,12 @@ impl Guest {
     async fn joining(host: &ActorHandle, role: Role, features: &[&str]) -> Self {
         let invite = host.invite_create(role, false).await.unwrap();
         let (session, events, media) = join(Join {
-            endpoint: PeerEndpoint::bind_local(iroh::SecretKey::generate())
-                .await
-                .unwrap(),
+            endpoint: PeerEndpoint::bind_local(
+                &lumepeer_net::LUMEPEER,
+                iroh::SecretKey::generate(),
+            )
+            .await
+            .unwrap(),
             direct: None,
             invite: invite.code,
             features: features.iter().map(|&f| f.to_owned()).collect(),
@@ -211,7 +214,9 @@ async fn a_front_ends_guest_proves_the_device_password() {
         let invite = invite.code.clone();
         async move {
             let (session, events, media) = join(Join {
-                endpoint: PeerEndpoint::bind_local(secret).await.unwrap(),
+                endpoint: PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, secret)
+                    .await
+                    .unwrap(),
                 direct: None,
                 invite,
                 features: Vec::new(),

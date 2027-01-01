@@ -9,7 +9,7 @@
 //! control channel: no consent UI, no capture, no media.
 //!
 //! Set `LUMEPEER_RELAY_ONLY=1` (see
-//! [`lumepeer_net::endpoint::relay_only_enabled`]) to clear the direct IP
+//! [`lumepeer_net::app::relay_only_enabled`]) to clear the direct IP
 //! transports, so the session can only be carried by the relay — out to the
 //! internet and back. That is how this probe answers the WAN question: two
 //! machines on one LAN otherwise reach each other without the internet being
@@ -32,7 +32,7 @@ use std::time::Duration;
 use ed25519_dalek::SigningKey;
 use lumepeer_core::consent::Role;
 use lumepeer_core::protocol::MessageKind;
-use lumepeer_net::endpoint::relay_only_enabled;
+use lumepeer_net::app::relay_only_enabled;
 use lumepeer_net::{InviteTicket, PeerEndpoint};
 
 /// How long to wait for a relay before giving up on the whole probe.
@@ -88,7 +88,7 @@ async fn bind() -> Result<(PeerEndpoint, SigningKey), String> {
     );
     let secret = iroh::SecretKey::generate();
     let identity = SigningKey::from_bytes(&secret.to_bytes());
-    let endpoint = PeerEndpoint::bind(secret, None, None)
+    let endpoint = lumepeer_net::app::bind(secret, None, None)
         .await
         .map_err(|e| format!("bind: {e}"))?;
     println!("NODE {}", endpoint.node_id());

@@ -2604,6 +2604,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "iroh",
+ "iroh-base",
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
  "k256",
@@ -2629,6 +2630,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-websockets",
  "tracing",
+ "web-time",
  "webpki-roots",
 ]
 

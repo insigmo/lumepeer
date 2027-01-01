@@ -34,10 +34,10 @@ use tokio::io::AsyncWriteExt as _;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 async fn host_and_guest() -> (PeerEndpoint, PeerEndpoint) {
-    let host = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let host = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
-    let guest = PeerEndpoint::bind_local(iroh::SecretKey::generate())
+    let guest = PeerEndpoint::bind_local(&lumepeer_net::LUMEPEER, iroh::SecretKey::generate())
         .await
         .unwrap();
     (host, guest)
