@@ -1,4 +1,6 @@
-//! Invite tickets and their text/short-link encodings (design doc §7).
+//! Lumepeer's invite tickets and their text/short-link encodings (design doc
+//! §7): [`crate::signed_ticket::Ticket`] with a role as its payload, a prefix,
+//! links and a lifetime.
 //!
 //! A ticket carries a TTL of `INVITE_TICKET_TTL_SECS` and is reusable until
 //! it expires or the host issues a replacement (ADR 0016). The invite code
@@ -8,18 +10,19 @@
 //! Parsing a ticket authorizes nothing: the host verifies the signature, the
 //! TTL and the registry state, and the guest still has to pass consent (§2.3).
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::ops::{Deref, DerefMut};
 
-use data_encoding::BASE32_NOPAD;
-use ed25519_dalek::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use lumepeer_core::consent::Role;
-use lumepeer_core::constants::{INVITE_ID_BITS, INVITE_TICKET_TTL_SECS, SHORT_LINK_ID_BITS};
+use lumepeer_core::constants::{INVITE_TICKET_TTL_SECS, SHORT_LINK_ID_BITS};
 use lumepeer_core::protocol::PROTOCOL_MAJOR;
 use rand::Rng as _;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{NetError, Result};
+use crate::signed_ticket::TicketTerms;
+pub use crate::signed_ticket::{INVITE_ID_BYTES, Ticket, TicketRegistry, TicketState};
 
 /// Prefix of the invite code, so a reader can tell our tickets apart.
 pub const INVITE_CODE_PREFIX: &str = "lumepeer1:";
@@ -71,69 +74,29 @@ pub fn invite_code_in(text: &str) -> Result<&str> {
     }
 }
 
-/// Bytes of the random invite id, from `INVITE_ID_BITS` (§14).
-pub const INVITE_ID_BYTES: usize = INVITE_ID_BITS / 8;
 /// Bytes of the opaque short-link id, from `SHORT_LINK_ID_BITS` (§14).
 pub const SHORT_LINK_ID_BYTES: usize = SHORT_LINK_ID_BITS / 8;
 
 /// Invitation issued by the host (§7). Live until its TTL runs out or the
 /// host issues a replacement (ADR 0016).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InviteTicket {
-    /// Protocol major the host speaks (§9.1).
-    pub protocol_major: u16,
-    /// Serialized address of the host (`iroh::EndpointAddr`, the `NodeAddr` of
-    /// the design doc).
-    pub node_addr: Vec<u8>,
-    /// Random identifier, `INVITE_ID_BITS` wide.
-    pub invite_id: [u8; INVITE_ID_BYTES],
-    /// Unix seconds after which the ticket is dead.
-    pub expires_at: u64,
-    /// Capability the guest is allowed to ask for; the host still decides (§2.3).
-    pub allowed_request: Role,
-    /// Host's public reflexive address on the obfuscated transport, if STUN
-    /// discovery found one (task 17 increment 2, ADR 0053). `None` when no
-    /// reflector answered or the mapping is unusable (double NAT), in which
-    /// case a guest falls back to `node_addr` over the existing iroh path.
-    pub obfuscated_addr: Option<SocketAddr>,
-    /// Blake3 fingerprint of the host's self-signed cert for the obfuscated
-    /// transport, if `obfuscated_addr` is set (task 17 increment 2, ADR 0053).
-    /// A guest pins its TLS verification to exactly this cert rather than
-    /// validating against a CA, since there is no CA for an ad-hoc peer cert.
-    pub host_cert_fingerprint: Option<[u8; 32]>,
-    /// Ed25519 signature of the host over the preceding fields.
-    #[serde(with = "serde_big_array::BigArray")]
-    pub signature: [u8; 64],
-}
-
-/// The signed part of a ticket: everything except the signature itself.
-#[derive(Debug, Serialize)]
-struct SignedFields<'a> {
-    protocol_major: u16,
-    node_addr: &'a [u8],
-    invite_id: &'a [u8; INVITE_ID_BYTES],
-    expires_at: u64,
-    allowed_request: Role,
-    obfuscated_addr: Option<SocketAddr>,
-    host_cert_fingerprint: Option<[u8; 32]>,
-}
-
-/// Lifecycle of a ticket on the host side (§7, as amended by ADR 0016).
 ///
-/// A live ticket may be claimed more than once: the host's consent decision,
-/// not the invite, is what authorizes a session, and a guest that was let in
-/// once has to be able to come back without the host reading out a new code.
-/// What bounds an invite is its TTL and the host's own ability to retire it by
-/// issuing a replacement — never a claim count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TicketState {
-    /// Issued and claimable, however many times, until it expires or the host
-    /// retires it.
-    Live,
-    /// TTL elapsed; no further claim is possible.
-    Expired,
-    /// Withdrawn by the host, which is what issuing a replacement does.
-    Retired,
+/// Its fields are those of [`Ticket`], read through `Deref`;
+/// `allowed_request` is the role the guest may ask for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteTicket(Ticket<Role>);
+
+impl Deref for InviteTicket {
+    type Target = Ticket<Role>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for InviteTicket {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl InviteTicket {
@@ -190,30 +153,18 @@ impl InviteTicket {
         obfuscated_addr: Option<SocketAddr>,
         host_cert_fingerprint: Option<[u8; 32]>,
     ) -> Result<Self> {
-        let node_addr = postcard::to_allocvec(addr).map_err(|_| NetError::MalformedTicket)?;
-        let expires_at = now.saturating_add(INVITE_TICKET_TTL_SECS);
-
-        let signed = postcard::to_allocvec(&SignedFields {
-            protocol_major: PROTOCOL_MAJOR,
-            node_addr: &node_addr,
-            invite_id: &invite_id,
-            expires_at,
-            allowed_request,
-            obfuscated_addr,
-            host_cert_fingerprint,
-        })
-        .map_err(|_| NetError::MalformedTicket)?;
-
-        Ok(Self {
-            protocol_major: PROTOCOL_MAJOR,
-            node_addr,
-            invite_id,
-            expires_at,
-            allowed_request,
-            obfuscated_addr,
-            host_cert_fingerprint,
-            signature: signing_key.sign(&signed).to_bytes(),
-        })
+        Ok(Self(Ticket::sign(
+            signing_key,
+            TicketTerms {
+                protocol_major: PROTOCOL_MAJOR,
+                addr,
+                invite_id,
+                expires_at: now.saturating_add(INVITE_TICKET_TTL_SECS),
+                allowed_request,
+                obfuscated_addr,
+                host_cert_fingerprint,
+            },
+        )?))
     }
 
     /// Verifies the host signature and the TTL against `now` (Unix seconds).
@@ -222,55 +173,17 @@ impl InviteTicket {
     /// [`NetError::InvalidTicket`] if the signature does not verify, the
     /// protocol major differs or the ticket has expired.
     pub fn verify(&self, verifying_key: &VerifyingKey, now: u64) -> Result<()> {
-        if self.protocol_major != PROTOCOL_MAJOR || self.is_expired_at(now) {
-            return Err(NetError::InvalidTicket);
-        }
-        self.verify_signature(verifying_key)
+        Ok(self.0.verify(verifying_key, PROTOCOL_MAJOR, now)?)
     }
 
     /// Guest side: the host this ticket names, after checking that the same
-    /// host signed it (ADR 0122).
-    ///
-    /// A ticket is signed with the key of the endpoint it names, so a guest
-    /// can check it without having met the host: everything the ticket
-    /// carries — the obfuscated transport's address and the certificate
-    /// fingerprint it pins, the role — then provably comes from the endpoint
-    /// the handshake will authenticate. Without this, a code edited on its
-    /// way to the guest could keep the host's identity and swap only the
-    /// pinned fingerprint, and send the guest's first transport to whoever
-    /// holds that certificate instead.
-    ///
-    /// The TTL and the protocol major are the host's to judge and are not
-    /// read here: this answers "who wrote it", not "will it be honoured".
+    /// host signed it ([`Ticket::verify_issuer`], ADR 0122).
     ///
     /// # Errors
     /// [`NetError::MalformedTicket`] if the address does not decode, and
     /// [`NetError::InvalidTicket`] if the signature is not the named host's.
     pub fn verify_issuer(&self) -> Result<iroh::EndpointAddr> {
-        let addr = self.endpoint_addr()?;
-        let key =
-            VerifyingKey::from_bytes(addr.id.as_bytes()).map_err(|_| NetError::InvalidTicket)?;
-        self.verify_signature(&key)?;
-        Ok(addr)
-    }
-
-    /// The signature check both [`Self::verify`] and [`Self::verify_issuer`]
-    /// end in.
-    fn verify_signature(&self, verifying_key: &VerifyingKey) -> Result<()> {
-        let signed = postcard::to_allocvec(&SignedFields {
-            protocol_major: self.protocol_major,
-            node_addr: &self.node_addr,
-            invite_id: &self.invite_id,
-            expires_at: self.expires_at,
-            allowed_request: self.allowed_request,
-            obfuscated_addr: self.obfuscated_addr,
-            host_cert_fingerprint: self.host_cert_fingerprint,
-        })
-        .map_err(|_| NetError::InvalidTicket)?;
-        let signature = ed25519_dalek::Signature::from_bytes(&self.signature);
-        verifying_key
-            .verify(&signed, &signature)
-            .map_err(|_| NetError::InvalidTicket)
+        Ok(self.0.verify_issuer()?)
     }
 
     /// Host address carried by the ticket.
@@ -278,19 +191,7 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] if the embedded address does not decode.
     pub fn endpoint_addr(&self) -> Result<iroh::EndpointAddr> {
-        postcard::from_bytes(&self.node_addr).map_err(|_| NetError::MalformedTicket)
-    }
-
-    /// Whether this invite is dialable from the host's own network or VPN
-    /// only: it names no relay and no address of the obfuscated transport
-    /// (ADR 0195). That is what an invite of the LAN/VPN-only mode looks like,
-    /// and one issued before the endpoint reached a relay.
-    #[must_use]
-    pub fn is_lan_only(&self) -> bool {
-        self.obfuscated_addr.is_none()
-            && self
-                .endpoint_addr()
-                .is_ok_and(|addr| addr.relay_urls().next().is_none())
+        Ok(self.0.endpoint_addr()?)
     }
 
     /// Encodes the ticket into the invite code the host shows and the guest
@@ -299,11 +200,7 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] if encoding fails.
     pub fn to_code(&self) -> Result<String> {
-        let bytes = self.to_proof()?;
-        Ok(format!(
-            "{INVITE_CODE_PREFIX}{}",
-            BASE32_NOPAD.encode(&bytes)
-        ))
+        Ok(self.0.to_code(INVITE_CODE_PREFIX)?)
     }
 
     /// What a guest shows the host in its `Hello`: the ticket as it was
@@ -312,7 +209,7 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] if encoding fails.
     pub fn to_proof(&self) -> Result<Vec<u8>> {
-        postcard::to_allocvec(self).map_err(|_| NetError::MalformedTicket)
+        Ok(self.0.to_proof()?)
     }
 
     /// Parses a ticket produced by [`Self::to_code`], given as the code itself
@@ -324,19 +221,8 @@ impl InviteTicket {
     /// # Errors
     /// [`NetError::MalformedTicket`] on decoding failure.
     pub fn from_code(encoded: &str) -> Result<Self> {
-        let body = invite_code_in(encoded)?
-            .strip_prefix(INVITE_CODE_PREFIX)
-            .ok_or(NetError::MalformedTicket)?;
-        let bytes = BASE32_NOPAD
-            .decode(body.as_bytes())
-            .map_err(|_| NetError::MalformedTicket)?;
-        postcard::from_bytes(&bytes).map_err(|_| NetError::MalformedTicket)
-    }
-
-    /// Whether `now` (Unix seconds) is past `expires_at`.
-    #[must_use]
-    pub const fn is_expired_at(&self, now: u64) -> bool {
-        now > self.expires_at
+        let code = invite_code_in(encoded)?;
+        Ok(Self(Ticket::from_code(INVITE_CODE_PREFIX, code)?))
     }
 }
 
@@ -346,73 +232,6 @@ pub fn new_short_link_id() -> [u8; SHORT_LINK_ID_BYTES] {
     let mut id = [0u8; SHORT_LINK_ID_BYTES];
     rand::rng().fill_bytes(&mut id);
     id
-}
-
-/// Host-side registry of issued tickets. A claim checks that the invite is one
-/// this host issued, is still live and has not expired; a repeat claim of a
-/// live ticket is allowed and still faces consent (§7, ADR 0016).
-#[derive(Debug, Default)]
-pub struct TicketRegistry {
-    states: HashMap<[u8; INVITE_ID_BYTES], TicketState>,
-}
-
-impl TicketRegistry {
-    /// Creates an empty registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            states: HashMap::new(),
-        }
-    }
-
-    /// Records a freshly issued ticket as [`TicketState::Live`].
-    pub fn register(&mut self, ticket: &InviteTicket) {
-        self.states.insert(ticket.invite_id, TicketState::Live);
-    }
-
-    /// State of a ticket, if the host issued it.
-    #[must_use]
-    pub fn state(&self, invite_id: &[u8; INVITE_ID_BYTES]) -> Option<TicketState> {
-        self.states.get(invite_id).copied()
-    }
-
-    /// Claims a ticket for a peer that presented it.
-    ///
-    /// Expires the entry when `now` is past the TTL, and refuses anything this
-    /// host did not issue or has already retired. A live ticket claimed again
-    /// is accepted: the guest still has to pass consent, and that is where the
-    /// host decides (§2.3, ADR 0016).
-    ///
-    /// # Errors
-    /// [`NetError::InvalidTicket`] if the ticket is unknown, expired or
-    /// retired.
-    pub fn claim(&mut self, ticket: &InviteTicket, now: u64) -> Result<()> {
-        let state = self
-            .states
-            .get_mut(&ticket.invite_id)
-            .ok_or(NetError::InvalidTicket)?;
-        if ticket.is_expired_at(now) {
-            *state = TicketState::Expired;
-            return Err(NetError::InvalidTicket);
-        }
-        if *state != TicketState::Live {
-            return Err(NetError::InvalidTicket);
-        }
-        Ok(())
-    }
-
-    /// Retires every ticket this host has issued so far.
-    ///
-    /// Issuing a replacement invite is what calls this: exactly one invite is
-    /// live at a time, so "refresh the code" is also how a host withdraws the
-    /// one it handed out earlier (ADR 0016).
-    pub fn retire_all(&mut self) {
-        for state in self.states.values_mut() {
-            if *state == TicketState::Live {
-                *state = TicketState::Retired;
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -620,71 +439,6 @@ mod tests {
             swapped.verify_issuer(),
             Err(NetError::InvalidTicket)
         ));
-    }
-
-    /// ADR 0016: an invite is a way back to a host the guest has already been
-    /// let in to, so the same code has to keep working. Consent, not the
-    /// invite, is what authorizes each of those sessions.
-    #[test]
-    fn a_live_ticket_can_be_claimed_more_than_once() {
-        let issued = ticket(1_000);
-        let mut registry = TicketRegistry::new();
-        registry.register(&issued);
-        registry.claim(&issued, 1_000).unwrap();
-        registry.claim(&issued, 1_000).unwrap();
-        registry
-            .claim(&issued, 1_000 + INVITE_TICKET_TTL_SECS)
-            .unwrap();
-        assert_eq!(registry.state(&issued.invite_id), Some(TicketState::Live));
-    }
-
-    /// The host's own withdrawal path: issuing a replacement invite retires
-    /// every code it read out before, and a retired code stops working at
-    /// once even though its TTL has not run out.
-    #[test]
-    fn a_retired_ticket_is_refused_even_before_its_ttl_runs_out() {
-        let issued = ticket(1_000);
-        let mut registry = TicketRegistry::new();
-        registry.register(&issued);
-        registry.claim(&issued, 1_000).unwrap();
-
-        registry.retire_all();
-        assert_eq!(
-            registry.state(&issued.invite_id),
-            Some(TicketState::Retired)
-        );
-        assert!(matches!(
-            registry.claim(&issued, 1_000),
-            Err(NetError::InvalidTicket)
-        ));
-    }
-
-    /// A code this host never issued is refused whatever its state table says
-    /// — deny-by-default, not "unknown means fine".
-    #[test]
-    fn an_unregistered_ticket_is_refused() {
-        let issued = ticket(1_000);
-        let mut registry = TicketRegistry::new();
-        assert!(matches!(
-            registry.claim(&issued, 1_000),
-            Err(NetError::InvalidTicket)
-        ));
-    }
-
-    #[test]
-    fn an_expired_ticket_cannot_be_claimed() {
-        let issued = ticket(1_000);
-        let mut registry = TicketRegistry::new();
-        registry.register(&issued);
-        let too_late = 1_000 + INVITE_TICKET_TTL_SECS + 1;
-        assert!(matches!(
-            registry.claim(&issued, too_late),
-            Err(NetError::InvalidTicket)
-        ));
-        assert_eq!(
-            registry.state(&issued.invite_id),
-            Some(TicketState::Expired)
-        );
     }
 
     #[test]

@@ -57,7 +57,7 @@ use rand::Rng as _;
 
 use crate::nostr;
 use crate::settings::{AppSettings, KeyContexts};
-use crate::ticket::INVITE_ID_BYTES;
+use crate::signed_ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
 
 /// Bytes of the topic (hex-encoded on the wire): enough that two invites never

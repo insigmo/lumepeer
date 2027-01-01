@@ -515,8 +515,6 @@ pub const FILE_RESUME_ATTEMPTS: u32 = 3;
 pub const IDLE_RAM_BUDGET_MIB: u32 = 60;
 /// Extra RSS budget for an active session with hardware encode (§15).
 pub const ACTIVE_SESSION_EXTRA_RAM_BUDGET_MIB: u32 = 150;
-/// Width of the random invite identifier (§7).
-pub const INVITE_ID_BITS: usize = 128;
 /// TTL of an invite ticket (§7, as amended by ADR 0062).
 ///
 /// A year, not the ten minutes §7 first specified. The short TTL was written

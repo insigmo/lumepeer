@@ -42,7 +42,7 @@ use rand::Rng as _;
 use rand::RngExt as _;
 
 use crate::settings::KeyContexts;
-use crate::ticket::INVITE_ID_BYTES;
+use crate::signed_ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
 
 /// Bytes of the `XChaCha20-Poly1305` nonce that prefixes every datagram.

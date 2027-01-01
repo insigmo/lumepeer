@@ -66,8 +66,8 @@ use crate::obfuscate::{
 use crate::peer_connection::PeerConnection;
 use crate::rendezvous::{Rendezvous, Sighting, Signals, Speaker};
 use crate::settings::AppSettings;
+use crate::signed_ticket::INVITE_ID_BYTES;
 use crate::stun;
-use crate::ticket::INVITE_ID_BYTES;
 use crate::transport_error::{Result, TransportError};
 
 /// Public STUN reflectors tried in order, same list `examples/stun_probe.rs`

@@ -42,6 +42,7 @@ pub mod rendezvous;
 #[cfg(not(target_family = "wasm"))]
 pub mod run_as;
 pub mod settings;
+pub mod signed_ticket;
 #[cfg(not(target_family = "wasm"))]
 pub mod stun;
 pub mod terminal;

@@ -4,6 +4,8 @@
 //! Three of them are also `lumepeer-core`'s, which the transport does not
 //! depend on; a test in [`crate::app`] holds the two copies together.
 
+/// Width of the random invite identifier (§7).
+pub const INVITE_ID_BITS: usize = 128;
 /// Maximum size of one media frame payload on `rd/media/1`, checked before
 /// allocation exactly as `MAX_CONTROL_FRAME_BYTES` is on the control channel
 /// (§3.2, §9.1). Encoded video needs far more room than a control message, but
