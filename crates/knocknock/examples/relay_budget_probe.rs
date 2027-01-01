@@ -1,5 +1,5 @@
 //! Measures how much a relay-carried flow delivers before it freezes, and how
-//! long it stays frozen: the question behind beta's `Ping timeout` storms.
+//! long it stays frozen: the question behind one host's `Ping timeout` storms.
 //!
 //! Both sides are relay-only and pinned to one relay, so every byte crosses
 //! the relay's TCP/TLS link. The sender writes a fixed-size chunk at a fixed
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use iroh::endpoint::{QuicTransportConfig, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl};
 
-const ALPN: &[u8] = b"lumepeer/relay-budget-probe/0";
+const ALPN: &[u8] = b"knocknock/relay-budget-probe/0";
 const DEFAULT_RELAY: &str = "https://euc1-1.relay.n0.iroh.link./";
 /// A gap this long in the byte stream is reported as a stall.
 const STALL: Duration = Duration::from_secs(3);

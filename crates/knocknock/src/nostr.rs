@@ -44,10 +44,10 @@ use tokio_websockets::{
 
 /// Public relays the rendezvous signals through (ADR 0116).
 ///
-/// Chosen by measurement from the host that needed it (`beta`, Rostelecom,
-/// 2026-09-26): each one answered a subscription there, and the first six
-/// delivered hundreds of kilobytes on one connection without the freeze that
-/// Russian TSPU applies to many foreign hosting ranges. The last two freeze
+/// Chosen by measurement from a host whose provider needed it (2026-09-26):
+/// each one answered a subscription there, and the first six delivered
+/// hundreds of kilobytes on one connection without the freeze that some
+/// networks apply to whole hosting ranges. The last two freeze
 /// after about 15 KB per connection, which a signalling channel never comes
 /// near before its next reconnect, so they still count. They are spread over
 /// different operators and networks (Cloudflare, Japan, independent hosts) so

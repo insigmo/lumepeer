@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn a_record_opens_under_its_own_invite_and_kind_only() {
-        let addr: SocketAddr = "85.173.133.255:4115".parse().unwrap();
+        let addr: SocketAddr = "203.0.113.77:4115".parse().unwrap();
         let wire = seal(CONTEXTS, &INVITE, Kind::Host, addr, 1_790_000_000, None).unwrap();
 
         let sighting = open(CONTEXTS, &INVITE, Kind::Host, &wire, 7).unwrap();

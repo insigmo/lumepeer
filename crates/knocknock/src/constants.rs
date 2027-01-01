@@ -75,7 +75,7 @@ pub const QUIC_KEEPALIVE_SECS: u64 = 2;
 /// path is gone.
 ///
 /// Eight seconds since ADR 0123 (twenty since ADR 0116). Measured between
-/// `win` and `beta` on 2026-09-27: the direct path died every three to
+/// two machines on 2026-09-27: the direct path died every three to
 /// twenty-five minutes, one direction first, and each time the host noticed
 /// after this timeout and the guest after this timeout again, so the picture
 /// and the input were gone 20-50 s before the resume even started — which
@@ -204,7 +204,7 @@ pub const RENDEZVOUS_PUNCHES_PER_MINUTE: u32 = 12;
 /// reconnect that tries it again.
 pub const SIGNAL_CONNECT_TIMEOUT_SECS: u64 = 8;
 /// How often an idle connection to a signalling relay is pinged, seconds
-/// (ADR 0116). A TSPU-style freeze drops a TCP flow silently, with no RST, so
+/// (ADR 0116). A filtering middlebox can drop a TCP flow silently, with no RST, so
 /// the only way to notice is to ask for an answer and not get one.
 pub const SIGNAL_PING_SECS: u64 = 20;
 /// Silence after which a signalling relay connection counts as frozen and is
