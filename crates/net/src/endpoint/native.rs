@@ -9,8 +9,8 @@ use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMode, RelayUrl};
 
 use super::{PeerEndpoint, alpn_list, for_others_on_lan};
-use crate::error::{NetError, Result};
 use crate::relay::Fleet;
+use crate::transport_error::{Result, TransportError};
 
 /// What the LAN/VPN-only mode tells the local network about itself.
 fn lan_addr_filter() -> iroh::address_lookup::AddrFilter {
@@ -188,7 +188,7 @@ impl PeerEndpoint {
     /// `LUMEPEER_RELAY_ONLY` selects [`Self::bind_relay_only`].
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding or discovery setup fails.
+    /// [`TransportError::Endpoint`] if binding or discovery setup fails.
     pub async fn bind(
         secret_key: iroh::SecretKey,
         relay_url: Option<&str>,
@@ -207,7 +207,7 @@ impl PeerEndpoint {
     /// what [`Self::bind`] does unless `LUMEPEER_RELAY_ONLY` says otherwise.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding or discovery setup fails.
+    /// [`TransportError::Endpoint`] if binding or discovery setup fails.
     pub async fn bind_with_lan(
         secret_key: iroh::SecretKey,
         relay_url: Option<&str>,
@@ -226,7 +226,7 @@ impl PeerEndpoint {
         let inner = builder
             .bind()
             .await
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         if let Some(fleet) = fleet {
             fleet.watch(inner.clone());
         }
@@ -250,7 +250,7 @@ impl PeerEndpoint {
     /// users unable to connect at all (ADR 0026).
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding or discovery setup fails.
+    /// [`TransportError::Endpoint`] if binding or discovery setup fails.
     pub async fn bind_relay_only(
         secret_key: iroh::SecretKey,
         relay_url: Option<&str>,
@@ -270,7 +270,7 @@ impl PeerEndpoint {
         let inner = builder
             .bind()
             .await
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         if let Some(fleet) = fleet {
             fleet.watch(inner.clone());
         }
@@ -290,9 +290,9 @@ impl PeerEndpoint {
     /// for a node that hosts nothing, any free port does.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding fails.
+    /// [`TransportError::Endpoint`] if binding fails.
     pub async fn bind_lan_only(secret_key: iroh::SecretKey, port: Option<u16>) -> Result<Self> {
-        let failed = |e: &dyn std::fmt::Display| NetError::Endpoint(e.to_string());
+        let failed = |e: &dyn std::fmt::Display| TransportError::Endpoint(e.to_string());
         let builder = |port: u16| -> Result<EndpointBuilder> {
             Endpoint::builder(presets::Minimal)
                 .secret_key(secret_key.clone())
@@ -351,11 +351,11 @@ impl PeerEndpoint {
     /// background refresh must never be the thing holding a task open.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] when the endpoint is closed, and therefore has
+    /// [`TransportError::Endpoint`] when the endpoint is closed, and therefore has
     /// no lookup services left to ask.
     pub async fn locate(
         &self,
-        peer: lumepeer_core::NodeId,
+        peer: iroh_base::PublicKey,
         budget: std::time::Duration,
     ) -> Result<Vec<std::net::SocketAddr>> {
         use n0_future::StreamExt as _;
@@ -363,7 +363,7 @@ impl PeerEndpoint {
         let lookup = self
             .inner
             .address_lookup()
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let mut found: Vec<std::net::SocketAddr> = Vec::new();
         let collect = async {
             let mut items = std::pin::pin!(lookup.resolve(peer));

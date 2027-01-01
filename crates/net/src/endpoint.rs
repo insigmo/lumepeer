@@ -7,8 +7,8 @@
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl};
 
-use crate::error::{NetError, Result};
 use crate::peer_connection::PeerConnection;
+use crate::transport_error::{Result, TransportError};
 
 #[cfg(not(target_family = "wasm"))]
 mod native;
@@ -79,14 +79,14 @@ impl PeerEndpoint {
     /// know each other's direct addresses. Used on a LAN and by the tests.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding fails.
+    /// [`TransportError::Endpoint`] if binding fails.
     pub async fn bind_local(secret_key: iroh::SecretKey) -> Result<Self> {
         let inner = Endpoint::builder(presets::Minimal)
             .secret_key(secret_key)
             .alpns(alpn_list())
             .bind()
             .await
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
             inner,
             lan_only: false,
@@ -100,7 +100,7 @@ impl PeerEndpoint {
     /// relays come from there and nothing has to be configured on the page.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if binding fails.
+    /// [`TransportError::Endpoint`] if binding fails.
     pub async fn bind_through(
         secret_key: iroh::SecretKey,
         relays: impl IntoIterator<Item = RelayUrl>,
@@ -111,7 +111,7 @@ impl PeerEndpoint {
             .relay_mode(RelayMode::custom(relays))
             .bind()
             .await
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
             inner,
             lan_only: false,
@@ -133,7 +133,7 @@ impl PeerEndpoint {
     /// Local endpoint identity. In iroh 1.0 this is `EndpointId`, which is the
     /// same `PublicKey` the design doc calls `NodeId`.
     #[must_use]
-    pub fn node_id(&self) -> lumepeer_core::NodeId {
+    pub fn node_id(&self) -> iroh_base::PublicKey {
         self.inner.id()
     }
 
@@ -172,7 +172,7 @@ impl PeerEndpoint {
     /// separately and later, never as part of this one (§4.1).
     ///
     /// # Errors
-    /// [`NetError::Dial`] if no connection can be established.
+    /// [`TransportError::Dial`] if no connection can be established.
     pub async fn connect_control(&self, addr: impl Into<EndpointAddr>) -> Result<PeerConnection> {
         self.connect(addr, ALPN_CONTROL).await
     }
@@ -180,7 +180,7 @@ impl PeerEndpoint {
     /// Dials `addr` on one specific ALPN.
     ///
     /// # Errors
-    /// [`NetError::Dial`] if no connection can be established.
+    /// [`TransportError::Dial`] if no connection can be established.
     pub async fn connect(
         &self,
         addr: impl Into<EndpointAddr>,
@@ -194,7 +194,7 @@ impl PeerEndpoint {
             .connect(addr, alpn)
             .await
             .map(PeerConnection::from_iroh)
-            .map_err(|e| NetError::Dial(e.to_string()))
+            .map_err(|e| TransportError::Dial(e.to_string()))
     }
 
     /// Accepts the next incoming connection, or `None` once the endpoint is
@@ -202,7 +202,7 @@ impl PeerEndpoint {
     /// which channel it belongs to (§4.1).
     ///
     /// # Errors
-    /// [`NetError::Io`] if the handshake of an incoming connection fails; the
+    /// [`TransportError::Io`] if the handshake of an incoming connection fails; the
     /// caller keeps accepting afterwards.
     pub async fn accept(&self) -> Option<Result<PeerConnection>> {
         let incoming = self.accept_incoming().await?;
@@ -224,12 +224,12 @@ impl PeerEndpoint {
     /// [`Self::accept_incoming`].
     ///
     /// # Errors
-    /// [`NetError::Io`] if the handshake fails.
+    /// [`TransportError::Io`] if the handshake fails.
     pub async fn finish_accept(incoming: iroh::endpoint::Incoming) -> Result<PeerConnection> {
         incoming
             .await
             .map(PeerConnection::from_iroh)
-            .map_err(|e| NetError::Io(e.to_string()))
+            .map_err(|e| TransportError::Io(e.to_string()))
     }
 
     /// Borrows the underlying endpoint.

@@ -11,6 +11,7 @@
 #![warn(missing_docs)]
 
 pub mod connection;
+pub mod constants;
 #[cfg(not(target_family = "wasm"))]
 pub mod dns;
 pub mod endpoint;
@@ -41,6 +42,7 @@ pub mod run_as;
 pub mod stun;
 pub mod terminal;
 pub mod ticket;
+pub mod transport_error;
 pub mod tunnel;
 pub mod video_datagram;
 #[cfg(not(target_family = "wasm"))]
@@ -63,3 +65,4 @@ pub use media::{
 };
 pub use peer_connection::{PathSnapshot, PeerConnection};
 pub use ticket::InviteTicket;
+pub use transport_error::TransportError;

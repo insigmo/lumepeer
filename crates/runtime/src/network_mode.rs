@@ -107,14 +107,14 @@ impl EndpointPlan {
     ) -> Result<PeerEndpoint, NetError> {
         if lan_only {
             let port = self.hosting.then_some(LAN_UDP_PORT);
-            return PeerEndpoint::bind_lan_only(secret_key, port).await;
+            return Ok(PeerEndpoint::bind_lan_only(secret_key, port).await?);
         }
         let relay = self.relay_url.as_deref();
         let relay_cache = self.relay_cache.clone();
         // Relay-only is a WAN test, never the default: with the IP transports
         // cleared every session lives or dies with one relay link, and a client
         // whose relay flaps cannot connect at all (ADR 0026).
-        if self.relay_only {
+        let bound = if self.relay_only {
             tracing::info!(
                 "transport: relay only — direct IP paths are off, so every session goes over the internet"
             );
@@ -122,7 +122,8 @@ impl EndpointPlan {
         } else {
             tracing::info!("transport: direct IP paths preferred, relay as the fallback");
             PeerEndpoint::bind_with_lan(secret_key, relay, relay_cache).await
-        }
+        };
+        Ok(bound?)
     }
 }
 

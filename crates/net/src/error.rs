@@ -2,6 +2,8 @@
 
 use lumepeer_core::CoreError;
 
+use crate::transport_error::TransportError;
+
 /// Errors of the Iroh endpoint, framing and reconnect layers.
 ///
 /// A protocol violation closes exactly one stream or connection; it never
@@ -158,6 +160,21 @@ impl NetError {
                 | Self::FreeLimit
                 | Self::Framing(CoreError::IncompatibleVersion { .. })
         )
+    }
+}
+
+/// The transport's failure as the application's: one variant each, same text.
+impl From<TransportError> for NetError {
+    fn from(error: TransportError) -> Self {
+        match error {
+            TransportError::Endpoint(detail) => Self::Endpoint(detail),
+            TransportError::Dial(detail) => Self::Dial(detail),
+            TransportError::Io(detail) => Self::Io(detail),
+            TransportError::InvalidTicket => Self::InvalidTicket,
+            TransportError::MalformedTicket => Self::MalformedTicket,
+            TransportError::Obfuscation => Self::Obfuscation,
+            TransportError::Keystore(detail) => Self::Keystore(detail),
+        }
     }
 }
 

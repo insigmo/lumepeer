@@ -23,9 +23,9 @@
 //! its own.
 
 use iroh::endpoint::Connection as IrohConnection;
-use lumepeer_core::NodeId;
+use iroh_base::PublicKey as NodeId;
 
-use crate::error::{NetError, Result};
+use crate::transport_error::{Result, TransportError};
 use noq::{
     AcceptBi, AcceptUni, Connection as ObfuscatedConnection, ConnectionError, OpenBi, OpenUni,
     VarInt,
@@ -196,13 +196,13 @@ impl PeerConnection {
     /// Receives the next datagram the peer sent (ADR 0189).
     ///
     /// # Errors
-    /// [`NetError::Io`] once the connection has closed.
+    /// [`TransportError::Io`] once the connection has closed.
     pub async fn read_datagram(&self) -> Result<bytes::Bytes> {
         match &self.transport {
             Transport::Iroh(connection) => connection.read_datagram().await,
             Transport::Obfuscated(connection) => connection.read_datagram().await,
         }
-        .map_err(|e| NetError::Io(e.to_string()))
+        .map_err(|e| TransportError::Io(e.to_string()))
     }
 
     /// Closes the connection with an application close code (§18).

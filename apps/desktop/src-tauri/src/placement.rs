@@ -308,23 +308,23 @@ impl GuestIdentity {
 
 #[cfg(any(target_os = "windows", test))]
 impl Keystore for GuestIdentity {
-    fn load_secret(&self, entry: &str) -> lumepeer_net::error::Result<Option<Vec<u8>>> {
+    fn load_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
         if WithoutPolicy::is_policy(entry) {
             return Ok(None);
         }
         self.0.load_secret(Self::slot(entry))
     }
 
-    fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::error::Result<()> {
+    fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::transport_error::Result<()> {
         if WithoutPolicy::is_policy(entry) {
-            return Err(NetError::Keystore(
+            return Err(lumepeer_net::TransportError::Keystore(
                 "a guest of the session host keeps no device password".to_owned(),
             ));
         }
         self.0.store_secret(Self::slot(entry), bytes)
     }
 
-    fn delete_secret(&self, entry: &str) -> lumepeer_net::error::Result<()> {
+    fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
         if WithoutPolicy::is_policy(entry) {
             return Ok(());
         }
@@ -677,23 +677,23 @@ impl WithoutPolicy {
 
 #[cfg(any(target_os = "windows", test))]
 impl Keystore for WithoutPolicy {
-    fn load_secret(&self, entry: &str) -> lumepeer_net::error::Result<Option<Vec<u8>>> {
+    fn load_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
         if Self::is_policy(entry) {
             return Ok(None);
         }
         self.0.load_secret(entry)
     }
 
-    fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::error::Result<()> {
+    fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::transport_error::Result<()> {
         if Self::is_policy(entry) {
-            return Err(NetError::Keystore(
+            return Err(lumepeer_net::TransportError::Keystore(
                 "unattended access needs a store only administrators can write".to_owned(),
             ));
         }
         self.0.store_secret(entry, bytes)
     }
 
-    fn delete_secret(&self, entry: &str) -> lumepeer_net::error::Result<()> {
+    fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
         if Self::is_policy(entry) {
             return Ok(());
         }
@@ -875,13 +875,20 @@ mod protected {
         struct Shared(Arc<MemoryKeystore>);
 
         impl Keystore for Shared {
-            fn load_secret(&self, entry: &str) -> lumepeer_net::Result<Option<Vec<u8>>> {
+            fn load_secret(
+                &self,
+                entry: &str,
+            ) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
                 self.0.load_secret(entry)
             }
-            fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::Result<()> {
+            fn store_secret(
+                &self,
+                entry: &str,
+                bytes: &[u8],
+            ) -> lumepeer_net::transport_error::Result<()> {
                 self.0.store_secret(entry, bytes)
             }
-            fn delete_secret(&self, entry: &str) -> lumepeer_net::Result<()> {
+            fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
                 self.0.delete_secret(entry)
             }
         }
@@ -1110,7 +1117,7 @@ mod from_keychain {
             match placement.keystore.load_secret(&entry) {
                 Ok(Some(_)) => continue,
                 Ok(None) => {}
-                Err(error) if identity => return Err(error),
+                Err(error) if identity => return Err(error.into()),
                 Err(error) => {
                     tracing::warn!(entry, %error, "cannot read the keystore file");
                     complete = false;
@@ -1120,7 +1127,7 @@ mod from_keychain {
             match keychain.load_secret(&entry) {
                 Ok(Some(bytes)) => match placement.keystore.store_secret(&entry, &bytes) {
                     Ok(()) => moved += 1,
-                    Err(error) if identity => return Err(error),
+                    Err(error) if identity => return Err(error.into()),
                     Err(error) => {
                         tracing::warn!(entry, %error, "cannot write a secret moved out of the keychain");
                         complete = false;
@@ -1133,7 +1140,7 @@ mod from_keychain {
                         "the login keychain would not give up this device's identity; \
                          not starting rather than replacing it"
                     );
-                    return Err(error);
+                    return Err(error.into());
                 }
                 Err(error) => {
                     tracing::warn!(entry, %error, "the keychain would not give up a secret; asking again next start");
@@ -1178,18 +1185,25 @@ mod from_keychain {
         }
 
         impl Keystore for Keychain {
-            fn load_secret(&self, entry: &str) -> lumepeer_net::Result<Option<Vec<u8>>> {
+            fn load_secret(
+                &self,
+                entry: &str,
+            ) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
                 if self.refused.iter().any(|r| *r == "*" || *r == entry) {
-                    return Err(NetError::Keystore(
+                    return Err(lumepeer_net::TransportError::Keystore(
                         "User canceled the operation.".to_owned(),
                     ));
                 }
                 self.inner.load_secret(entry)
             }
-            fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::Result<()> {
+            fn store_secret(
+                &self,
+                entry: &str,
+                bytes: &[u8],
+            ) -> lumepeer_net::transport_error::Result<()> {
                 self.inner.store_secret(entry, bytes)
             }
-            fn delete_secret(&self, entry: &str) -> lumepeer_net::Result<()> {
+            fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
                 self.inner.delete_secret(entry)
             }
         }
@@ -1463,13 +1477,20 @@ mod tests {
     struct Shared(std::sync::Arc<MemoryKeystore>);
 
     impl Keystore for Shared {
-        fn load_secret(&self, entry: &str) -> lumepeer_net::Result<Option<Vec<u8>>> {
+        fn load_secret(
+            &self,
+            entry: &str,
+        ) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
             self.0.load_secret(entry)
         }
-        fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::Result<()> {
+        fn store_secret(
+            &self,
+            entry: &str,
+            bytes: &[u8],
+        ) -> lumepeer_net::transport_error::Result<()> {
             self.0.store_secret(entry, bytes)
         }
-        fn delete_secret(&self, entry: &str) -> lumepeer_net::Result<()> {
+        fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
             self.0.delete_secret(entry)
         }
     }
@@ -1480,13 +1501,20 @@ mod tests {
     struct Unwritable;
 
     impl Keystore for Unwritable {
-        fn load_secret(&self, _entry: &str) -> lumepeer_net::Result<Option<Vec<u8>>> {
+        fn load_secret(
+            &self,
+            _entry: &str,
+        ) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
             Ok(None)
         }
-        fn store_secret(&self, _entry: &str, _bytes: &[u8]) -> lumepeer_net::Result<()> {
-            Err(NetError::Keystore("refused".to_owned()))
+        fn store_secret(
+            &self,
+            _entry: &str,
+            _bytes: &[u8],
+        ) -> lumepeer_net::transport_error::Result<()> {
+            Err(lumepeer_net::TransportError::Keystore("refused".to_owned()))
         }
-        fn delete_secret(&self, _entry: &str) -> lumepeer_net::Result<()> {
+        fn delete_secret(&self, _entry: &str) -> lumepeer_net::transport_error::Result<()> {
             Ok(())
         }
     }

@@ -60,11 +60,11 @@ impl Route {
 
     /// Opens a channel of a session that is there already.
     pub(crate) async fn connect(&self, alpn: &[u8]) -> Result<PeerConnection, NetError> {
-        match self {
+        Ok(match self {
             Self::Iroh { endpoint, host } => endpoint.connect(host.clone(), alpn).await,
             #[cfg(not(target_family = "wasm"))]
             Self::Direct(endpoint) => endpoint.connect(alpn).await,
-        }
+        }?)
     }
 
     async fn control(self) -> Result<(PeerConnection, Self), NetError> {

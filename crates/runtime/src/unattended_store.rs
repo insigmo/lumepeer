@@ -125,14 +125,14 @@ impl UnattendedStore {
     /// caller surfaces it: a password the host thinks it set but which did not
     /// persist would be discovered at the worst possible moment.
     pub fn save_password(&self, access: &UnattendedAccess) -> Result<(), lumepeer_net::NetError> {
-        match access.stored_secret() {
+        Ok(match access.stored_secret() {
             Some(phc) => {
                 self.save_role(access)?;
                 self.store
                     .store_secret(UNATTENDED_PASSWORD_ENTRY, phc.as_bytes())
             }
             None => self.store.delete_secret(UNATTENDED_PASSWORD_ENTRY),
-        }
+        }?)
     }
 
     /// Writes `access`'s TOTP secret to the keystore, or clears the slot.
@@ -140,10 +140,10 @@ impl UnattendedStore {
     /// # Errors
     /// [`lumepeer_net::NetError`] if the keystore refuses the write.
     pub fn save_totp(&self, access: &UnattendedAccess) -> Result<(), lumepeer_net::NetError> {
-        match access.stored_totp_secret() {
+        Ok(match access.stored_totp_secret() {
             Some(secret) => self.store.store_secret(UNATTENDED_TOTP_ENTRY, secret),
             None => self.store.delete_secret(UNATTENDED_TOTP_ENTRY),
-        }
+        }?)
     }
 
     /// Writes the role a successful admission is granted.
@@ -156,7 +156,7 @@ impl UnattendedStore {
         let bytes = postcard::to_allocvec(&access.role()).map_err(|_| {
             lumepeer_net::NetError::Keystore("cannot encode the unattended role".to_owned())
         })?;
-        self.store.store_secret(UNATTENDED_ROLE_ENTRY, &bytes)
+        Ok(self.store.store_secret(UNATTENDED_ROLE_ENTRY, &bytes)?)
     }
 
     /// Brings `access` in step with what the keystore holds now, after another
@@ -197,7 +197,7 @@ impl UnattendedStore {
     pub fn clear(&self) -> Result<(), lumepeer_net::NetError> {
         self.store.delete_secret(UNATTENDED_TOTP_ENTRY)?;
         self.store.delete_secret(UNATTENDED_ROLE_ENTRY)?;
-        self.store.delete_secret(UNATTENDED_PASSWORD_ENTRY)
+        Ok(self.store.delete_secret(UNATTENDED_PASSWORD_ENTRY)?)
     }
 }
 
@@ -430,13 +430,20 @@ mod tests {
     struct Shared(std::sync::Arc<MemoryKeystore>);
 
     impl Keystore for Shared {
-        fn load_secret(&self, entry: &str) -> lumepeer_net::Result<Option<Vec<u8>>> {
+        fn load_secret(
+            &self,
+            entry: &str,
+        ) -> lumepeer_net::transport_error::Result<Option<Vec<u8>>> {
             self.0.load_secret(entry)
         }
-        fn store_secret(&self, entry: &str, bytes: &[u8]) -> lumepeer_net::Result<()> {
+        fn store_secret(
+            &self,
+            entry: &str,
+            bytes: &[u8],
+        ) -> lumepeer_net::transport_error::Result<()> {
             self.0.store_secret(entry, bytes)
         }
-        fn delete_secret(&self, entry: &str) -> lumepeer_net::Result<()> {
+        fn delete_secret(&self, entry: &str) -> lumepeer_net::transport_error::Result<()> {
             self.0.delete_secret(entry)
         }
     }

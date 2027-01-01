@@ -280,7 +280,7 @@ pub(crate) async fn forget_password(app: &AppHandle, host: &str) -> io::Result<(
 /// window on a computer only as long as it is open.
 #[cfg(not(target_os = "android"))]
 fn with_passwords<T>(
-    act: impl FnOnce(&dyn lumepeer_net::keystore::Keystore) -> Result<T, NetError>,
+    act: impl FnOnce(&dyn lumepeer_net::keystore::Keystore) -> lumepeer_net::transport_error::Result<T>,
 ) -> io::Result<T> {
     #[cfg(target_os = "ios")]
     let store = lumepeer_net::keystore::open().map_err(io::Error::other)?;

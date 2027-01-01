@@ -38,15 +38,15 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs as _, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ed25519_dalek::SigningKey;
-use lumepeer_core::NodeId;
-use lumepeer_core::constants::{
+use crate::constants::{
     NAT_MAPPING_KEEPALIVE_SECS, OBFUSCATED_CONNECT_ATTEMPTS, OBFUSCATED_CONNECT_RETRY_BACKOFF_MS,
     OBFUSCATED_PUNCH_ATTEMPT_TIMEOUT_MS, OBFUSCATED_SILENCE_REKNOCK_MS,
     RENDEZVOUS_KNOCK_FRESH_SECS, RENDEZVOUS_POLL_SECS, RENDEZVOUS_PUNCH_INTERVAL_MS,
     RENDEZVOUS_PUNCH_PACKETS, RENDEZVOUS_PUNCHES_PER_MINUTE, RENDEZVOUS_REPUBLISH_SECS,
     RENDEZVOUS_REPUNCH_SECS, STUN_QUERY_TIMEOUT_MS, STUN_REPEAT_MS, STUN_ROUNDS,
 };
+use ed25519_dalek::SigningKey;
+use iroh_base::PublicKey as NodeId;
 use noq::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
 };
@@ -61,7 +61,6 @@ use noq::{
 use rand::{Rng as _, RngExt as _};
 
 use crate::endpoint::SUPPORTED_ALPNS;
-use crate::error::{NetError, Result};
 use crate::obfuscate::{
     HostRoute, ObfuscatedSocket, Obfuscator, StunTap, obfuscated_transport_config,
 };
@@ -69,6 +68,7 @@ use crate::peer_connection::PeerConnection;
 use crate::rendezvous::{Rendezvous, Sighting, Signals, Speaker};
 use crate::stun;
 use crate::ticket::INVITE_ID_BYTES;
+use crate::transport_error::{Result, TransportError};
 
 /// Public STUN reflectors tried in order, same list `examples/stun_probe.rs`
 /// uses (task 17, ADR 0052/0053).
@@ -160,7 +160,7 @@ impl std::fmt::Debug for IdentityCertificate {
 /// restored invite be served again at all (ADR 0113).
 ///
 /// # Errors
-/// [`NetError::Endpoint`] if the key cannot be encoded or the certificate
+/// [`TransportError::Endpoint`] if the key cannot be encoded or the certificate
 /// cannot be signed.
 fn identity_certificate(identity: &SigningKey) -> Result<IdentityCertificate> {
     let mut pkcs8 = Vec::with_capacity(ED25519_PKCS8_PREFIX.len() + ED25519_KEY_BYTES);
@@ -171,12 +171,12 @@ fn identity_certificate(identity: &SigningKey) -> Result<IdentityCertificate> {
         &PrivatePkcs8KeyDer::from(pkcs8.as_slice()),
         &rcgen::PKCS_ED25519,
     )
-    .map_err(|e| NetError::Endpoint(e.to_string()))?;
+    .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let params = rcgen::CertificateParams::new(vec![CERT_SUBJECT.to_owned()])
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let certificate = params
         .self_signed(&key_pair)
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
     let der = certificate.der().clone();
     let fingerprint: [u8; 32] = *blake3::hash(&der).as_bytes();
@@ -227,12 +227,13 @@ fn der_element(der: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 /// the only public key the certificate has.
 ///
 /// # Errors
-/// [`NetError::Io`] for any certificate that is not a well-formed X.509
+/// [`TransportError::Io`] for any certificate that is not a well-formed X.509
 /// carrying exactly one ed25519 key — the same opaque answer for a truncated
 /// encoding, an RSA key or a key that is not a point on the curve, so a peer
 /// learns nothing about which it was.
 fn peer_id_from_certificate(cert: &CertificateDer<'_>) -> Result<NodeId> {
-    let malformed = || NetError::Io("peer certificate carries no ed25519 identity".to_owned());
+    let malformed =
+        || TransportError::Io("peer certificate carries no ed25519 identity".to_owned());
 
     let (tag, certificate, _) = der_element(cert).ok_or_else(malformed)?;
     if tag != DER_SEQUENCE {
@@ -286,22 +287,22 @@ fn peer_id_from_certificate(cert: &CertificateDer<'_>) -> Result<NodeId> {
 /// (§4.1).
 ///
 /// # Errors
-/// [`NetError::Io`] if either is missing or unusable.
+/// [`TransportError::Io`] if either is missing or unusable.
 fn peer_and_alpn(connection: &Connection) -> Result<(NodeId, Vec<u8>)> {
     let certificates = connection
         .peer_identity()
         .and_then(|identity| identity.downcast::<Vec<CertificateDer<'static>>>().ok())
-        .ok_or_else(|| NetError::Io("peer presented no certificate".to_owned()))?;
-    let end_entity = certificates
-        .first()
-        .ok_or_else(|| NetError::Io("peer presented an empty certificate chain".to_owned()))?;
+        .ok_or_else(|| TransportError::Io("peer presented no certificate".to_owned()))?;
+    let end_entity = certificates.first().ok_or_else(|| {
+        TransportError::Io("peer presented an empty certificate chain".to_owned())
+    })?;
     let peer = peer_id_from_certificate(end_entity)?;
 
     let alpn = connection
         .handshake_data()
         .and_then(|data| data.downcast::<noq::crypto::rustls::HandshakeData>().ok())
         .and_then(|data| data.protocol)
-        .ok_or_else(|| NetError::Io("peer negotiated no ALPN".to_owned()))?;
+        .ok_or_else(|| TransportError::Io("peer negotiated no ALPN".to_owned()))?;
     Ok((peer, alpn))
 }
 
@@ -352,12 +353,12 @@ impl HostObfuscatedEndpoint {
     /// the reflexive address a peer on the far side of the NAT needs.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if the socket has no local address, which means
+    /// [`TransportError::Endpoint`] if the socket has no local address, which means
     /// it is already closed.
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.endpoint
             .local_addr()
-            .map_err(|e| NetError::Endpoint(e.to_string()))
+            .map_err(|e| TransportError::Endpoint(e.to_string()))
     }
 
     /// Accepts the next connection on this endpoint, or `None` once it is
@@ -370,7 +371,7 @@ impl HostObfuscatedEndpoint {
     /// caller never learns which transport it was (§4.1; ADR 0080).
     ///
     /// # Errors
-    /// [`NetError::Io`] if the QUIC handshake fails, or the peer presented no
+    /// [`TransportError::Io`] if the QUIC handshake fails, or the peer presented no
     /// usable identity or no ALPN. The caller keeps accepting afterwards: one
     /// refused connection is not a reason to stop serving the invite.
     pub async fn accept(&self) -> Option<Result<PeerConnection>> {
@@ -451,7 +452,7 @@ impl ObfuscatedAcceptor {
     /// See [`HostObfuscatedEndpoint::accept`], which is this call.
     ///
     /// # Errors
-    /// [`NetError::Io`] if the QUIC handshake fails, or the peer presented no
+    /// [`TransportError::Io`] if the QUIC handshake fails, or the peer presented no
     /// usable identity or no ALPN.
     pub async fn accept(&self) -> Option<Result<PeerConnection>> {
         loop {
@@ -482,7 +483,7 @@ impl ObfuscatedAcceptor {
     /// through.
     ///
     /// # Errors
-    /// [`NetError::Io`] if the handshake fails, or the peer presented no
+    /// [`TransportError::Io`] if the handshake fails, or the peer presented no
     /// usable identity or no ALPN.
     pub async fn finish(incoming: noq::Incoming) -> Option<Result<PeerConnection>> {
         match incoming.await {
@@ -496,7 +497,7 @@ impl ObfuscatedAcceptor {
                 tracing::debug!("a guest abandoned one of its dial attempts");
                 None
             }
-            Err(error) => Some(Err(NetError::Io(error.to_string()))),
+            Err(error) => Some(Err(TransportError::Io(error.to_string()))),
         }
     }
 }
@@ -522,7 +523,7 @@ impl ObfuscatedAcceptor {
 /// `NodeId` the iroh path would have given it (ADR 0080).
 ///
 /// # Errors
-/// [`NetError::Endpoint`] if the socket cannot be bound, cloned, or the `noq`
+/// [`TransportError::Endpoint`] if the socket cannot be bound, cloned, or the `noq`
 /// endpoint cannot be constructed.
 pub async fn bind_host(
     invite_id: &[u8; INVITE_ID_BYTES],
@@ -543,22 +544,23 @@ async fn bind_host_via(
     servers: &[&str],
     rendezvous: Option<Rendezvous>,
 ) -> Result<HostObfuscatedEndpoint> {
-    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| NetError::Endpoint(e.to_string()))?;
+    let socket =
+        UdpSocket::bind("0.0.0.0:0").map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let probe_socket = socket
         .try_clone()
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let keepalive_socket = socket
         .try_clone()
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let punch_socket = socket
         .try_clone()
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
     let resolved = resolve_servers(servers);
     let (public_addr, stun_server) =
         tokio::task::spawn_blocking(move || discover_public_addr(&probe_socket, &resolved))
             .await
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
     let keepalive = stun_server.map(|server| spawn_keepalive(keepalive_socket, server));
 
@@ -569,7 +571,7 @@ async fn bind_host_via(
     let runtime: Arc<dyn noq::Runtime> = Arc::new(TokioRuntime);
     let wrapped = runtime
         .wrap_udp_socket(socket)
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let obfuscated_socket: Box<dyn AsyncUdpSocket> = Box::new(
         ObfuscatedSocket::new(wrapped, Obfuscator::for_host(invite_id)).with_stun_tap(
             StunTap::new(stun_server.into_iter().collect(), current_addr),
@@ -598,13 +600,13 @@ async fn bind_host_via(
     let provider = Arc::new(noq::rustls::crypto::ring::default_provider());
     let mut rustls_config = noq::rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&noq::rustls::version::TLS13])
-        .map_err(|e| NetError::Endpoint(e.to_string()))?
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?
         .with_client_cert_verifier(Arc::new(IdentityClientVerifier))
         .with_single_cert(vec![certificate.der], certificate.key)
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     rustls_config.alpn_protocols = alpn_protocols();
     let quic_server_config = noq::crypto::rustls::QuicServerConfig::try_from(rustls_config)
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
     let mut server_config = ServerConfig::with_crypto(Arc::new(quic_server_config));
     server_config.transport_config(Arc::new(obfuscated_transport_config()));
 
@@ -614,7 +616,7 @@ async fn bind_host_via(
         obfuscated_socket,
         runtime,
     )
-    .map_err(|e| NetError::Endpoint(e.to_string()))?;
+    .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
     Ok(HostObfuscatedEndpoint {
         endpoint,
@@ -1088,7 +1090,7 @@ impl GuestObfuscatedEndpoint {
     /// bound endpoint costs one UDP socket and no traffic at all.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if the socket, the certificate or the `noq`
+    /// [`TransportError::Endpoint`] if the socket, the certificate or the `noq`
     /// endpoint cannot be built.
     pub fn bind(
         invite_id: &[u8; INVITE_ID_BYTES],
@@ -1120,10 +1122,11 @@ impl GuestObfuscatedEndpoint {
         rendezvous: Option<Rendezvous>,
         servers: &'static [&'static str],
     ) -> Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| NetError::Endpoint(e.to_string()))?;
+        let socket =
+            UdpSocket::bind("0.0.0.0:0").map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let stun_socket = socket
             .try_clone()
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let (reflexive_tx, reflexive) = tokio::sync::watch::channel(None);
         // Empty until the dial resolves the reflectors: that is DNS, and this
         // runs on the actor's thread.
@@ -1132,7 +1135,7 @@ impl GuestObfuscatedEndpoint {
         let runtime: Arc<dyn noq::Runtime> = Arc::new(TokioRuntime);
         let wrapped = runtime
             .wrap_udp_socket(socket)
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let obfuscated_socket: Box<dyn AsyncUdpSocket> = Box::new(
             ObfuscatedSocket::new(wrapped, Obfuscator::for_guest(invite_id))
                 .with_stun_tap(tap.clone())
@@ -1144,7 +1147,7 @@ impl GuestObfuscatedEndpoint {
             obfuscated_socket,
             runtime,
         )
-        .map_err(|e| NetError::Endpoint(e.to_string()))?;
+        .map_err(|e| TransportError::Endpoint(e.to_string()))?;
 
         Ok(Self {
             endpoint,
@@ -1318,14 +1321,14 @@ impl GuestObfuscatedEndpoint {
     /// than a shape of their own (gap-tasks/22 task 3; ADR 0082).
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if the client configuration cannot be built;
-    /// [`NetError::Dial`] if every attempt fails or the host that answered
+    /// [`TransportError::Endpoint`] if the client configuration cannot be built;
+    /// [`TransportError::Dial`] if every attempt fails or the host that answered
     /// presented no usable identity.
     pub async fn connect(&self, alpn: &[u8]) -> Result<PeerConnection> {
         let provider = Arc::new(noq::rustls::crypto::ring::default_provider());
         let mut rustls_config = noq::rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&noq::rustls::version::TLS13])
-            .map_err(|e| NetError::Endpoint(e.to_string()))?
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(PinnedCertVerifier {
                 expected_fingerprint: self.expected_fingerprint,
@@ -1334,13 +1337,13 @@ impl GuestObfuscatedEndpoint {
                 vec![self.certificate.der.clone()],
                 self.certificate.key.clone_key(),
             )
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         // One ALPN per connection, which is what makes the host's
         // `Channel::from_alpn` answer this connection's channel and no other
         // (§4.1).
         rustls_config.alpn_protocols = vec![alpn.to_vec()];
         let quic_client_config = noq::crypto::rustls::QuicClientConfig::try_from(rustls_config)
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         let mut client_config = ClientConfig::new(Arc::new(quic_client_config));
         client_config.transport_config(Arc::new(obfuscated_transport_config()));
 
@@ -1352,9 +1355,9 @@ impl GuestObfuscatedEndpoint {
                 // under a live connection (ADR 0134).
                 self.endpoint
                     .connect_with(client_config.clone(), HostRoute::ALIAS, CERT_SUBJECT)
-                    .map_err(|e| NetError::Dial(e.to_string()))?
+                    .map_err(|e| TransportError::Dial(e.to_string()))?
                     .await
-                    .map_err(|e| NetError::Dial(e.to_string()))
+                    .map_err(|e| TransportError::Dial(e.to_string()))
             },
             &self.answered,
         )
@@ -1370,7 +1373,7 @@ impl GuestObfuscatedEndpoint {
         // connects to nobody.
         if peer != self.host {
             connection.close(noq::VarInt::from_u32(0), b"");
-            return Err(NetError::InvalidTicket);
+            return Err(TransportError::InvalidTicket);
         }
         Ok(PeerConnection::from_obfuscated(
             connection, peer, negotiated,
@@ -1558,7 +1561,7 @@ async fn knock_on_silence(
 /// when to send, because there is no channel on which to tell it (ADR 0082).
 ///
 /// # Errors
-/// Whatever the last attempt failed with, or [`NetError::Dial`] if it went
+/// Whatever the last attempt failed with, or [`TransportError::Dial`] if it went
 /// unanswered for its whole budget.
 #[cfg(test)]
 async fn punch<T, F, Fut>(dial: F) -> Result<T>
@@ -1586,7 +1589,7 @@ where
     Fut: std::future::Future<Output = Result<T>>,
 {
     let attempt_timeout = Duration::from_millis(OBFUSCATED_PUNCH_ATTEMPT_TIMEOUT_MS);
-    let mut last = NetError::Dial("no attempt was made".to_owned());
+    let mut last = TransportError::Dial("no attempt was made".to_owned());
     for attempt in 1..=OBFUSCATED_CONNECT_ATTEMPTS {
         let interruptible = attempt < OBFUSCATED_CONNECT_ATTEMPTS;
         let interrupted = answered.notified();
@@ -1601,11 +1604,11 @@ where
             Ok(Some(Ok(connected))) => return Ok(connected),
             Ok(Some(Err(error))) => last = error,
             Ok(None) => {
-                last = NetError::Dial("the host answered: dialing again".to_owned());
+                last = TransportError::Dial("the host answered: dialing again".to_owned());
                 continue;
             }
             Err(_) => {
-                last = NetError::Dial("the punch went unanswered for its attempt".to_owned());
+                last = TransportError::Dial("the punch went unanswered for its attempt".to_owned());
             }
         }
         if attempt < OBFUSCATED_CONNECT_ATTEMPTS {
@@ -1751,7 +1754,7 @@ mod tests {
 
     use std::net::{Ipv4Addr, SocketAddr};
 
-    use lumepeer_core::constants::QUIC_MAX_IDLE_TIMEOUT_SECS;
+    use crate::constants::QUIC_MAX_IDLE_TIMEOUT_SECS;
 
     use super::*;
 
@@ -1945,7 +1948,7 @@ mod tests {
             || async {
                 made.set(made.get() + 1);
                 if made.get() < OBFUSCATED_CONNECT_ATTEMPTS {
-                    return Err(NetError::Dial("refused".to_owned()));
+                    return Err(TransportError::Dial("refused".to_owned()));
                 }
                 // In flight when the answer comes; its resend gets through.
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -2041,7 +2044,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_refused_punch_keeps_to_its_count_and_backoff() {
         let (result, made): (Result<()>, _) =
-            punch_attempts(|_| Err(NetError::Dial("refused".to_owned()))).await;
+            punch_attempts(|_| Err(TransportError::Dial("refused".to_owned()))).await;
 
         assert!(result.is_err(), "every attempt was refused");
         assert_eq!(
@@ -2096,7 +2099,7 @@ mod tests {
             if attempt == 3 {
                 Ok(())
             } else {
-                Err(NetError::Dial("refused".to_owned()))
+                Err(TransportError::Dial("refused".to_owned()))
             }
         })
         .await;
@@ -2158,7 +2161,7 @@ mod tests {
         .unwrap();
         let outcome = guest.connect(crate::endpoint::ALPN_CONTROL).await;
         assert!(
-            matches!(outcome, Err(NetError::InvalidTicket)),
+            matches!(outcome, Err(TransportError::InvalidTicket)),
             "a certificate of a host other than the named one must be refused"
         );
         guest.close().await;

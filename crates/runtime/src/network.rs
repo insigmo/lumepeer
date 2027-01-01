@@ -5585,10 +5585,10 @@ impl HostDialer {
     /// # Errors
     /// [`NetError::Dial`] if the channel cannot be opened.
     pub async fn connect(&self, alpn: &[u8]) -> Result<PeerConnection, NetError> {
-        match self {
+        Ok(match self {
             Self::Iroh { endpoint, addr } => endpoint.connect(addr.clone(), alpn).await,
             Self::Obfuscated(endpoint) => endpoint.connect(alpn).await,
-        }
+        }?)
     }
 
     /// One control-channel dial attempt.
@@ -5617,13 +5617,11 @@ impl HostDialer {
         by_lookup: bool,
     ) -> Result<PeerConnection, NetError> {
         match self {
-            Self::Iroh { endpoint, addr } if by_lookup => {
-                endpoint
-                    .connect(iroh::EndpointAddr::from(addr.id), alpn)
-                    .await
-            }
+            Self::Iroh { endpoint, addr } if by_lookup => Ok(endpoint
+                .connect(iroh::EndpointAddr::from(addr.id), alpn)
+                .await?),
             Self::Iroh { .. } => self.connect(alpn).await,
-            Self::Obfuscated(endpoint) => endpoint.connect_first(alpn).await,
+            Self::Obfuscated(endpoint) => Ok(endpoint.connect_first(alpn).await?),
         }
     }
 

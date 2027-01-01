@@ -45,19 +45,19 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::constants::RENDEZVOUS_LOOKUP_TIMEOUT_SECS;
 use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use data_encoding::HEXLOWER;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use lumepeer_core::NodeId;
-use lumepeer_core::constants::RENDEZVOUS_LOOKUP_TIMEOUT_SECS;
+use iroh_base::PublicKey as NodeId;
 use n0_future::StreamExt as _;
 use n0_mainline::{Dht, MutableItem};
 use rand::Rng as _;
 
-use crate::error::{NetError, Result};
 use crate::nostr;
 use crate::ticket::INVITE_ID_BYTES;
+use crate::transport_error::{Result, TransportError};
 
 /// KDF context for the key both records are sealed with.
 const SEAL_CONTEXT: &str = "lumepeer 2026 ADR 0113 rendezvous record key";
@@ -133,12 +133,12 @@ impl Rendezvous {
     /// the caller's thread, which on a slow resolver is the whole start.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if the DHT socket cannot be bound.
+    /// [`TransportError::Endpoint`] if the DHT socket cannot be bound.
     pub fn start() -> Result<Self> {
         let dht = Dht::builder()
             .bootstrap(&crate::dns::mainline_bootstrap())
             .build()
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
             dht,
             relays: nostr::SIGNAL_RELAYS
@@ -153,12 +153,12 @@ impl Rendezvous {
     /// relays until [`Self::with_relays`] names some.
     ///
     /// # Errors
-    /// [`NetError::Endpoint`] if the DHT socket cannot be bound.
+    /// [`TransportError::Endpoint`] if the DHT socket cannot be bound.
     pub fn with_bootstrap(bootstrap: &[String]) -> Result<Self> {
         let dht = Dht::builder()
             .bootstrap(bootstrap)
             .build()
-            .map_err(|e| NetError::Endpoint(e.to_string()))?;
+            .map_err(|e| TransportError::Endpoint(e.to_string()))?;
         Ok(Self {
             dht,
             relays: Arc::from([]),
@@ -234,7 +234,7 @@ impl Rendezvous {
     /// reachable at `addr`, signed with the host's own `identity`.
     ///
     /// # Errors
-    /// [`NetError::Io`] if the record cannot be sealed or the DHT did not
+    /// [`TransportError::Io`] if the record cannot be sealed or the DHT did not
     /// store it.
     pub async fn publish_host(
         &self,
@@ -259,7 +259,7 @@ impl Rendezvous {
     /// Guest: asks the host of `invite_id` to punch towards `addr`.
     ///
     /// # Errors
-    /// [`NetError::Io`] if the record cannot be sealed or the DHT did not
+    /// [`TransportError::Io`] if the record cannot be sealed or the DHT did not
     /// store it.
     pub async fn knock(&self, invite_id: &[u8; INVITE_ID_BYTES], addr: SocketAddr) -> Result<()> {
         self.put(&knock_key(invite_id), None, invite_id, Kind::Knock, addr)
@@ -298,8 +298,8 @@ impl Rendezvous {
         let item = MutableItem::new(signer, &value, seq, salt);
         match tokio::time::timeout(PUT_TIMEOUT, self.dht.put_mutable(item, None)).await {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(NetError::Io(format!("rendezvous put: {e}"))),
-            Err(_) => Err(NetError::Io("rendezvous put timed out".to_owned())),
+            Ok(Err(e)) => Err(TransportError::Io(format!("rendezvous put: {e}"))),
+            Err(_) => Err(TransportError::Io("rendezvous put timed out".to_owned())),
         }
     }
 
@@ -486,7 +486,7 @@ fn seal(
                 aad: &[kind as u8],
             },
         )
-        .map_err(|_| NetError::Obfuscation)?;
+        .map_err(|_| TransportError::Obfuscation)?;
     let mut wire = nonce.to_vec();
     wire.extend_from_slice(&sealed);
     Ok(wire)

@@ -26,12 +26,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use data_encoding::HEXLOWER;
-use k256::schnorr::SigningKey;
-use lumepeer_core::constants::{
+use crate::constants::{
     SIGNAL_CONNECT_TIMEOUT_SECS, SIGNAL_MAX_MESSAGE_BYTES, SIGNAL_OUTBOX_FRESH_SECS,
     SIGNAL_PING_SECS, SIGNAL_RECONNECT_CEILING_SECS, SIGNAL_SILENCE_SECS,
 };
+use data_encoding::HEXLOWER;
+use k256::schnorr::SigningKey;
 use n0_future::{SinkExt as _, StreamExt as _};
 use noq::rustls;
 use rand::{Rng as _, RngExt as _};

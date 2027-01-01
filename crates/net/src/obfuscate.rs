@@ -30,19 +30,19 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use chacha20poly1305::aead::{Aead as _, KeyInit as _};
-use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
-use lumepeer_core::constants::{
+use crate::constants::{
     OBFUSCATE_PADDING_MAX_BYTES, OBFUSCATED_HOST_MOVE_QUIET_MS, QUIC_KEEPALIVE_SECS,
     QUIC_MAX_IDLE_TIMEOUT_SECS,
 };
+use chacha20poly1305::aead::{Aead as _, KeyInit as _};
+use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use noq::udp::{RecvMeta, Transmit};
 use noq::{AsyncUdpSocket, IdleTimeout, MtuDiscoveryConfig, TransportConfig, UdpSender, VarInt};
 use rand::Rng as _;
 use rand::RngExt as _;
 
-use crate::error::{NetError, Result};
 use crate::ticket::INVITE_ID_BYTES;
+use crate::transport_error::{Result, TransportError};
 
 /// Bytes of the `XChaCha20-Poly1305` nonce that prefixes every datagram.
 const NONCE_BYTES: usize = 24;
@@ -157,14 +157,14 @@ impl Obfuscator {
     /// would make it too large for it.
     ///
     /// # Errors
-    /// [`NetError::Obfuscation`] if `payload` is larger than a `u16` length
+    /// [`TransportError::Obfuscation`] if `payload` is larger than a `u16` length
     /// header can describe, or in the practically-unreachable case that the
     /// AEAD refuses an in-memory buffer. It is returned rather than unwrapped so
     /// this path can never panic.
     pub fn seal(&self, payload: &[u8]) -> Result<Vec<u8>> {
         // A QUIC datagram is far under u16::MAX; refuse anything that would not
         // fit the length header rather than truncating it silently.
-        let payload_len = u16::try_from(payload.len()).map_err(|_| NetError::Obfuscation)?;
+        let payload_len = u16::try_from(payload.len()).map_err(|_| TransportError::Obfuscation)?;
 
         let mut rng = rand::rng();
         let mut nonce = [0u8; NONCE_BYTES];
@@ -186,7 +186,7 @@ impl Obfuscator {
         let nonce_array: XNonce = nonce.into();
         let ciphertext = XChaCha20Poly1305::new(&self.seal_key)
             .encrypt(&nonce_array, frame.as_slice())
-            .map_err(|_| NetError::Obfuscation)?;
+            .map_err(|_| TransportError::Obfuscation)?;
 
         let mut wire = Vec::with_capacity(NONCE_BYTES + ciphertext.len());
         wire.extend_from_slice(&nonce);
@@ -198,32 +198,32 @@ impl Obfuscator {
     ///
     /// Every failure — too short, bad tag (wrong key or tampered), or a length
     /// header that does not fit its own frame — returns the same opaque
-    /// [`NetError::Obfuscation`]. The input is untrusted: this never panics,
+    /// [`TransportError::Obfuscation`]. The input is untrusted: this never panics,
     /// never indexes unchecked, and gives an observer no way to tell the
     /// failures apart. The caller drops a rejected datagram and keeps the
     /// connection (task 17 trap; §2.4).
     ///
     /// # Errors
-    /// [`NetError::Obfuscation`] on any malformed or unauthenticated datagram.
+    /// [`TransportError::Obfuscation`] on any malformed or unauthenticated datagram.
     pub fn open(&self, wire: &[u8]) -> Result<Vec<u8>> {
         if wire.len() < NONCE_BYTES + TAG_BYTES {
-            return Err(NetError::Obfuscation);
+            return Err(TransportError::Obfuscation);
         }
         let (nonce, ciphertext) = wire.split_at(NONCE_BYTES);
-        let nonce = XNonce::try_from(nonce).map_err(|_| NetError::Obfuscation)?;
+        let nonce = XNonce::try_from(nonce).map_err(|_| TransportError::Obfuscation)?;
         let frame = XChaCha20Poly1305::new(&self.open_key)
             .decrypt(&nonce, ciphertext)
-            .map_err(|_| NetError::Obfuscation)?;
+            .map_err(|_| TransportError::Obfuscation)?;
 
         let len_bytes: [u8; LEN_HEADER_BYTES] = frame
             .get(..LEN_HEADER_BYTES)
             .and_then(|s| s.try_into().ok())
-            .ok_or(NetError::Obfuscation)?;
+            .ok_or(TransportError::Obfuscation)?;
         let payload_len = usize::from(u16::from_le_bytes(len_bytes));
         frame
             .get(LEN_HEADER_BYTES..LEN_HEADER_BYTES + payload_len)
             .map(<[u8]>::to_vec)
-            .ok_or(NetError::Obfuscation)
+            .ok_or(TransportError::Obfuscation)
     }
 }
 
@@ -758,7 +758,10 @@ mod tests {
         let host = Obfuscator::for_host(&INVITE);
         let stranger = Obfuscator::for_host(&[0x11; INVITE_ID_BYTES]);
         let sealed = host.seal(b"secret").unwrap();
-        assert!(matches!(stranger.open(&sealed), Err(NetError::Obfuscation)));
+        assert!(matches!(
+            stranger.open(&sealed),
+            Err(TransportError::Obfuscation)
+        ));
     }
 
     /// A peer cannot open a datagram it sealed itself: the send and receive keys
@@ -768,7 +771,10 @@ mod tests {
     fn a_peer_does_not_open_its_own_direction() {
         let host = Obfuscator::for_host(&INVITE);
         let sealed = host.seal(b"upstream").unwrap();
-        assert!(matches!(host.open(&sealed), Err(NetError::Obfuscation)));
+        assert!(matches!(
+            host.open(&sealed),
+            Err(TransportError::Obfuscation)
+        ));
     }
 
     /// Tampering with any byte fails authentication.
@@ -779,7 +785,10 @@ mod tests {
         let mut sealed = host.seal(b"authentic").unwrap();
         let last = sealed.len() - 1;
         sealed[last] ^= 0x01;
-        assert!(matches!(guest.open(&sealed), Err(NetError::Obfuscation)));
+        assert!(matches!(
+            guest.open(&sealed),
+            Err(TransportError::Obfuscation)
+        ));
     }
 
     /// Untrusted junk of any length is rejected, never panics — including
@@ -789,7 +798,10 @@ mod tests {
         let guest = Obfuscator::for_guest(&INVITE);
         for len in 0..64 {
             let junk = vec![0x7fu8; len];
-            assert!(matches!(guest.open(&junk), Err(NetError::Obfuscation)));
+            assert!(matches!(
+                guest.open(&junk),
+                Err(TransportError::Obfuscation)
+            ));
         }
     }
 

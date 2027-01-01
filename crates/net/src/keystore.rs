@@ -31,7 +31,7 @@ use chacha20poly1305::aead::{Aead as _, KeyInit as _};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use rand::Rng as _;
 
-use crate::error::{NetError, Result};
+use crate::transport_error::{Result, TransportError};
 
 /// Keystore entry name under which the endpoint identity is stored.
 pub const IDENTITY_ENTRY: &str = "lumepeer.endpoint.identity";
@@ -87,34 +87,34 @@ pub trait Keystore: Send + std::fmt::Debug {
     /// callers must not have to tell it apart from a broken keystore.
     ///
     /// # Errors
-    /// [`NetError::Keystore`] if the platform store is unavailable or refuses
+    /// [`TransportError::Keystore`] if the platform store is unavailable or refuses
     /// the read.
     fn load_secret(&self, entry: &str) -> Result<Option<Vec<u8>>>;
 
     /// Stores `bytes` under `entry`, replacing any previous value.
     ///
     /// # Errors
-    /// [`NetError::Keystore`] if the write is refused.
+    /// [`TransportError::Keystore`] if the write is refused.
     fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()>;
 
     /// Removes whatever is stored under `entry`. Removing an absent entry
     /// succeeds: the post-condition is "nothing is stored there".
     ///
     /// # Errors
-    /// [`NetError::Keystore`] if the delete is refused.
+    /// [`TransportError::Keystore`] if the delete is refused.
     fn delete_secret(&self, entry: &str) -> Result<()>;
 
     /// Loads the endpoint secret key, if one was stored.
     ///
     /// # Errors
-    /// [`NetError::Keystore`] as [`Self::load_secret`], or if the stored blob
+    /// [`TransportError::Keystore`] as [`Self::load_secret`], or if the stored blob
     /// is not 32 bytes.
     fn load_identity(&self) -> Result<Option<iroh::SecretKey>> {
         let Some(bytes) = self.load_secret(IDENTITY_ENTRY)? else {
             return Ok(None);
         };
         let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-            NetError::Keystore("the stored identity has the wrong length".to_owned())
+            TransportError::Keystore("the stored identity has the wrong length".to_owned())
         })?;
         Ok(Some(iroh::SecretKey::from_bytes(&bytes)))
     }
@@ -122,7 +122,7 @@ pub trait Keystore: Send + std::fmt::Debug {
     /// Stores the endpoint secret key, replacing any previous value.
     ///
     /// # Errors
-    /// [`NetError::Keystore`] if the write is refused.
+    /// [`TransportError::Keystore`] if the write is refused.
     fn store_identity(&self, key: &iroh::SecretKey) -> Result<()> {
         self.store_secret(IDENTITY_ENTRY, &key.to_bytes())
     }
@@ -130,7 +130,7 @@ pub trait Keystore: Send + std::fmt::Debug {
     /// Removes the stored identity.
     ///
     /// # Errors
-    /// [`NetError::Keystore`] if the delete is refused.
+    /// [`TransportError::Keystore`] if the delete is refused.
     fn delete_identity(&self) -> Result<()> {
         self.delete_secret(IDENTITY_ENTRY)
     }
@@ -139,7 +139,7 @@ pub trait Keystore: Send + std::fmt::Debug {
 /// Loads the stored identity or creates and stores a new one.
 ///
 /// # Errors
-/// [`NetError::Keystore`] if the store cannot be read or written.
+/// [`TransportError::Keystore`] if the store cannot be read or written.
 pub fn load_or_create(store: &dyn Keystore) -> Result<iroh::SecretKey> {
     if let Some(existing) = store.load_identity()? {
         return Ok(existing);
@@ -198,7 +198,7 @@ pub const fn platform_backend() -> Backend {
 /// Opens the platform keystore.
 ///
 /// # Errors
-/// [`NetError::Keystore`] when the platform's native backend is unavailable or
+/// [`TransportError::Keystore`] when the platform's native backend is unavailable or
 /// not implemented yet. Falling back to the encrypted file would weaken the
 /// storage of §11.2 without the user being told, so it is refused instead;
 /// callers that accept the fallback construct [`FileKeystore`] explicitly.
@@ -231,11 +231,11 @@ pub fn open() -> Result<Box<dyn Keystore>> {
     }
 
     if backend == Backend::EncryptedFile {
-        return Err(NetError::Keystore(
+        return Err(TransportError::Keystore(
             "no OS keystore on this platform; construct FileKeystore explicitly".to_owned(),
         ));
     }
-    Err(NetError::Keystore(format!(
+    Err(TransportError::Keystore(format!(
         "the {backend:?} backend is not built into this binary"
     )))
 }
@@ -254,7 +254,7 @@ pub mod secret_service_backend {
     use secret_service::{EncryptionType, SecretService};
 
     use super::Keystore;
-    use crate::error::{NetError, Result};
+    use crate::transport_error::{Result, TransportError};
 
     /// Attribute key under which every Lumepeer secret is filed; the entry
     /// name is its value, which is what makes one slot findable.
@@ -295,11 +295,17 @@ pub mod secret_service_backend {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .map_err(|e| NetError::Keystore(format!("cannot start a runtime: {e}")))?;
+                    .map_err(|e| {
+                        TransportError::Keystore(format!("cannot start a runtime: {e}"))
+                    })?;
                 runtime.block_on(future)
             })
             .join()
-            .unwrap_or_else(|_| Err(NetError::Keystore("keystore thread panicked".to_owned())))
+            .unwrap_or_else(|_| {
+                Err(TransportError::Keystore(
+                    "keystore thread panicked".to_owned(),
+                ))
+            })
         }
 
         fn attributes(entry: &str) -> HashMap<&str, &str> {
@@ -309,29 +315,29 @@ pub mod secret_service_backend {
         async fn load(entry: String) -> Result<Option<Vec<u8>>> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             let items = service
                 .search_items(Self::attributes(&entry))
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
 
             let Some(item) = items.unlocked.first().or_else(|| items.locked.first()) else {
                 return Ok(None);
             };
             item.unlock()
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             let secret = item
                 .get_secret()
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             Ok(Some(secret))
         }
 
         async fn store(entry: String, bytes: Vec<u8>) -> Result<()> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             // A fresh account often has gnome-keyring's `default` alias
             // pointing at a `login` collection that was never created (no
             // PAM unlock at sign-in), so the lookup fails. Create it then:
@@ -341,12 +347,12 @@ pub mod secret_service_backend {
                 Err(_) => service
                     .create_collection("Login", "default")
                     .await
-                    .map_err(|e| NetError::Keystore(e.to_string()))?,
+                    .map_err(|e| TransportError::Keystore(e.to_string()))?,
             };
             collection
                 .unlock()
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             collection
                 .create_item(
                     &format!("Lumepeer: {entry}"),
@@ -357,25 +363,25 @@ pub mod secret_service_backend {
                     CONTENT_TYPE,
                 )
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             Ok(())
         }
 
         async fn delete(entry: String) -> Result<()> {
             let service = SecretService::connect(EncryptionType::Dh)
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             let items = service
                 .search_items(Self::attributes(&entry))
                 .await
-                .map_err(|e| NetError::Keystore(e.to_string()))?;
+                .map_err(|e| TransportError::Keystore(e.to_string()))?;
             for item in items.unlocked.iter().chain(items.locked.iter()) {
                 item.unlock()
                     .await
-                    .map_err(|e| NetError::Keystore(e.to_string()))?;
+                    .map_err(|e| TransportError::Keystore(e.to_string()))?;
                 item.delete()
                     .await
-                    .map_err(|e| NetError::Keystore(e.to_string()))?;
+                    .map_err(|e| TransportError::Keystore(e.to_string()))?;
             }
             Ok(())
         }
@@ -447,7 +453,7 @@ pub mod apple_keychain_backend {
     use security_framework_sys::base::errSecItemNotFound;
 
     use super::Keystore;
-    use crate::error::{NetError, Result};
+    use crate::transport_error::{Result, TransportError};
 
     /// Keychain service name the identity item is filed under. Matches the
     /// Tauri bundle identifier so the item is recognisable in Keychain Access.
@@ -477,20 +483,20 @@ pub mod apple_keychain_backend {
             match get_generic_password(SERVICE, entry) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if Self::is_not_found(e) => Ok(None),
-                Err(e) => Err(NetError::Keystore(e.to_string())),
+                Err(e) => Err(TransportError::Keystore(e.to_string())),
             }
         }
 
         fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()> {
             set_generic_password(SERVICE, entry, bytes)
-                .map_err(|e| NetError::Keystore(e.to_string()))
+                .map_err(|e| TransportError::Keystore(e.to_string()))
         }
 
         fn delete_secret(&self, entry: &str) -> Result<()> {
             match delete_generic_password(SERVICE, entry) {
                 Ok(()) => Ok(()),
                 Err(e) if Self::is_not_found(e) => Ok(()),
-                Err(e) => Err(NetError::Keystore(e.to_string())),
+                Err(e) => Err(TransportError::Keystore(e.to_string())),
             }
         }
     }
@@ -544,7 +550,7 @@ pub mod windows_credential_manager_backend {
     use keyring::Entry;
 
     use super::Keystore;
-    use crate::error::{NetError, Result};
+    use crate::transport_error::{Result, TransportError};
 
     /// Credential Manager target service, matching the Tauri bundle
     /// identifier so the entry is recognisable in Credential Manager.
@@ -565,7 +571,7 @@ pub mod windows_credential_manager_backend {
         }
 
         fn entry(name: &str) -> Result<Entry> {
-            Entry::new(SERVICE, name).map_err(|e| NetError::Keystore(e.to_string()))
+            Entry::new(SERVICE, name).map_err(|e| TransportError::Keystore(e.to_string()))
         }
     }
 
@@ -574,20 +580,20 @@ pub mod windows_credential_manager_backend {
             match Self::entry(entry)?.get_secret() {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(NetError::Keystore(e.to_string())),
+                Err(e) => Err(TransportError::Keystore(e.to_string())),
             }
         }
 
         fn store_secret(&self, entry: &str, bytes: &[u8]) -> Result<()> {
             Self::entry(entry)?
                 .set_secret(bytes)
-                .map_err(|e| NetError::Keystore(e.to_string()))
+                .map_err(|e| TransportError::Keystore(e.to_string()))
         }
 
         fn delete_secret(&self, entry: &str) -> Result<()> {
             match Self::entry(entry)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(NetError::Keystore(e.to_string())),
+                Err(e) => Err(TransportError::Keystore(e.to_string())),
             }
         }
     }
@@ -646,7 +652,7 @@ impl MemoryKeystore {
     fn slots(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>>> {
         self.slots
             .lock()
-            .map_err(|_| NetError::Keystore("memory keystore poisoned".to_owned()))
+            .map_err(|_| TransportError::Keystore("memory keystore poisoned".to_owned()))
     }
 }
 
@@ -725,7 +731,7 @@ impl FileKeystore {
 
     fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| NetError::Keystore(e.to_string()))?;
+            fs::create_dir_all(parent).map_err(|e| TransportError::Keystore(e.to_string()))?;
         }
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -736,11 +742,11 @@ impl FileKeystore {
         }
         let mut file = options
             .open(path)
-            .map_err(|e| NetError::Keystore(e.to_string()))?;
+            .map_err(|e| TransportError::Keystore(e.to_string()))?;
         file.write_all(bytes)
-            .map_err(|e| NetError::Keystore(e.to_string()))?;
+            .map_err(|e| TransportError::Keystore(e.to_string()))?;
         file.sync_all()
-            .map_err(|e| NetError::Keystore(e.to_string()))
+            .map_err(|e| TransportError::Keystore(e.to_string()))
     }
 
     /// Path of the encrypted file.
@@ -757,18 +763,20 @@ impl Keystore for FileKeystore {
         let raw = match fs::read(self.path_for(entry)) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(NetError::Keystore(e.to_string())),
+            Err(e) => return Err(TransportError::Keystore(e.to_string())),
         };
         if raw.len() <= NONCE_BYTES {
-            return Err(NetError::Keystore("keystore file truncated".to_owned()));
+            return Err(TransportError::Keystore(
+                "keystore file truncated".to_owned(),
+            ));
         }
         let (nonce, ciphertext) = raw.split_at(NONCE_BYTES);
-        let nonce = XNonce::try_from(nonce)
-            .map_err(|_| NetError::Keystore("invalid nonce length in keystore file".to_owned()))?;
-        let plain = self
-            .cipher()
-            .decrypt(&nonce, ciphertext)
-            .map_err(|_| NetError::Keystore("keystore file failed authentication".to_owned()))?;
+        let nonce = XNonce::try_from(nonce).map_err(|_| {
+            TransportError::Keystore("invalid nonce length in keystore file".to_owned())
+        })?;
+        let plain = self.cipher().decrypt(&nonce, ciphertext).map_err(|_| {
+            TransportError::Keystore("keystore file failed authentication".to_owned())
+        })?;
         Ok(Some(plain))
     }
 
@@ -779,7 +787,7 @@ impl Keystore for FileKeystore {
         let ciphertext = self
             .cipher()
             .encrypt(&nonce_array, bytes)
-            .map_err(|_| NetError::Keystore("could not encrypt the secret".to_owned()))?;
+            .map_err(|_| TransportError::Keystore("could not encrypt the secret".to_owned()))?;
         let mut out = Vec::with_capacity(NONCE_BYTES + ciphertext.len());
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ciphertext);
@@ -790,7 +798,7 @@ impl Keystore for FileKeystore {
         match fs::remove_file(self.path_for(entry)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(NetError::Keystore(e.to_string())),
+            Err(e) => Err(TransportError::Keystore(e.to_string())),
         }
     }
 }
@@ -844,7 +852,7 @@ mod tests {
         let attacker = FileKeystore::new(&path, b"wrong secret");
         assert!(matches!(
             attacker.load_identity(),
-            Err(NetError::Keystore(_))
+            Err(TransportError::Keystore(_))
         ));
         store.delete_identity().unwrap();
     }
@@ -858,7 +866,10 @@ mod tests {
         let last = raw.len() - 1;
         raw[last] ^= 0xff;
         fs::write(&path, &raw).unwrap();
-        assert!(matches!(store.load_identity(), Err(NetError::Keystore(_))));
+        assert!(matches!(
+            store.load_identity(),
+            Err(TransportError::Keystore(_))
+        ));
         store.delete_identity().unwrap();
     }
 
@@ -987,7 +998,7 @@ mod tests {
             }
             // Everywhere else the caller is told, rather than silently handed
             // the weaker file store (§11.2).
-            Err(NetError::Keystore(_)) => {}
+            Err(TransportError::Keystore(_)) => {}
             Err(other) => panic!("unexpected keystore error: {other}"),
         }
     }

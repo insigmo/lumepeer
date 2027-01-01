@@ -48,7 +48,7 @@ use crate::placement::{self, Placement, Profile};
 fn open_keystore() -> Result<Box<dyn lumepeer_net::keystore::Keystore>, NetError> {
     const KEYSTORE_ENV: &str = "LUMEPEER_KEYSTORE";
     if std::env::var(KEYSTORE_ENV).as_deref() != Ok("file") {
-        return lumepeer_net::keystore::open();
+        return Ok(lumepeer_net::keystore::open()?);
     }
     let path = std::env::var("LUMEPEER_KEYSTORE_PATH").map_err(|_| {
         NetError::Keystore("LUMEPEER_KEYSTORE=file also needs LUMEPEER_KEYSTORE_PATH".to_owned())

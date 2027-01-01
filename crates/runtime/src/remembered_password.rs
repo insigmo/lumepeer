@@ -60,8 +60,9 @@ impl RememberedPasswordStore {
     /// # Errors
     /// [`NetError::Keystore`] if the write is refused.
     pub fn save(&self, host_tag: &str, password: &str) -> Result<(), NetError> {
-        self.store
-            .store_secret(&entry_name(host_tag), password.as_bytes())
+        Ok(self
+            .store
+            .store_secret(&entry_name(host_tag), password.as_bytes())?)
     }
 
     /// Forgets the password remembered for `host_tag`, if any. Forgetting an
@@ -70,7 +71,7 @@ impl RememberedPasswordStore {
     /// # Errors
     /// [`NetError::Keystore`] if the delete is refused.
     pub fn forget(&self, host_tag: &str) -> Result<(), NetError> {
-        self.store.delete_secret(&entry_name(host_tag))
+        Ok(self.store.delete_secret(&entry_name(host_tag))?)
     }
 }
 

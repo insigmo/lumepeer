@@ -12,6 +12,10 @@ workspace = true
 
 [dependencies]
 lumepeer-core.workspace = true
+# The transport names a peer and reads the clock through the crates the core
+# does, without depending on the core: `iroh_base::PublicKey` is `NodeId`.
+iroh-base.workspace = true
+web-time = "1"
 # The buffer type QUIC datagrams are sent and received as (ADR 0189). Already
 # in the dependency tree via `noq`; the same major version it resolves to.
 bytes = "1"

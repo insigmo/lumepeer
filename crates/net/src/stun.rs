@@ -16,16 +16,16 @@
 //! server is in the path.
 //!
 //! Everything parsed here is untrusted network input, so it never panics, never
-//! indexes unchecked, and rejects anything malformed with [`NetError`]
+//! indexes unchecked, and rejects anything malformed with [`TransportError`]
 //! (§2.4; task 17 trap).
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
-use lumepeer_core::constants::STUN_QUERY_TIMEOUT_MS;
+use crate::constants::STUN_QUERY_TIMEOUT_MS;
 use rand::Rng as _;
 
-use crate::error::{NetError, Result};
+use crate::transport_error::{Result, TransportError};
 
 /// STUN magic cookie (RFC 5389 §6): fixed, and also the XOR key for the mapped
 /// address.
@@ -56,7 +56,7 @@ const TXID_BYTES: usize = 12;
 /// turn until one answers.
 ///
 /// # Errors
-/// [`NetError::Io`] if the socket send/recv or its read-timeout setup fails, if
+/// [`TransportError::Io`] if the socket send/recv or its read-timeout setup fails, if
 /// the reply comes from another source, or if it is not a well-formed Binding
 /// success for this request — so a silent, unreachable or lying server is
 /// skipped, never fatal.
@@ -67,25 +67,25 @@ pub fn reflexive_addr(socket: &UdpSocket, server: SocketAddr) -> Result<SocketAd
 
     socket
         .set_read_timeout(Some(Duration::from_millis(STUN_QUERY_TIMEOUT_MS)))
-        .map_err(|e| NetError::Io(e.to_string()))?;
+        .map_err(|e| TransportError::Io(e.to_string()))?;
     socket
         .send_to(&request, server)
-        .map_err(|e| NetError::Io(e.to_string()))?;
+        .map_err(|e| TransportError::Io(e.to_string()))?;
 
     let mut buf = [0u8; 1500];
     let (n, from) = socket
         .recv_from(&mut buf)
-        .map_err(|e| NetError::Io(e.to_string()))?;
+        .map_err(|e| TransportError::Io(e.to_string()))?;
     if from != server {
-        return Err(NetError::Io(
+        return Err(TransportError::Io(
             "stun reply from an unexpected source".to_owned(),
         ));
     }
     let response = buf
         .get(..n)
-        .ok_or_else(|| NetError::Io("short stun read".to_owned()))?;
+        .ok_or_else(|| TransportError::Io("short stun read".to_owned()))?;
     parse_binding_response(&txid, response)
-        .ok_or_else(|| NetError::Io("malformed stun reply".to_owned()))
+        .ok_or_else(|| TransportError::Io("malformed stun reply".to_owned()))
 }
 
 /// Sends one Binding request from `socket` to `server` and returns at once.
@@ -96,14 +96,14 @@ pub fn reflexive_addr(socket: &UdpSocket, server: SocketAddr) -> Result<SocketAd
 /// (`crate::obfuscate::StunTap`), read with [`binding_success_addr`].
 ///
 /// # Errors
-/// [`NetError::Io`] if the send fails.
+/// [`TransportError::Io`] if the send fails.
 pub fn send_binding_request(socket: &UdpSocket, server: SocketAddr) -> Result<()> {
     let mut txid = [0u8; TXID_BYTES];
     rand::rng().fill_bytes(&mut txid);
     socket
         .send_to(&binding_request(&txid), server)
         .map(|_| ())
-        .map_err(|e| NetError::Io(e.to_string()))
+        .map_err(|e| TransportError::Io(e.to_string()))
 }
 
 /// The reflexive address in a Binding success response, whatever transaction

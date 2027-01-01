@@ -18,8 +18,8 @@
 
 use std::collections::BTreeMap;
 
-use lumepeer_core::clock::{Duration, Instant};
-use lumepeer_core::constants::MAX_MEDIA_FRAME_BYTES;
+use crate::constants::MAX_MEDIA_FRAME_BYTES;
+use web_time::{Duration, Instant};
 
 use crate::fec;
 
