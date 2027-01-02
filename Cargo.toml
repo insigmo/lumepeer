@@ -37,7 +37,7 @@ lumepeer-core = { path = "crates/core" }
 lumepeer-net = { path = "crates/net" }
 # The transport under `lumepeer-net`, MIT, in a repository of its own (ADR 0220,
 # 0221). A change there is a new tag there and this line raised to it.
-knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.1.0" }
+knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.2.0" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
 lumepeer-guest = { path = "crates/guest" }

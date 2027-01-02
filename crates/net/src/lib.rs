@@ -68,6 +68,6 @@ pub use media::{
     open_media_stream, open_tagged_media_stream,
 };
 pub use peer_connection::{PathSnapshot, PeerConnection};
-pub use settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames};
+pub use settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames, Traffic};
 pub use ticket::InviteTicket;
 pub use transport_error::TransportError;

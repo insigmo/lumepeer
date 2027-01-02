@@ -9,7 +9,7 @@
 use knocknock::keystore;
 
 use crate::constants::SIGNAL_EVENT_KIND;
-use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames};
+use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames, Traffic};
 
 /// Control channel ALPN: `Hello`/consent/input/clipboard. Opened first (§4.1).
 pub const ALPN_CONTROL: &[u8] = b"rd/control/1";
@@ -80,6 +80,10 @@ pub const LUMEPEER: AppSettings = AppSettings {
     // which has no ML-KEM, is still let in: requiring it would cut those off
     // (ADR 0221).
     key_exchange: KeyExchange::PreferPostQuantum,
+    // The picture and sound are live and their sender slows down by itself:
+    // Cubic, deaf to stray loss, on the obfuscated transport (ADR 0144), and
+    // iroh's own settings (ADR 0221).
+    traffic: Traffic::Live,
 };
 
 /// Keystore entry name under which the endpoint identity is stored.
@@ -255,7 +259,7 @@ mod wire_frozen {
 
     use serde_json::Value;
 
-    use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames};
+    use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames, Traffic};
 
     fn text(value: &Value) -> &str {
         value.as_str().unwrap()
@@ -275,11 +279,14 @@ mod wire_frozen {
             keystore,
             signal_event_kind,
             key_exchange,
+            traffic,
         } = super::LUMEPEER;
         // Not a value the golden file holds: it names what is written, and
         // installed builds read every byte of that whatever the keys were
         // agreed with.
         assert_eq!(key_exchange, KeyExchange::PreferPostQuantum);
+        // Nor this: how fast the bytes go, not which.
+        assert_eq!(traffic, Traffic::Live);
         let KeyContexts {
             obfuscation_host_to_guest,
             obfuscation_guest_to_host,

@@ -3646,8 +3646,8 @@ dependencies = [
 
 [[package]]
 name = "knocknock"
-version = "0.1.0"
-source = "git+https://github.com/insigmo/knocknock?tag=v0.1.0#420269732459c22dd925bf3b56e4eb39e3564da4"
+version = "0.2.0"
+source = "git+https://github.com/insigmo/knocknock?tag=v0.2.0#f9fe02e5b5750edd624e38c0c8dd793cf75f002f"
 dependencies = [
  "aws-lc-rs",
  "blake3",
@@ -3669,6 +3669,7 @@ dependencies = [
  "noq-proto",
  "postcard",
  "rand",
+ "rand_pcg",
  "rcgen",
  "secret-service",
  "security-framework",
@@ -3684,6 +3685,7 @@ dependencies = [
  "tracing",
  "web-time",
  "webpki-roots",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -103,7 +103,7 @@ ALPN, строки вывода ключей, имена в keystore, кодир
    Примеры `stun_probe` и `relay_budget_probe` переезжают, `wan_probe` и
    `obfuscated_wan_probe` остаются. Затем тег `v0.1.0`.
 5. **Переключить Lumepeer в отдельной ветке:**
-   - `knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.1.0" }`;
+   - `knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.2.0" }`;
    - удалить `crates/knocknock`;
    - добавить репозиторий в `allow-git` в `deny.toml`, иначе `cargo deny`
      упадёт;
@@ -122,8 +122,9 @@ ALPN, строки вывода ключей, имена в keystore, кодир
 
 Между шагами 4 и 5 в `knocknock` появились простой вход (`Node`), гибридный
 постквантовый обмен ключами, ускорение обфусцированного пути и HTTP/3 (за
-фичей `http3`). Всё это сделано до переключения Lumepeer и входит в тег
-`v0.1.0`.
+фичей `http3`). Всё это сделано до переключения Lumepeer. Следом вышел тег
+`v0.2.0` с исправлениями скорости и настройкой `traffic`; Lumepeer берёт его и
+ставит `Traffic::Live`, то есть прежнее поведение (ADR 0221).
 
 Lumepeer предлагает X25519MLKEM768 первым, но принимает X25519 от установленных
 версий (`KeyExchange::PreferPostQuantum`, ADR 0221). Поэтому на шаге 6 старая

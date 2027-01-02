@@ -14,7 +14,7 @@ offers `X25519MLKEM768`. Installed versions of Lumepeer know X25519 only.
 
 ## Decision
 
-**Lumepeer takes `knocknock` from its repository at a tag**, `v0.1.0`.
+**Lumepeer takes `knocknock` from its repository at a tag**, `v0.2.0`.
 `crates/knocknock` is removed. A change to the transport is a commit and a tag
 there, and then the tag raised here.
 
@@ -23,6 +23,10 @@ agree the hybrid; a connection with an installed version, whichever side dials,
 is agreed with X25519 as before. Requiring the hybrid would cut every installed
 version off, so it waits until there is none to keep.
 `crates/net/tests/key_exchange.rs` holds all three cases.
+
+**The traffic is `Traffic::Live`**, which leaves both transports as they were,
+since `Traffic::General` is another congestion controller and has to be
+measured on a live session before a picture rides on it.
 
 **One TLS provider, named where there are two.** iroh is built without its
 `tls-ring` default, so on a native target the tree has `aws-lc-rs` alone, except
