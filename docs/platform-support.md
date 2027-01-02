@@ -186,7 +186,8 @@ The Pi is where this surfaced, but it is not Pi-specific — it is true of
 server or a container. It belongs in this doc because "install the .deb and
 run it" is exactly the step that hit it.
 
-`crates/net/src/keystore.rs`'s `open()` deliberately refuses to fall back to
+The transport's `keystore::open()` (`knocknock`, ADR 0221) deliberately refuses
+to fall back to
 an encrypted file on Linux — the doc comment is explicit that doing so
 "would weaken the storage of §11.2 without the user being told." On Linux
 that means the D-Bus Secret Service (`org.freedesktop.secrets`,

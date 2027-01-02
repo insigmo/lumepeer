@@ -6,7 +6,7 @@
 //! is how one user's address book quietly becomes the machine's policy, and
 //! how a second user signing in finds a host configured by somebody else.
 //!
-//! **The keystore is the interesting one.** `crates/net`'s native backends are
+//! **The keystore is the interesting one.** The transport's native backends are
 //! all per-user — Credential Manager, Secret Service, Keychain — and a
 //! `LocalSystem` service has no meaningful user keyring to put a device
 //! password hash into. So the host uses the encrypted [`FileKeystore`] that
