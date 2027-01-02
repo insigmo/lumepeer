@@ -64,6 +64,9 @@ env:
   # compatibility with CMake < 3.5, which CMake 4 refuses to configure.
   # Harmless under CMake 3.x. See the RUSTSEC-2026-0150 note in deny.toml.
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
+  # AWS-LC, the transport's TLS (ADR 0221), is built by the C compiler alone,
+  # as in the transport's own CI.
+  AWS_LC_SYS_CMAKE_BUILDER: 0
 
 permissions:
   contents: write

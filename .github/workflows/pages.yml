@@ -18,7 +18,9 @@ on:
       - "apps/desktop/package*.json"
       - "crates/core/**"
       - "crates/guest/**"
-      - "crates/knocknock/**"
+      # The transport is the tag of it these name (ADR 0221).
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "crates/net/**"
       - "crates/webguest/**"
       - "ci/build-web.sh"

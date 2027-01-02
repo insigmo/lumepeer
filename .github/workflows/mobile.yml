@@ -16,7 +16,9 @@ on:
       - "apps/desktop/view.html"
       - "crates/core/**"
       - "crates/guest/**"
-      - "crates/knocknock/**"
+      # The transport is the tag of it these name (ADR 0221).
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "crates/media/src/capture/android.rs"
       - "crates/media/src/encode/android_mediacodec.rs"
       - "crates/net/**"
@@ -34,6 +36,9 @@ permissions:
 env:
   # libopus declares a CMake minimum that CMake 4 no longer accepts.
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
+  # AWS-LC, the transport's TLS (ADR 0221), is built by the C compiler alone,
+  # as in the transport's own CI.
+  AWS_LC_SYS_CMAKE_BUILDER: 0
 
 jobs:
   android:

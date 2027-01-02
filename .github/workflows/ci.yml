@@ -36,6 +36,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
+  # AWS-LC, the transport's TLS (ADR 0221), is built by the C compiler alone,
+  # as in the transport's own CI.
+  AWS_LC_SYS_CMAKE_BUILDER: 0
 
 jobs:
   fmt:
@@ -277,7 +280,7 @@ jobs:
             echo "CC_aarch64_linux_android=${BIN}/aarch64-linux-android26-clang"
             echo "AR_aarch64_linux_android=${BIN}/llvm-ar"
           } >> "$GITHUB_ENV"
-      - run: cargo check -p lumepeer-core -p knocknock -p lumepeer-net -p lumepeer-guest --target ${{ matrix.target }}
+      - run: cargo check -p lumepeer-core -p lumepeer-net -p lumepeer-guest --target ${{ matrix.target }}
       # The page of ADR 0203 whole, as `pages.yml` publishes it: that workflow
       # runs only after a push to master.
       - if: matrix.target == 'wasm32-unknown-unknown'
@@ -348,7 +351,6 @@ jobs:
       - run: cargo clippy -p lumepeer-media --all-targets --features capture-x11,encode-aom -- -D warnings
       - run: cargo build -p lumepeer-decoder-worker
       - run: cargo clippy -p lumepeer-media --all-targets --features capture-portal -- -D warnings
-      - run: cargo clippy -p knocknock --all-targets --features secret-service -- -D warnings
       - run: cargo clippy -p lumepeer-net --all-targets --features secret-service -- -D warnings
       - name: Clippy the whole shipped Linux feature set
         run: cargo clippy -p lumepeer-media --all-targets --features capture-x11,capture-portal,encode-vaapi-zero-copy,encode-aom,decode-aom,audio-opus,audio-capture-pipewire -- -D warnings
@@ -400,7 +402,7 @@ jobs:
       - name: Error matrix (§18)
         run: xvfb-run -a cargo test -p lumepeer-integration-tests --test error_matrix
       - name: Keystore against a session keyring
-        run: dbus-run-session -- cargo test -p knocknock -p lumepeer-net --features knocknock/secret-service,lumepeer-net/secret-service
+        run: dbus-run-session -- cargo test -p lumepeer-net --features secret-service
 
   fuzz:
     name: fuzz targets build

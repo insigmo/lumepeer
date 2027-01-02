@@ -36,6 +36,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CMAKE_POLICY_VERSION_MINIMUM: 3.5
+  # AWS-LC, the transport's TLS (ADR 0221), is built by the C compiler alone,
+  # as in the transport's own CI.
+  AWS_LC_SYS_CMAKE_BUILDER: 0
 
 permissions:
   contents: read
