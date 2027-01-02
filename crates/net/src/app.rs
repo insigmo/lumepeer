@@ -9,7 +9,7 @@
 use knocknock::keystore;
 
 use crate::constants::SIGNAL_EVENT_KIND;
-use crate::settings::{AppSettings, KeyContexts, KeystoreNames};
+use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames};
 
 /// Control channel ALPN: `Hello`/consent/input/clipboard. Opened first (§4.1).
 pub const ALPN_CONTROL: &[u8] = b"rd/control/1";
@@ -76,6 +76,10 @@ pub const LUMEPEER: AppSettings = AppSettings {
         identity_entry: IDENTITY_ENTRY,
     },
     signal_event_kind: SIGNAL_EVENT_KIND,
+    // The hybrid `X25519MLKEM768` is offered first, and an installed version,
+    // which has no ML-KEM, is still let in: requiring it would cut those off
+    // (ADR 0221).
+    key_exchange: KeyExchange::PreferPostQuantum,
 };
 
 /// Keystore entry name under which the endpoint identity is stored.
@@ -251,7 +255,7 @@ mod wire_frozen {
 
     use serde_json::Value;
 
-    use crate::settings::{AppSettings, KeyContexts, KeystoreNames};
+    use crate::settings::{AppSettings, KeyContexts, KeyExchange, KeystoreNames};
 
     fn text(value: &Value) -> &str {
         value.as_str().unwrap()
@@ -270,7 +274,12 @@ mod wire_frozen {
             key_contexts,
             keystore,
             signal_event_kind,
+            key_exchange,
         } = super::LUMEPEER;
+        // Not a value the golden file holds: it names what is written, and
+        // installed builds read every byte of that whatever the keys were
+        // agreed with.
+        assert_eq!(key_exchange, KeyExchange::PreferPostQuantum);
         let KeyContexts {
             obfuscation_host_to_guest,
             obfuscation_guest_to_host,

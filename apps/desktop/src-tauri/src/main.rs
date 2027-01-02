@@ -887,7 +887,20 @@ fn run_as_a_launched_role(args: &[String]) {
     }
 }
 
+/// Names the TLS provider of the whole process. This binary holds two,
+/// `knocknock`'s `aws-lc-rs` and the `ring` that `tauri-plugin-updater` turns
+/// on, and a `rustls` configuration built without naming one panics when both
+/// are there (ADR 0221). The plugin installs `ring` only where nothing is
+/// installed yet, so it takes this one too.
+fn install_tls_provider() {
+    // Refused only if one is installed already, and this runs first.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 fn main() {
+    // Before every role this binary is launched as: the session host updates
+    // itself over HTTPS.
+    install_tls_provider();
     // `--enable-autostart` / `--disable-autostart`: a headless call into the
     // same autostart mechanism the settings panel's toggle uses, for
     // packaging scripts that have an install/remove hook but no window to
@@ -1116,5 +1129,17 @@ mod tests {
         assert_eq!(autostart_cli_flag(&args(&[])), None);
         assert_eq!(autostart_cli_flag(&args(&["--enable-autostar"])), None);
         assert_eq!(autostart_cli_flag(&args(&["enable-autostart"])), None);
+    }
+}
+
+#[cfg(test)]
+mod tls_provider {
+    /// Both providers are compiled into this binary, so a configuration that
+    /// names neither panics unless one was named for the process (ADR 0221).
+    #[test]
+    fn a_configuration_that_names_no_provider_can_be_built() {
+        super::install_tls_provider();
+        let _ = rustls::ClientConfig::builder();
+        let _ = rustls::ServerConfig::builder();
     }
 }

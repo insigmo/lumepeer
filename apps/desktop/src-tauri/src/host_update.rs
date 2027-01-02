@@ -338,10 +338,6 @@ impl Source {
         let key = platform_key().ok_or("no installer is published for this architecture")?;
         let current =
             Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| "this build's version")?;
-        // `rustls` without a provider, as `tauri-plugin-updater` builds it:
-        // the process-wide one is installed once, here, the way the plugin
-        // does before its first request.
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let client = reqwest::Client::builder()
             .https_only(true)
             .user_agent(concat!("lumepeer-session-host/", env!("CARGO_PKG_VERSION")))

@@ -159,20 +159,6 @@ fn wire_frozen_keystore_entry_names_and_file_fallback() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-/// The transport's crate keeps a copy of the golden file and of its checker
-/// for its own tests; while both live in one repository they are one file.
-#[test]
-fn wire_frozen_golden_file_is_the_transports_too() {
-    assert_eq!(
-        include_str!("../golden/wire.json"),
-        include_str!("../../knocknock/golden/wire.json")
-    );
-    assert_eq!(
-        include_str!("../golden/check_wire.mjs"),
-        include_str!("../../knocknock/golden/check_wire.mjs")
-    );
-}
-
 /// The platform stores are compiled one per system and reach the real
 /// keystore, so the names are checked in the settings. That each store files
 /// under the names it is handed is the transport's own frozen test.

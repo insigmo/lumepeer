@@ -228,5 +228,9 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The workspace's `[patch.crates-io]` for cros-libva (libva 2.23), pinned to
-# one upstream commit.
-allow-git = ["https://github.com/chromeos/cros-libva"]
+# one upstream commit; and the transport, our own repository, pinned to a tag
+# (ADR 0221).
+allow-git = [
+    "https://github.com/chromeos/cros-libva",
+    "https://github.com/insigmo/knocknock",
+]

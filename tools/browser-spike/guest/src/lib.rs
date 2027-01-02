@@ -24,15 +24,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_time::{Duration, Instant};
 
-mod fec {
-    #![allow(dead_code)]
-    include!(concat!(env!("OUT_DIR"), "/fec.rs"));
-}
-mod video_datagram {
-    #![allow(dead_code)]
-    include!(concat!(env!("OUT_DIR"), "/video_datagram.rs"));
-}
-use video_datagram::{Delivery, Reassembler};
+// The product's own reassembly, so that it is what the spike measures.
+use knocknock::video_datagram::{self, Delivery, Reassembler};
 
 const ALPN_CONTROL: &[u8] = b"rd/control/1";
 const ALPN_MEDIA: &[u8] = b"rd/media/1";

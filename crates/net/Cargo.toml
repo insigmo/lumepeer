@@ -26,8 +26,6 @@ tracing.workspace = true
 # Everything that opens a socket or a file (ADR 0201).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 iroh.workspace = true
-# The stream types of the QUIC engine under iroh; the transport's version.
-noq = "=1.3.0"
 tokio.workspace = true
 # The machine's network cards and the network each is on, for Wake-on-LAN
 # (ADR 0193). Already in the tree via iroh's `netwatch`; the same version, so
@@ -42,6 +40,9 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 
 [dev-dependencies]
 data-encoding.workspace = true
+# Only to stand in for an installed version in `tests/key_exchange.rs`: a
+# provider with no ML-KEM.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 # Only for the `wan_probe`/`obfuscated_wan_probe` examples, which need iroh's

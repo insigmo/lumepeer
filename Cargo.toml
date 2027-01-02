@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
     "crates/core",
-    "crates/knocknock",
     "crates/net",
     "crates/media",
     "crates/aom-sys",
@@ -36,9 +35,9 @@ license = "LicenseRef-Lumepeer-Proprietary"
 # prefixed to avoid collisions with `core`/`net`/`media` in the Rust namespace.
 lumepeer-core = { path = "crates/core" }
 lumepeer-net = { path = "crates/net" }
-# The transport under `lumepeer-net`, MIT and without a Lumepeer crate under
-# it: it moves to a repository of its own (ADR 0220).
-knocknock = { path = "crates/knocknock" }
+# The transport under `lumepeer-net`, MIT, in a repository of its own (ADR 0220,
+# 0221). A change there is a new tag there and this line raised to it.
+knocknock = { git = "https://github.com/insigmo/knocknock", tag = "v0.1.0" }
 lumepeer-media = { path = "crates/media" }
 lumepeer-aom-sys = { path = "crates/aom-sys" }
 lumepeer-guest = { path = "crates/guest" }
@@ -49,7 +48,15 @@ lumepeer-terminal = { path = "crates/terminal" }
 lumepeer-guestkeys = { path = "crates/guestkeys" }
 
 # Design doc §5 — exact pins, updates go through a dedicated compatibility PR.
-iroh = "=1.3.0"
+# The same version and the same TLS provider as `knocknock` builds it with: the
+# default features but `tls-ring`, which would put a second provider in the
+# tree (ADR 0221).
+iroh = { version = "=1.3.0", default-features = false, features = [
+    "fast-apple-datapath",
+    "metrics",
+    "portmapper",
+    "tls-aws-lc-rs",
+] }
 # `key` is not a default feature; `NodeId` is `iroh_base::PublicKey` (§7).
 iroh-base = { version = "=1.3.0", features = ["key"] }
 tokio = { version = "1", features = [

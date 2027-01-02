@@ -249,7 +249,7 @@ pub async fn ask(connection: &PeerConnection, macs: Vec<[u8; 6]>) -> Result<Wake
 pub struct WakeAsked {
     /// What was asked.
     pub request: WakeRequest,
-    send: noq::SendStream,
+    send: iroh::endpoint::SendStream,
     connection: PeerConnection,
 }
 
@@ -286,7 +286,7 @@ impl WakeAsked {
     }
 }
 
-async fn write<T: Serialize>(send: &mut noq::SendStream, message: &T) -> Result<()> {
+async fn write<T: Serialize>(send: &mut iroh::endpoint::SendStream, message: &T) -> Result<()> {
     let bytes = postcard::to_allocvec(message).map_err(|_| malformed())?;
     send.write_all(&bytes).await.map_err(io)?;
     send.finish().map_err(io)
