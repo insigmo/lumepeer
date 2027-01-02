@@ -389,6 +389,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+dependencies = [
+ "aws-lc-sys",
+ "untrusted 0.7.1",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "pkg-config",
+]
+
+[[package]]
 name = "backon"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -582,6 +605,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6651c9ed80effdc7db0ff72512157f901af5e3549e341e24b1dd4887d836d838"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex 2.0.1",
 ]
 
@@ -1115,6 +1140,12 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dyn-clone"
@@ -2339,6 +2370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2383,6 +2424,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "knocknock"
+version = "0.1.0"
+source = "git+https://github.com/insigmo/knocknock?tag=v0.1.0#420269732459c22dd925bf3b56e4eb39e3564da4"
+dependencies = [
+ "aws-lc-rs",
+ "blake3",
+ "bytes",
+ "chacha20",
+ "chacha20poly1305",
+ "data-encoding",
+ "ed25519-dalek",
+ "iroh",
+ "iroh-base",
+ "iroh-mainline-address-lookup",
+ "iroh-mdns-address-lookup",
+ "k256",
+ "keyring",
+ "n0-future",
+ "n0-mainline",
+ "netdev 0.46.3",
+ "noq",
+ "noq-proto",
+ "postcard",
+ "rand",
+ "rcgen",
+ "secret-service",
+ "security-framework",
+ "security-framework-sys",
+ "serde",
+ "serde-big-array",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-websockets",
+ "tracing",
+ "web-time",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2517,7 +2600,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumepeer-aom-sys"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "cc",
  "cmake",
@@ -2525,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-core"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "argon2",
  "blake3",
@@ -2548,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-guest"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -2564,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-media"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "blake3",
  "block2",
@@ -2573,6 +2656,7 @@ dependencies = [
  "lumepeer-aom-sys",
  "lumepeer-core",
  "memmap2",
+ "ndk",
  "objc2",
  "objc2-app-kit",
  "objc2-audio-toolbox",
@@ -2596,47 +2680,25 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-net"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "blake3",
- "bytes",
- "chacha20poly1305",
- "data-encoding",
  "ed25519-dalek",
  "iroh",
- "iroh-base",
- "iroh-mainline-address-lookup",
- "iroh-mdns-address-lookup",
- "k256",
- "keyring",
+ "knocknock",
  "lumepeer-core",
- "n0-future",
- "n0-mainline",
  "netdev 0.46.3",
- "noq",
- "noq-proto",
  "postcard",
  "rand",
- "rcgen",
- "secret-service",
- "security-framework",
- "security-framework-sys",
  "serde",
- "serde-big-array",
- "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
- "tokio-websockets",
  "tracing",
- "web-time",
- "webpki-roots",
 ]
 
 [[package]]
 name = "lumepeer-runtime"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -2668,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-service"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "rand",
  "rustix",
@@ -2680,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "lumepeer-terminal"
-version = "0.0.200"
+version = "0.0.225"
 dependencies = [
  "nix",
  "portable-pty",
@@ -2845,10 +2907,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndk"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4"
+dependencies = [
+ "bitflags 2.13.2",
+ "jni-sys 0.3.1",
+ "log",
+ "ndk-sys",
+ "num_enum",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "ndk-context"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+
+[[package]]
+name = "ndk-sys"
+version = "0.6.0+11769913"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
+dependencies = [
+ "jni-sys 0.3.1",
+]
 
 [[package]]
 name = "netdev"
@@ -3078,6 +3163,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f"
 dependencies = [
  "aes-gcm",
+ "aws-lc-rs",
  "bytes",
  "derive_more",
  "enum-assoc",
@@ -3935,8 +4021,8 @@ version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
 dependencies = [
+ "aws-lc-rs",
  "pem",
- "ring",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -4028,7 +4114,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -4075,6 +4161,7 @@ version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
+ "aws-lc-rs",
  "log",
  "once_cell",
  "ring",
@@ -4139,9 +4226,10 @@ version = "0.103.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -5007,6 +5095,7 @@ version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d52efb639344a7c6adb8e62c6f3d2c19c001ff1b79a5041ba1c6ed42e19c6aa5"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
  "bytes",
  "futures-core",
@@ -5261,6 +5350,12 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
+
+[[package]]
+name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"
@@ -5950,12 +6045,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs",
+ "aws-lc-rs",
  "data-encoding",
  "der-parser",
  "lazy_static",
  "nom 7.1.3",
  "oid-registry",
- "ring",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
