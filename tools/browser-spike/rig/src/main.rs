@@ -38,8 +38,8 @@ use lumepeer_media::capture::{
     CaptureController, CaptureTarget, Frame, InputCapability, InputInjector, PixelFormat,
     ScreenCapturer,
 };
-use lumepeer_net::keystore::MemoryKeystore;
 use lumepeer_net::InviteTicket;
+use lumepeer_net::keystore::MemoryKeystore;
 use lumepeer_runtime::clipboard_os::{ClipboardError, OsClipboard};
 use lumepeer_runtime::network::{
     ActorHandle, ActorPolicy, ActorStores, ConnectPhase, SessionStateDto, default_capture,
@@ -509,8 +509,9 @@ async fn host(
         }
     );
     if password {
-        // A new password would grant full control whatever the rig was asked for.
-        host.unattended_set_role(role).await?;
+        // The phone's checks are of a guest who may only watch (ADR 0217); a
+        // new password would grant full control (ADR 0219).
+        host.unattended_set_role(Role::ViewOnly).await?;
         host.unattended_set_password(PASSWORD.to_owned()).await?;
     }
     let mut trusted = Vec::new();
